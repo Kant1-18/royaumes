@@ -25,7 +25,14 @@ export const MarketScene = dynamic(() => import('./market-scene').then((m) => m.
   loading: () => <div className="stage" aria-hidden="true" />,
 })
 
+export const TavernScene = dynamic(() => import('./tavern-scene').then((m) => m.TavernScene), {
+  ssr: false,
+  loading: () => <div className="stage" data-tone="dungeon" aria-hidden="true" />,
+})
+
 export type { DungeonSceneProps, SceneEffect, SceneFighter } from './dungeon-scene'
 export type { ForgeJob, ForgeSceneProps } from './forge-scene'
 export type { MarketSceneProps, MarketStall } from './market-scene'
+export { patronLook } from './patrons'
+export type { TavernPatron, TavernSceneProps } from './tavern-scene'
 export type { VillageSceneProps } from './village-scene'

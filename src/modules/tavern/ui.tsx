@@ -1,8 +1,10 @@
 'use client'
 import { hc } from 'hono/client'
-import { type FormEvent, useCallback, useEffect, useState } from 'react'
+import { type CSSProperties, type FormEvent, useCallback, useEffect, useRef, useState } from 'react'
 import { useChannel } from '@/platform/realtime/use-channel'
 import { Entity } from '@/ui/entity'
+import { AnimatePresence, motion, SPRING } from '@/ui/motion'
+import { patronLook, type TavernPatron, TavernScene } from '@/ui/scene'
 import type { TavernApi } from './api'
 import {
   HEARTBEAT_MS,
@@ -119,27 +121,66 @@ export function TavernScreen({ userId }: { userId: string }) {
     }
   }
 
+  // Scène 3D : chaque présent, avec son dernier message.
+  const patrons: TavernPatron[] = players.map((player) => {
+    const last = messages.findLast((message) => message.authorId === player.id)
+    return {
+      id: player.id,
+      name: player.name,
+      me: player.id === userId,
+      said: last && { id: last.id, body: last.body },
+    }
+  })
+
+  // La liste des messages défile jusqu'au plus récent.
+  const list = useRef<HTMLUListElement>(null)
+  const count = messages.length
+  useEffect(() => {
+    if (count > 0) list.current?.scrollTo({ top: list.current.scrollHeight, behavior: 'smooth' })
+  }, [count])
+
   return (
     <>
-      <div className="row" style={{ justifyContent: 'space-between' }}>
-        <h1>
-          <Entity kind="tavern" /> Taverne
-        </h1>
-        <span className="status" data-status={status}>
-          {STATUS_LABELS[status]}
+      <div className="screen-head">
+        <div>
+          <span className="eyebrow">Au coin du feu</span>
+          <h1>
+            <Entity kind="tavern" /> Taverne
+          </h1>
+        </div>
+        <span className="row">
+          <span className="badge">
+            {players.length} présent{players.length > 1 ? 's' : ''}
+          </span>
+          <span className="status" data-status={status}>
+            {STATUS_LABELS[status]}
+          </span>
         </span>
       </div>
+
+      <TavernScene
+        patrons={patrons}
+        top={<span className="hint">Survolez un joueur pour voir son nom</span>}
+      />
 
       <div className="tavern">
         <section className="panel" aria-label="Messages">
           {messages.length === 0 && <p className="muted">Aucun message pour le moment.</p>}
-          <ul className="messages">
-            {messages.map((message) => (
-              <li key={message.id} data-mine={message.authorId === userId || undefined}>
-                <span className="muted">{timeOf(message.postedAt)}</span>{' '}
-                <strong>{message.authorName}</strong> {message.body}
-              </li>
-            ))}
+          <ul className="messages" ref={list}>
+            <AnimatePresence initial={false}>
+              {messages.map((message) => (
+                <motion.li
+                  key={message.id}
+                  data-mine={message.authorId === userId || undefined}
+                  initial={{ opacity: 0, y: 10, scale: 0.92 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  transition={SPRING}
+                >
+                  <span className="muted">{timeOf(message.postedAt)}</span>{' '}
+                  <strong>{message.authorName}</strong> {message.body}
+                </motion.li>
+              ))}
+            </AnimatePresence>
           </ul>
           <form className="row" onSubmit={send}>
             <input
@@ -150,21 +191,54 @@ export function TavernScreen({ userId }: { userId: string }) {
               placeholder="Votre message"
               style={{ flex: 1 }}
             />
-            <button type="submit">Envoyer</button>
+            <motion.button type="submit" whileHover={{ y: -2 }} whileTap={{ scale: 0.95 }}>
+              Envoyer
+            </motion.button>
           </form>
-          {error && (
-            <p className="error" role="alert">
-              {error}
-            </p>
-          )}
+          <AnimatePresence>
+            {error && (
+              <motion.p
+                className="error"
+                role="alert"
+                initial={{ opacity: 0, y: -6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0 }}
+              >
+                {error}
+              </motion.p>
+            )}
+          </AnimatePresence>
         </section>
 
         <section className="panel" aria-label="Joueurs présents">
           <h2>Présents</h2>
           <ul className="presence">
-            {players.map((player) => (
-              <li key={player.id}>{player.name}</li>
-            ))}
+            <AnimatePresence initial={false}>
+              {players.map((player) => (
+                <motion.li
+                  key={player.id}
+                  layout
+                  data-me={player.id === userId || undefined}
+                  initial={{ opacity: 0, x: -10 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  exit={{ opacity: 0, x: 10 }}
+                  transition={SPRING}
+                >
+                  <span
+                    className="avatar"
+                    aria-hidden="true"
+                    style={
+                      {
+                        '--tone': patronLook(player.id, player.id === userId).tunic,
+                      } as CSSProperties
+                    }
+                  >
+                    {player.name.slice(0, 1).toUpperCase()}
+                  </span>
+                  {player.name}
+                </motion.li>
+              ))}
+            </AnimatePresence>
           </ul>
         </section>
       </div>

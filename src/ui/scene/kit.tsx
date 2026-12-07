@@ -355,11 +355,14 @@ export function SceneLabel({
   selected = false,
   visible = true,
   position = [0, 0, 0],
+  variant = 'tag',
 }: {
   text: string
   selected?: boolean
   visible?: boolean
   position?: [number, number, number]
+  /** tag : étiquette d'un nom ; bubble : bulle de dialogue. */
+  variant?: 'tag' | 'bubble'
 }) {
   const layer = useContext(LabelLayer)
   const anchor = useRef<Group>(null)
@@ -387,6 +390,7 @@ export function SceneLabel({
     span.textContent = text
     span.dataset.selected = String(selected)
     span.dataset.visible = String(visible)
+    span.dataset.variant = variant
   })
 
   useFrame(() => {
