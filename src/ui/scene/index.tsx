@@ -15,5 +15,17 @@ export const DungeonScene = dynamic(() => import('./dungeon-scene').then((m) => 
   loading: () => <div className="stage" data-tone="dungeon" aria-hidden="true" />,
 })
 
+export const ForgeScene = dynamic(() => import('./forge-scene').then((m) => m.ForgeScene), {
+  ssr: false,
+  loading: () => <div className="stage" data-tone="dungeon" aria-hidden="true" />,
+})
+
+export const MarketScene = dynamic(() => import('./market-scene').then((m) => m.MarketScene), {
+  ssr: false,
+  loading: () => <div className="stage" aria-hidden="true" />,
+})
+
 export type { DungeonSceneProps, SceneEffect, SceneFighter } from './dungeon-scene'
+export type { ForgeJob, ForgeSceneProps } from './forge-scene'
+export type { MarketSceneProps, MarketStall } from './market-scene'
 export type { VillageSceneProps } from './village-scene'

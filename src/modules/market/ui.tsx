@@ -1,11 +1,13 @@
 'use client'
 import { hc } from 'hono/client'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { RECIPES } from '@/modules/forge/contracts'
 import { useInventory } from '@/modules/forge/ui'
 import { RESOURCES } from '@/modules/realm/contracts'
 import { useChannel } from '@/platform/realtime/use-channel'
 import { Entity } from '@/ui/entity'
+import { AnimatePresence, motion, SPRING } from '@/ui/motion'
+import { MarketScene, type MarketStall } from '@/ui/scene'
 import { look } from '@/ui/theme'
 import type { MarketApi } from './api'
 import {
@@ -68,6 +70,13 @@ function AmountsText({ amounts }: { amounts: Amounts }) {
       ))}
     </>
   )
+}
+
+/** Quantités de biens en texte simple, pour les étiquettes de la scène : « 50 bois ». */
+function amountsLabel(amounts: Amounts) {
+  return Object.entries(amounts)
+    .map(([good, amount]) => `${amount} ${look(good).label.toLowerCase()}`)
+    .join(', ')
 }
 
 /** Compte rendu d'une commande, à partir de la vue de l'offre renvoyée par l'API. */
@@ -188,47 +197,128 @@ export function MarketScreen({ userId }: { userId: string }) {
     </>
   )
 
+  // Sélection partagée entre la scène 3D et les listes : un étal choisi en 3D fait défiler
+  // la liste jusqu'à son offre.
+  const [selected, setSelected] = useState<string | null>(null)
+  const rows = useRef(new Map<string, HTMLLIElement>())
+  const pick = (id: string) => {
+    setSelected(id)
+    rows.current.get(id)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }
+  const rowRef = (id: string) => (element: HTMLLIElement | null) => {
+    if (element) rows.current.set(id, element)
+    else rows.current.delete(id)
+  }
+
+  const stalls: MarketStall[] = [...mine, ...others].map((offer) => ({
+    id: offer.offerId,
+    give: offer.give,
+    want: offer.want,
+    mine: offer.mine,
+    pending: offer.status !== 'open',
+    label: `${offer.mine ? 'Votre étal' : offer.sellerName} : ${amountsLabel(offer.give)} contre ${amountsLabel(offer.want)}`,
+  }))
+
+  const row = (offer: (typeof mine)[number], children: ReactNode) => (
+    <motion.li
+      key={offer.offerId}
+      ref={rowRef(offer.offerId)}
+      layout
+      initial={{ opacity: 0, y: -8 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, x: 16 }}
+      transition={SPRING}
+      data-selected={selected === offer.offerId}
+      onMouseEnter={() => setSelected(offer.offerId)}
+    >
+      {children}
+    </motion.li>
+  )
+
   return (
     <>
-      <div className="row" style={{ justifyContent: 'space-between' }}>
-        <h1>
-          <Entity kind="market" /> Marché
-        </h1>
-        <span className="status" data-status={status}>
-          {STATUS_LABELS[status]}
+      <div className="screen-head">
+        <div>
+          <span className="eyebrow">Place des échanges</span>
+          <h1>
+            <Entity kind="market" /> Marché
+          </h1>
+        </div>
+        <span className="row">
+          {list && (
+            <span className="badge">
+              {list.offers.length} offre{list.offers.length > 1 ? 's' : ''}
+            </span>
+          )}
+          <span className="status" data-status={status}>
+            {STATUS_LABELS[status]}
+          </span>
         </span>
       </div>
 
-      <div className="panel row">
+      <MarketScene
+        stalls={stalls}
+        selected={selected}
+        onSelect={pick}
+        top={<span className="hint">Cliquez sur un étal pour voir son offre</span>}
+      />
+
+      <motion.div
+        className="panel row publish"
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={SPRING}
+      >
         {picker('Je cède', giveOptions, give, setGive, optionLabel)}
         {picker('contre', wantOptions, want, setWant, (good) => look(good).label)}
-        <button type="button" onClick={publish}>
+        <motion.button
+          type="button"
+          onClick={publish}
+          whileHover={{ y: -2 }}
+          whileTap={{ scale: 0.95 }}
+        >
           Publier l'offre
-        </button>
-      </div>
-      {message && (
-        <p className={message.error ? 'error' : 'muted'} role="status">
-          {message.text}
-        </p>
-      )}
+        </motion.button>
+      </motion.div>
+      <AnimatePresence mode="wait">
+        {message && (
+          <motion.p
+            key={message.text}
+            className={message.error ? 'error' : 'muted'}
+            role="status"
+            initial={{ opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0 }}
+          >
+            {message.text}
+          </motion.p>
+        )}
+      </AnimatePresence>
 
       <section className="panel" aria-label="Vos offres">
         <h2>Vos offres</h2>
         {mine.length === 0 && <p className="muted">Aucune offre en cours.</p>}
         <ul className="offers">
-          {mine.map((offer) => (
-            <li key={offer.offerId}>
-              <span>
-                <AmountsText amounts={offer.give} /> contre <AmountsText amounts={offer.want} />{' '}
-                <span className="muted">({OFFER_STATUS[offer.status]})</span>
-              </span>
-              {offer.status === 'open' && (
-                <button type="button" onClick={() => withdrawOffer(offer.offerId)}>
-                  Retirer
-                </button>
-              )}
-            </li>
-          ))}
+          <AnimatePresence initial={false}>
+            {mine.map((offer) =>
+              row(
+                offer,
+                <>
+                  <span>
+                    <AmountsText amounts={offer.give} /> contre <AmountsText amounts={offer.want} />{' '}
+                    <span className="badge" data-tone={offer.status === 'open' ? 'ok' : undefined}>
+                      {OFFER_STATUS[offer.status]}
+                    </span>
+                  </span>
+                  {offer.status === 'open' && (
+                    <button type="button" onClick={() => withdrawOffer(offer.offerId)}>
+                      Retirer
+                    </button>
+                  )}
+                </>,
+              ),
+            )}
+          </AnimatePresence>
         </ul>
       </section>
 
@@ -236,17 +326,27 @@ export function MarketScreen({ userId }: { userId: string }) {
         <h2>Offres des autres joueurs</h2>
         {others.length === 0 && <p className="muted">Aucune offre disponible.</p>}
         <ul className="offers">
-          {others.map((offer) => (
-            <li key={offer.offerId}>
-              <span>
-                {offer.sellerName} cède <AmountsText amounts={offer.give} /> contre{' '}
-                <AmountsText amounts={offer.want} />
-              </span>
-              <button type="button" onClick={() => acceptOffer(offer.offerId)}>
-                Accepter
-              </button>
-            </li>
-          ))}
+          <AnimatePresence initial={false}>
+            {others.map((offer) =>
+              row(
+                offer,
+                <>
+                  <span>
+                    <b>{offer.sellerName}</b> cède <AmountsText amounts={offer.give} /> contre{' '}
+                    <AmountsText amounts={offer.want} />
+                  </span>
+                  <motion.button
+                    type="button"
+                    onClick={() => acceptOffer(offer.offerId)}
+                    whileHover={{ y: -2 }}
+                    whileTap={{ scale: 0.95 }}
+                  >
+                    Accepter
+                  </motion.button>
+                </>,
+              ),
+            )}
+          </AnimatePresence>
         </ul>
       </section>
     </>
