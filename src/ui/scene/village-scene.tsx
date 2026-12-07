@@ -1,9 +1,18 @@
 'use client'
-import { ContactShadows, OrbitControls, Sparkles } from '@react-three/drei'
+import { OrbitControls, Sparkles } from '@react-three/drei'
 import { type ThreeEvent, useFrame } from '@react-three/fiber'
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
-import { type Group, MathUtils, type Mesh } from 'three'
-import { Burst, Flame, Mat, PALETTE, SceneLabel, Smoke, seeded } from './kit'
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  Color,
+  type Group,
+  type InstancedMesh,
+  MathUtils,
+  Matrix4,
+  type Mesh,
+  Quaternion,
+  Vector3,
+} from 'three'
+import { Burst, Flame, Ink, Mat, PALETTE, RBox, SceneLabel, Smoke, seeded } from './kit'
 import { Stage } from './stage'
 
 /**
@@ -76,21 +85,21 @@ function VillageWorld({
 
   return (
     <>
-      <fog attach="fog" args={['#1a2336', 22, 48]} />
-      <hemisphereLight args={['#cfe3ff', '#3a2a1c', 0.9]} />
+      <fog attach="fog" args={['#cdeeff', 28, 62]} />
+      <hemisphereLight args={['#d6f0ff', '#7fb36a', 1.25]} />
       <directionalLight
         position={[8, 14, 6]}
-        intensity={2.4}
-        color="#fff1d6"
+        intensity={2.6}
+        color="#fff4dc"
         castShadow
         shadow-mapSize={[1024, 1024]}
-        shadow-camera-left={-10}
-        shadow-camera-right={10}
-        shadow-camera-top={10}
-        shadow-camera-bottom={-10}
-        shadow-bias={-0.0005}
+        shadow-camera-left={-8}
+        shadow-camera-right={8}
+        shadow-camera-top={8}
+        shadow-camera-bottom={-8}
+        shadow-bias={-0.0008}
+        shadow-normalBias={0.03}
       />
-      <directionalLight position={[-10, 6, -8]} intensity={0.6} color="#7aa7ff" />
 
       <FloatingIsland>
         <Keep name={name} />
@@ -119,10 +128,9 @@ function VillageWorld({
         position={[0, 3, 0]}
         size={2.2}
         speed={0.25}
-        color="#ffe3a3"
-        opacity={0.6}
+        color="#fffbe6"
+        opacity={0.8}
       />
-      <ContactShadows position={[0, -4.2, 0]} opacity={0.35} scale={20} blur={2.8} far={6} />
       <OrbitControls
         makeDefault
         enablePan={false}
@@ -144,46 +152,53 @@ function VillageWorld({
 // Décor
 // ---------------------------------------------------------------------------
 
-/** Île flottante : plateau herbeux, falaise et rocher pendant, qui ondule doucement. */
+/** Île flottante : plateau d'herbe aux bords arrondis et dôme de roche, qui ondule doucement. */
 function FloatingIsland({ children }: { children: ReactNode }) {
   const group = useRef<Group>(null)
   useFrame(({ clock }) => {
     if (group.current) group.current.position.y = Math.sin(clock.elapsedTime * 0.6) * 0.12
   })
-  const rocks = useMemo(() => {
+  const pebbles = useMemo(() => {
     const random = seeded(7)
-    return Array.from({ length: 14 }, (_, i) => {
-      const angle = (i / 14) * Math.PI * 2 + random() * 0.3
+    return Array.from({ length: 10 }, (_, i) => {
+      const angle = (i / 10) * Math.PI * 2 + random() * 0.4
+      const radius = 3.2 + random() * 1.8
       return {
         key: i,
-        position: [Math.cos(angle) * 4.6, -1.6 - random() * 1.4, Math.sin(angle) * 4.6] as [
+        position: [Math.cos(angle) * radius, -1.4 - random() * 1.6, Math.sin(angle) * radius] as [
           number,
           number,
           number,
         ],
-        scale: 0.6 + random() * 0.9,
+        scale: 0.5 + random() * 0.6,
       }
     })
   }, [])
   return (
     <group ref={group}>
-      {/* Plateau d'herbe et sa bordure de terre. */}
+      {/* Plateau d'herbe, dont le bord est arrondi par un tore. */}
       <mesh receiveShadow position={[0, -0.15, 0]}>
-        <cylinderGeometry args={[6.2, 6, 0.3, 12]} />
+        <cylinderGeometry args={[6, 6, 0.3, 64]} />
         <Mat color={PALETTE.grass} />
       </mesh>
-      <mesh position={[0, -0.55, 0]}>
-        <cylinderGeometry args={[6, 5.4, 0.6, 12]} />
+      <mesh position={[0, -0.15, 0]} rotation={[Math.PI / 2, 0, 0]}>
+        <torusGeometry args={[6, 0.15, 12, 64]} />
+        <Mat color={PALETTE.grass} />
+        <Ink thickness={0.06} />
+      </mesh>
+      {/* Couche de terre. */}
+      <mesh position={[0, -0.6, 0]}>
+        <cylinderGeometry args={[6.02, 5.7, 0.6, 64]} />
         <Mat color={PALETTE.dirt} />
       </mesh>
-      {/* Rocher pendant sous l'île. */}
-      <mesh position={[0, -2.9, 0]} rotation={[Math.PI, 0.3, 0]}>
-        <coneGeometry args={[5.4, 4.2, 9, 3]} />
+      {/* Dôme de roche sous l'île. */}
+      <mesh position={[0, -0.9, 0]} scale={[5.7, 3.4, 5.7]}>
+        <sphereGeometry args={[1, 48, 16, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2]} />
         <Mat color={PALETTE.rockDark} />
       </mesh>
-      {rocks.map((rock) => (
+      {pebbles.map((rock) => (
         <mesh key={rock.key} position={rock.position} scale={rock.scale}>
-          <dodecahedronGeometry args={[0.7, 0]} />
+          <icosahedronGeometry args={[0.7, 2]} />
           <Mat color={PALETTE.rock} />
         </mesh>
       ))}
@@ -206,66 +221,75 @@ function Keep({ name }: { name?: string }) {
   ]
   return (
     <group position={[0, 0, 0]}>
-      <mesh castShadow receiveShadow position={[0, 0.5, 0]}>
-        <boxGeometry args={[2, 1, 2]} />
+      <RBox args={[2, 1, 2]} castShadow receiveShadow position={[0, 0.5, 0]}>
         <Mat color={PALETTE.stone} />
-      </mesh>
+        <Ink />
+      </RBox>
       {towers.map(([x, z]) => (
         <group key={`${x}${z}`} position={[x, 0, z]}>
           <mesh castShadow position={[0, 0.8, 0]}>
-            <cylinderGeometry args={[0.32, 0.36, 1.6, 8]} />
+            <cylinderGeometry args={[0.34, 0.38, 1.6, 24]} />
             <Mat color={PALETTE.stoneLight} />
+            <Ink />
           </mesh>
-          <mesh castShadow position={[0, 1.85, 0]}>
-            <coneGeometry args={[0.44, 0.6, 8]} />
+          <mesh castShadow position={[0, 1.9, 0]}>
+            <coneGeometry args={[0.5, 0.75, 24]} />
             <Mat color={PALETTE.roofBlue} />
+            <Ink />
+          </mesh>
+          <mesh position={[0, 2.32, 0]}>
+            <sphereGeometry args={[0.07, 12, 8]} />
+            <Mat color={PALETTE.gold} emissive={PALETTE.gold} emissiveIntensity={0.3} />
           </mesh>
         </group>
       ))}
-      <mesh castShadow position={[0, 1.6, 0]}>
-        <boxGeometry args={[1, 1.2, 1]} />
+      <RBox args={[1.1, 1.3, 1.1]} castShadow position={[0, 1.6, 0]}>
         <Mat color={PALETTE.stoneLight} />
-      </mesh>
-      <mesh castShadow position={[0, 2.55, 0]} rotation={[0, Math.PI / 4, 0]}>
-        <coneGeometry args={[0.85, 0.8, 4]} />
+        <Ink />
+      </RBox>
+      <mesh castShadow position={[0, 2.7, 0]}>
+        <coneGeometry args={[0.85, 1, 24]} />
         <Mat color={PALETTE.roof} />
+        <Ink />
       </mesh>
-      {/* Porte. */}
-      <mesh position={[0, 0.35, 1.01]}>
-        <boxGeometry args={[0.5, 0.7, 0.04]} />
+      {/* Porte arrondie. */}
+      <mesh position={[0, 0.3, 1.02]}>
+        <cylinderGeometry args={[0.26, 0.26, 0.05, 24, 1, false, -Math.PI / 2, Math.PI]} />
         <Mat color={PALETTE.woodDark} />
       </mesh>
+      <RBox args={[0.52, 0.32, 0.05]} position={[0, 0.16, 1.02]}>
+        <Mat color={PALETTE.woodDark} />
+      </RBox>
       {/* Mât et bannière. */}
-      <mesh position={[0, 3.3, 0]}>
-        <cylinderGeometry args={[0.03, 0.03, 1.1, 6]} />
+      <mesh position={[0, 3.55, 0]}>
+        <cylinderGeometry args={[0.03, 0.03, 1, 12]} />
         <Mat color={PALETTE.woodDark} />
       </mesh>
-      <group ref={flag} position={[0, 3.6, 0]}>
-        <mesh position={[0.3, 0, 0]}>
-          <boxGeometry args={[0.6, 0.36, 0.02]} />
+      <group ref={flag} position={[0, 3.85, 0]}>
+        <RBox args={[0.6, 0.36, 0.04]} position={[0.32, 0, 0]}>
           <Mat color={PALETTE.gold} emissive={PALETTE.gold} emissiveIntensity={0.25} />
-        </mesh>
+        </RBox>
       </group>
-      {name && <SceneLabel text={name} selected position={[0, 4.3, 0]} />}
+      {name && <SceneLabel text={name} selected position={[0, 4.5, 0]} />}
     </group>
   )
 }
 
-/** Arbres disposés autour de l'île, à l'écart des bâtiments. */
+/**
+ * Arbres « boules » disposés autour de l'île, à l'écart des bâtiments. Les troncs et les
+ * feuillages sont instanciés : quelques appels de rendu suffisent pour toute la forêt.
+ */
 function Trees() {
+  const trunks = useRef<InstancedMesh>(null)
+  const crowns = useRef<InstancedMesh>(null)
   const trees = useMemo(() => {
     const random = seeded(42)
-    const result: {
-      key: number
-      position: [number, number, number]
-      scale: number
-      tone: string
-    }[] = []
+    const result: { x: number; z: number; scale: number; light: boolean }[] = []
     let attempts = 0
-    while (result.length < 26 && attempts < 400) {
+    while (result.length < 24 && attempts < 400) {
       attempts++
       const angle = random() * Math.PI * 2
-      const radius = 2.2 + random() * 3.6
+      const radius = 2.2 + random() * 3.4
       const x = Math.cos(angle) * radius
       const z = Math.sin(angle) * radius
       const nearBuilding = Object.values(SLOTS).some(
@@ -273,38 +297,55 @@ function Trees() {
       )
       const onPath = Math.abs(x) < 0.7 && z > 1
       if (nearBuilding || onPath || Math.hypot(x, z) < 2) continue
-      result.push({
-        key: result.length,
-        position: [x, 0, z],
-        scale: 0.55 + random() * 0.6,
-        tone: random() > 0.5 ? PALETTE.leaf : PALETTE.leafLight,
-      })
+      result.push({ x, z, scale: 0.6 + random() * 0.55, light: random() > 0.5 })
     }
     return result
   }, [])
+
+  useLayoutEffect(() => {
+    const matrix = new Matrix4()
+    const position = new Vector3()
+    const rotation = new Quaternion()
+    const size = new Vector3()
+    const light = new Color(PALETTE.leafLight)
+    const dark = new Color(PALETTE.leaf)
+    trees.forEach((tree, i) => {
+      position.set(tree.x, 0.3 * tree.scale, tree.z)
+      size.setScalar(tree.scale)
+      trunks.current?.setMatrixAt(i, matrix.compose(position, rotation, size))
+      // Deux boules par arbre : une grosse en bas, une plus petite au sommet.
+      position.set(tree.x, 0.95 * tree.scale, tree.z)
+      size.set(tree.scale, tree.scale * 0.92, tree.scale)
+      crowns.current?.setMatrixAt(i * 2, matrix.compose(position, rotation, size))
+      position.set(tree.x + 0.08 * tree.scale, 1.42 * tree.scale, tree.z - 0.05 * tree.scale)
+      size.setScalar(tree.scale * 0.68)
+      crowns.current?.setMatrixAt(i * 2 + 1, matrix.compose(position, rotation, size))
+      crowns.current?.setColorAt(i * 2, tree.light ? light : dark)
+      crowns.current?.setColorAt(i * 2 + 1, tree.light ? light : dark)
+    })
+    for (const mesh of [trunks.current, crowns.current]) {
+      if (!mesh) continue
+      mesh.instanceMatrix.needsUpdate = true
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
+      mesh.computeBoundingSphere()
+    }
+  }, [trees])
+
   return (
     <>
-      {trees.map((tree) => (
-        <group key={tree.key} position={tree.position} scale={tree.scale}>
-          <mesh castShadow position={[0, 0.3, 0]}>
-            <cylinderGeometry args={[0.08, 0.12, 0.6, 5]} />
-            <Mat color={PALETTE.woodDark} />
-          </mesh>
-          <mesh castShadow position={[0, 0.95, 0]}>
-            <coneGeometry args={[0.5, 1, 6]} />
-            <Mat color={tree.tone} />
-          </mesh>
-          <mesh castShadow position={[0, 1.4, 0]}>
-            <coneGeometry args={[0.36, 0.7, 6]} />
-            <Mat color={tree.tone} />
-          </mesh>
-        </group>
-      ))}
+      <instancedMesh ref={trunks} args={[undefined, undefined, trees.length]} castShadow>
+        <cylinderGeometry args={[0.09, 0.13, 0.6, 12]} />
+        <Mat color={PALETTE.woodDark} />
+      </instancedMesh>
+      <instancedMesh ref={crowns} args={[undefined, undefined, trees.length * 2]} castShadow>
+        <icosahedronGeometry args={[0.5, 2]} />
+        <Mat color="#ffffff" />
+      </instancedMesh>
     </>
   )
 }
 
-/** Chemins de terre qui relient le donjon aux bâtiments. */
+/** Chemins de sable qui relient le donjon aux bâtiments. */
 function Paths() {
   return (
     <>
@@ -318,63 +359,68 @@ function Paths() {
             position={[position[0] / 2, 0.011, position[2] / 2]}
             rotation={[-Math.PI / 2, 0, angle]}
           >
-            <planeGeometry args={[0.5, length]} />
-            <Mat color="#9a7b55" />
+            <planeGeometry args={[0.55, length]} />
+            <Mat color={PALETTE.path} />
           </mesh>
         )
       })}
       <mesh receiveShadow position={[0, 0.012, 2.4]} rotation={[-Math.PI / 2, 0, 0]}>
-        <planeGeometry args={[0.6, 3]} />
-        <Mat color="#9a7b55" />
+        <planeGeometry args={[0.65, 3]} />
+        <Mat color={PALETTE.path} />
       </mesh>
     </>
   )
 }
 
-/** Nuages qui dérivent lentement autour de l'île. */
+/** Nuages ronds qui dérivent lentement sous l'île : une seule géométrie instanciée. */
 function Clouds() {
   const group = useRef<Group>(null)
+  const puffs = useRef<InstancedMesh>(null)
   useFrame((_, delta) => {
     if (group.current) group.current.rotation.y += delta * 0.02
   })
-  const clouds = useMemo(() => {
+  const transforms = useMemo(() => {
     const random = seeded(3)
+    const result: { position: Vector3; scale: Vector3 }[] = []
     // Une mer de nuages, sous le plateau : elle ne masque jamais le village.
-    return Array.from({ length: 9 }, (_, i) => {
+    for (let i = 0; i < 9; i++) {
       const angle = (i / 9) * Math.PI * 2
       const radius = 8 + random() * 4
-      return {
-        key: i,
-        position: [Math.cos(angle) * radius, -4.6 + random() * 1.8, Math.sin(angle) * radius] as [
-          number,
-          number,
-          number,
-        ],
-        scale: 1 + random() * 0.7,
-        puffs: Array.from({ length: 4 }, (_, j) => ({
-          key: j,
-          position: [j * 0.7 - 1, random() * 0.3, random() * 0.4] as [number, number, number],
-          radius: 0.6 + random() * 0.4,
-        })),
+      const center = new Vector3(
+        Math.cos(angle) * radius,
+        -4.6 + random() * 1.8,
+        Math.sin(angle) * radius,
+      )
+      const scale = 1 + random() * 0.7
+      for (let j = 0; j < 4; j++) {
+        const r = (0.6 + random() * 0.4) * scale
+        result.push({
+          position: center
+            .clone()
+            .add(new Vector3((j * 0.7 - 1) * scale, random() * 0.2, random() * 0.4)),
+          scale: new Vector3(r, r * 0.7, r),
+        })
       }
-    })
+    }
+    return result
   }, [])
+  useLayoutEffect(() => {
+    const matrix = new Matrix4()
+    const rotation = new Quaternion()
+    transforms.forEach(({ position, scale }, i) => {
+      puffs.current?.setMatrixAt(i, matrix.compose(position, rotation, scale))
+    })
+    if (puffs.current) {
+      puffs.current.instanceMatrix.needsUpdate = true
+      puffs.current.computeBoundingSphere()
+    }
+  }, [transforms])
   return (
     <group ref={group}>
-      {clouds.map((cloud) => (
-        <group
-          key={cloud.key}
-          position={cloud.position}
-          scale={[cloud.scale, cloud.scale * 0.55, cloud.scale]}
-        >
-          {cloud.puffs.map((puff) => (
-            <mesh key={puff.key} position={puff.position}>
-              <icosahedronGeometry args={[puff.radius, 0]} />
-              <meshStandardMaterial color={PALETTE.cloud} flatShading transparent opacity={0.9} />
-            </mesh>
-          ))}
-        </group>
-      ))}
+      <instancedMesh ref={puffs} args={[undefined, undefined, transforms.length]}>
+        <icosahedronGeometry args={[1, 3]} />
+        <Mat color={PALETTE.cloud} />
+      </instancedMesh>
     </group>
   )
 }
@@ -503,14 +549,13 @@ function Banner({ level }: { level: number }) {
   return (
     <group position={[0.9, 0, 0.7]}>
       <mesh position={[0, 0.9, 0]}>
-        <cylinderGeometry args={[0.025, 0.025, 1.8, 5]} />
+        <cylinderGeometry args={[0.025, 0.025, 1.8, 24]} />
         <Mat color={PALETTE.woodDark} />
       </mesh>
       <group ref={cloth} position={[0, 1.6, 0]}>
-        <mesh position={[0.18, 0, 0]}>
-          <boxGeometry args={[0.36, 0.26, 0.015]} />
+        <RBox args={[0.36, 0.26, 0.015]} position={[0.18, 0, 0]}>
           <Mat color={color} emissive={color} emissiveIntensity={level >= 10 ? 0.8 : 0.2} />
-        </mesh>
+        </RBox>
       </group>
     </group>
   )
@@ -538,17 +583,16 @@ function ConstructionSite() {
         <Mat color={PALETTE.dirt} />
       </mesh>
       {stakes.map(([x, z]) => (
-        <mesh key={`${x}${z}`} castShadow position={[x, 0.3, z]}>
-          <boxGeometry args={[0.07, 0.6, 0.07]} />
+        <RBox args={[0.07, 0.6, 0.07]} key={`${x}${z}`} castShadow position={[x, 0.3, z]}>
           <Mat color={PALETTE.wood} />
-        </mesh>
+        </RBox>
       ))}
       <mesh ref={ghost} position={[0, 0.6, 0]}>
         <boxGeometry args={[1.3, 1.1, 1.1]} />
         <meshBasicMaterial color={PALETTE.gold} transparent opacity={0.15} wireframe />
       </mesh>
       <mesh castShadow position={[0.3, 0.08, 0.2]} rotation={[0, 0.4, Math.PI / 2]}>
-        <cylinderGeometry args={[0.08, 0.08, 0.8, 6]} />
+        <cylinderGeometry args={[0.08, 0.08, 0.8, 24]} />
         <Mat color={PALETTE.wood} />
       </mesh>
     </group>
@@ -589,6 +633,7 @@ function GableRoof({
     >
       <cylinderGeometry args={[1, 1, depth, 3]} />
       <Mat color={color} />
+      <Ink />
     </mesh>
   )
 }
@@ -602,19 +647,18 @@ function Sawmill({ level }: { level: number }) {
   const logs = Math.min(9, 1 + Math.floor(level / 1.2))
   return (
     <group>
-      <mesh castShadow receiveShadow position={[0, 0.45, 0]}>
-        <boxGeometry args={[1.4, 0.9, 1]} />
+      <RBox args={[1.4, 0.9, 1]} castShadow receiveShadow position={[0, 0.45, 0]}>
         <Mat color={PALETTE.wood} />
-      </mesh>
+        <Ink />
+      </RBox>
       <GableRoof width={1.6} depth={1.2} height={0.55} color={PALETTE.roof} y={0.9} />
       {level >= 5 && (
-        <mesh castShadow position={[-0.4, 1.4, 0]}>
-          <boxGeometry args={[0.5, 0.4, 0.5]} />
+        <RBox args={[0.5, 0.4, 0.5]} castShadow position={[-0.4, 1.4, 0]}>
           <Mat color={PALETTE.woodDark} />
-        </mesh>
+        </RBox>
       )}
       <mesh ref={blade} position={[0.72, 0.55, 0.2]} rotation={[0, Math.PI / 2, 0]}>
-        <cylinderGeometry args={[0.38, 0.38, 0.03, 12]} />
+        <cylinderGeometry args={[0.38, 0.38, 0.03, 24]} />
         <Mat color={PALETTE.iron} metalness={0.6} roughness={0.3} />
       </mesh>
       {Array.from({ length: logs }, (_, i) => {
@@ -628,7 +672,7 @@ function Sawmill({ level }: { level: number }) {
             position={[-0.3 + col * 0.24 + row * 0.12, 0.1 + row * 0.2, -0.85]}
             rotation={[0, 0, Math.PI / 2]}
           >
-            <cylinderGeometry args={[0.1, 0.1, 0.9, 7]} />
+            <cylinderGeometry args={[0.1, 0.1, 0.9, 24]} />
             <Mat color={i % 2 ? PALETTE.wood : '#b57d47'} />
           </mesh>
         )
@@ -647,40 +691,42 @@ function Quarry({ level }: { level: number }) {
   return (
     <group>
       {[0, 1, 2].map((step) => (
-        <mesh key={step} castShadow receiveShadow position={[0, 0.12 + step * 0.22, -0.2 * step]}>
-          <boxGeometry args={[1.7 - step * 0.4, 0.24, 1.3 - step * 0.3]} />
+        <RBox
+          args={[1.7 - step * 0.4, 0.24, 1.3 - step * 0.3]}
+          key={step}
+          castShadow
+          receiveShadow
+          position={[0, 0.12 + step * 0.22, -0.2 * step]}
+        >
           <Mat color={step % 2 ? PALETTE.rock : PALETTE.stone} />
-        </mesh>
+          <Ink />
+        </RBox>
       ))}
       {Array.from({ length: blocks }, (_, i) => (
-        <mesh
+        <RBox
+          args={[0.3, 0.22, 0.3]}
           // biome-ignore lint/suspicious/noArrayIndexKey: éléments décoratifs fixes et ordonnés.
           key={i}
           castShadow
           position={[-0.6 + (i % 4) * 0.36, 0.13 + Math.floor(i / 4) * 0.24, 0.85]}
         >
-          <boxGeometry args={[0.3, 0.22, 0.3]} />
           <Mat color={PALETTE.stoneLight} />
-        </mesh>
+        </RBox>
       ))}
       <group position={[0.75, 0, -0.5]}>
-        <mesh castShadow position={[0, 0.8, 0]}>
-          <boxGeometry args={[0.1, 1.6, 0.1]} />
+        <RBox args={[0.1, 1.6, 0.1]} castShadow position={[0, 0.8, 0]}>
           <Mat color={PALETTE.woodDark} />
-        </mesh>
+        </RBox>
         <group ref={crane} position={[0, 1.55, 0]}>
-          <mesh castShadow position={[-0.45, 0, 0]}>
-            <boxGeometry args={[1, 0.08, 0.08]} />
+          <RBox args={[1, 0.08, 0.08]} castShadow position={[-0.45, 0, 0]}>
             <Mat color={PALETTE.wood} />
-          </mesh>
-          <mesh position={[-0.9, -0.3, 0]}>
-            <boxGeometry args={[0.02, 0.6, 0.02]} />
+          </RBox>
+          <RBox args={[0.02, 0.6, 0.02]} position={[-0.9, -0.3, 0]}>
             <Mat color="#333" />
-          </mesh>
-          <mesh castShadow position={[-0.9, -0.65, 0]}>
-            <boxGeometry args={[0.2, 0.16, 0.2]} />
+          </RBox>
+          <RBox args={[0.2, 0.16, 0.2]} castShadow position={[-0.9, -0.65, 0]}>
             <Mat color={PALETTE.stoneLight} />
-          </mesh>
+          </RBox>
         </group>
       </group>
     </group>
@@ -697,38 +743,34 @@ function Mine({ level }: { level: number }) {
   return (
     <group>
       <mesh castShadow receiveShadow position={[0, 0.45, -0.3]} scale={[1.3, 0.9, 1]}>
-        <dodecahedronGeometry args={[1, 0]} />
+        <icosahedronGeometry args={[1, 2]} />
         <Mat color={PALETTE.rock} />
+        <Ink />
       </mesh>
-      <mesh position={[0, 0.35, 0.55]}>
-        <boxGeometry args={[0.6, 0.7, 0.3]} />
+      <RBox args={[0.6, 0.7, 0.3]} position={[0, 0.35, 0.55]}>
         <meshBasicMaterial color="#0b0b0f" />
-      </mesh>
+      </RBox>
       {/* Étais en bois de l'entrée. */}
       {[-0.34, 0.34].map((x) => (
-        <mesh key={x} castShadow position={[x, 0.38, 0.72]}>
-          <boxGeometry args={[0.08, 0.76, 0.08]} />
+        <RBox args={[0.08, 0.76, 0.08]} key={x} castShadow position={[x, 0.38, 0.72]}>
           <Mat color={PALETTE.wood} />
-        </mesh>
+        </RBox>
       ))}
-      <mesh castShadow position={[0, 0.78, 0.72]}>
-        <boxGeometry args={[0.8, 0.1, 0.1]} />
+      <RBox args={[0.8, 0.1, 0.1]} castShadow position={[0, 0.78, 0.72]}>
         <Mat color={PALETTE.wood} />
-      </mesh>
+      </RBox>
       {/* Rails et wagonnet. */}
       {[-0.15, 0.15].map((x) => (
-        <mesh key={x} position={[x, 0.02, 1]}>
-          <boxGeometry args={[0.03, 0.03, 1]} />
+        <RBox args={[0.03, 0.03, 1]} key={x} position={[x, 0.02, 1]}>
           <Mat color={PALETTE.iron} metalness={0.5} />
-        </mesh>
+        </RBox>
       ))}
       <group ref={cart} position={[0, 0, 0.75]}>
-        <mesh castShadow position={[0, 0.16, 0]}>
-          <boxGeometry args={[0.4, 0.2, 0.3]} />
+        <RBox args={[0.4, 0.2, 0.3]} castShadow position={[0, 0.16, 0]}>
           <Mat color={PALETTE.iron} metalness={0.4} />
-        </mesh>
+        </RBox>
         <mesh position={[0, 0.28, 0]}>
-          <icosahedronGeometry args={[0.13, 0]} />
+          <icosahedronGeometry args={[0.13, 3]} />
           <Mat
             color={PALETTE.gold}
             emissive={PALETTE.gold}
@@ -775,36 +817,33 @@ function Mine({ level }: { level: number }) {
 function Forge({ level }: { level: number }) {
   return (
     <group>
-      <mesh castShadow receiveShadow position={[0, 0.5, 0]}>
-        <boxGeometry args={[1.4, 1, 1.1]} />
+      <RBox args={[1.4, 1, 1.1]} castShadow receiveShadow position={[0, 0.5, 0]}>
         <Mat color={PALETTE.rock} />
-      </mesh>
+        <Ink />
+      </RBox>
       <GableRoof width={1.6} depth={1.3} height={0.5} color={PALETTE.roofBlue} y={1} />
-      <mesh castShadow position={[0.45, 1.5, -0.25]}>
-        <boxGeometry args={[0.3, 1, 0.3]} />
+      <RBox args={[0.3, 1, 0.3]} castShadow position={[0.45, 1.5, -0.25]}>
         <Mat color={PALETTE.rockDark} />
-      </mesh>
+        <Ink />
+      </RBox>
       <group position={[0.45, 2, -0.25]}>
         <Smoke count={5 + Math.min(level, 6)} color="#8f8a85" />
       </group>
       {/* Foyer ouvert, dont la lueur grandit avec le niveau. */}
-      <mesh position={[0, 0.35, 0.56]}>
-        <boxGeometry args={[0.55, 0.45, 0.05]} />
+      <RBox args={[0.55, 0.45, 0.05]} position={[0, 0.35, 0.56]}>
         <meshBasicMaterial color={PALETTE.ember} toneMapped={false} />
-      </mesh>
+      </RBox>
       <group position={[0, 0.25, 0.75]}>
         <Flame scale={0.6} intensity={2 + level * 0.6} distance={3.5} seed={level} />
       </group>
       {/* Enclume. */}
       <group position={[-0.55, 0, 0.85]}>
-        <mesh castShadow position={[0, 0.15, 0]}>
-          <boxGeometry args={[0.18, 0.3, 0.18]} />
+        <RBox args={[0.18, 0.3, 0.18]} castShadow position={[0, 0.15, 0]}>
           <Mat color={PALETTE.woodDark} />
-        </mesh>
-        <mesh castShadow position={[0, 0.35, 0]}>
-          <boxGeometry args={[0.38, 0.12, 0.18]} />
+        </RBox>
+        <RBox args={[0.38, 0.12, 0.18]} castShadow position={[0, 0.35, 0]}>
           <Mat color={PALETTE.iron} metalness={0.7} roughness={0.35} />
-        </mesh>
+        </RBox>
       </group>
     </group>
   )

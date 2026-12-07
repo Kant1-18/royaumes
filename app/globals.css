@@ -228,10 +228,10 @@ button.link:hover:not(:disabled) { filter: none; box-shadow: none; text-decorati
   overflow: hidden;
   border: 1px solid var(--panel-border);
   box-shadow: var(--shadow), 0 0 0 1px rgb(0 0 0 / 0.4);
-  background: radial-gradient(120% 90% at 50% 0%, #2b3b5c 0%, #121827 60%, #0b0e15 100%);
+  background: linear-gradient(180deg, #5fb8ff 0%, #a6dcff 45%, #e4f6ff 100%);
   isolation: isolate;
 }
-.stage[data-tone='dungeon'] { background: radial-gradient(120% 90% at 50% 30%, #3a2218 0%, #140d0b 60%, #070505 100%); }
+.stage[data-tone='dungeon'] { background: radial-gradient(120% 90% at 50% 30%, #4a2a30 0%, #1c1018 60%, #0d0709 100%); }
 .stage canvas { display: block; touch-action: none; }
 .stage .stage-overlay {
   position: absolute; inset: auto 0 0 0; z-index: 2; pointer-events: none;

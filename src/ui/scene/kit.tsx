@@ -1,42 +1,49 @@
 'use client'
-import { useFrame, useThree } from '@react-three/fiber'
-import { useContext, useEffect, useMemo, useRef } from 'react'
+import { Outlines } from '@react-three/drei'
+import { type ThreeElements, useFrame, useThree } from '@react-three/fiber'
+import { type ReactNode, useContext, useEffect, useMemo, useRef } from 'react'
 import {
+  type BufferGeometry,
   CanvasTexture,
+  DataTexture,
   type Group,
   type Mesh,
   type MeshStandardMaterial,
+  NearestFilter,
   type PointLight,
   type Sprite,
   SRGBColorSpace,
   Vector3,
 } from 'three'
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import { LabelLayer } from './stage'
 
 /**
- * Petites pièces réutilisables des scènes : matériaux « low poly », fumée, flammes.
+ * Petites pièces réutilisables des scènes : matériau « toon », boîtes arrondies,
+ * contours, fumée, flammes.
  * Tout est construit à partir de formes simples : aucune ressource n'est téléchargée.
  */
 
 /** Couleurs des scènes, accordées à la palette de l'interface. */
 export const PALETTE = {
-  grass: '#5f9a4c',
-  grassDark: '#4a7d3c',
-  dirt: '#7a5a3a',
-  rock: '#6d6f78',
-  rockDark: '#4b4c55',
-  wood: '#9b6a3c',
-  woodDark: '#6b4527',
-  roof: '#a8473b',
-  roofBlue: '#3e5d8f',
-  stone: '#a7a9b3',
-  stoneLight: '#c9cbd3',
-  gold: '#f2c14e',
+  grass: '#7ccb5a',
+  grassDark: '#5aa845',
+  dirt: '#c48a52',
+  path: '#f0d59a',
+  rock: '#a9b1c4',
+  rockDark: '#8790a6',
+  wood: '#d0904e',
+  woodDark: '#8f5a33',
+  roof: '#ec5b4d',
+  roofBlue: '#4d8ff0',
+  stone: '#ebe6da',
+  stoneLight: '#fbf8f0',
+  gold: '#ffc83d',
   ember: '#ff8a3d',
-  leaf: '#3f7f46',
-  leafLight: '#62a85a',
-  cloud: '#f4f1ea',
-  iron: '#5b6270',
+  leaf: '#38b25a',
+  leafLight: '#86dc6a',
+  cloud: '#ffffff',
+  iron: '#7d8799',
 } as const
 
 /** Générateur pseudo-aléatoire déterministe : la scène est identique à chaque visite. */
@@ -48,12 +55,35 @@ export function seeded(seed: number) {
   }
 }
 
-/** Matériau standard à facettes, pour l'aspect « low poly ». */
+/**
+ * Dégradé de l'ombrage « toon » : trois tons francs (ombre, demi-teinte, lumière), partagés par
+ * tous les matériaux. C'est lui qui donne l'aspect dessin animé, pour un coût quasi nul.
+ */
+const TOON_RAMP = (() => {
+  const texture = new DataTexture(
+    new Uint8Array([110, 110, 110, 255, 190, 190, 190, 255, 255, 255, 255, 255]),
+    3,
+    1,
+  )
+  texture.minFilter = NearestFilter
+  texture.magFilter = NearestFilter
+  texture.generateMipmaps = false
+  texture.needsUpdate = true
+  return texture
+})()
+
+/** Couleur des contours encrés. */
+export const INK = '#2a1a12'
+
+/**
+ * Matériau « toon » : ombrage en aplats doux, sans facettes. Les propriétés roughness et
+ * metalness sont acceptées pour compatibilité, mais un éclat métallique se traduit
+ * simplement par une légère lueur.
+ */
 export function Mat({
   color,
   emissive,
   emissiveIntensity = 0,
-  roughness = 0.85,
   metalness = 0,
   transparent,
   opacity,
@@ -67,17 +97,52 @@ export function Mat({
   opacity?: number
 }) {
   return (
-    <meshStandardMaterial
+    <meshToonMaterial
       color={color}
-      emissive={emissive ?? '#000000'}
-      emissiveIntensity={emissiveIntensity}
-      roughness={roughness}
-      metalness={metalness}
-      flatShading
+      gradientMap={TOON_RAMP}
+      emissive={emissive ?? (metalness > 0.5 ? color : '#000000')}
+      emissiveIntensity={emissive ? emissiveIntensity : metalness > 0.5 ? 0.12 : 0}
       transparent={transparent}
       opacity={opacity}
     />
   )
+}
+
+/**
+ * Boîte aux arêtes arrondies, géométrie mise en cache par dimensions : deux boîtes de même
+ * taille partagent la même géométrie. Le rayon s'adapte à la plus petite dimension.
+ */
+const roundedCache = new Map<string, BufferGeometry>()
+export function roundedGeometry(w: number, h: number, d: number) {
+  const key = `${w}|${h}|${d}`
+  let geometry = roundedCache.get(key)
+  if (!geometry) {
+    const radius = Math.min(w, h, d) * 0.22
+    geometry = new RoundedBoxGeometry(w, h, d, 2, radius)
+    roundedCache.set(key, geometry)
+  }
+  return geometry
+}
+
+export function RBox({
+  args,
+  children,
+  ...props
+}: { args: [number, number, number]; children?: ReactNode } & Omit<ThreeElements['mesh'], 'args'>) {
+  return (
+    <mesh geometry={roundedGeometry(args[0], args[1], args[2])} {...props}>
+      {children}
+    </mesh>
+  )
+}
+
+/**
+ * Contour encré, réservé aux silhouettes principales : il ajoute un rendu par objet.
+ * L'épaisseur s'exprime en unités de la scène : la valeur par défaut convient au village,
+ * vu de loin ; le donjon, vu de près, en passe une plus fine.
+ */
+export function Ink({ thickness = 0.045 }: { thickness?: number }) {
+  return <Outlines thickness={thickness} color={INK} />
 }
 
 /** Panache de fumée : des sphères qui montent, grossissent et s'effacent. */
@@ -114,12 +179,12 @@ export function Smoke({
             puffs.current[i] = m
           }}
         >
-          <icosahedronGeometry args={[1, 0]} />
-          <meshStandardMaterial
+          <icosahedronGeometry args={[1, 2]} />
+          <meshToonMaterial
             color={color}
+            gradientMap={TOON_RAMP}
             transparent
             opacity={0}
-            flatShading
             depthWrite={false}
           />
         </mesh>
@@ -154,11 +219,11 @@ export function Flame({
     <group>
       <group ref={flame}>
         <mesh position={[0, 0.18, 0]}>
-          <coneGeometry args={[0.12, 0.42, 6]} />
+          <coneGeometry args={[0.12, 0.42, 16]} />
           <meshBasicMaterial color={color} toneMapped={false} />
         </mesh>
         <mesh position={[0, 0.13, 0]}>
-          <coneGeometry args={[0.07, 0.26, 6]} />
+          <coneGeometry args={[0.07, 0.26, 16]} />
           <meshBasicMaterial color="#ffe29a" toneMapped={false} />
         </mesh>
       </group>

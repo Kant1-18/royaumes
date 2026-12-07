@@ -1,7 +1,8 @@
 'use client'
+import { PerformanceMonitor } from '@react-three/drei'
 import { Canvas } from '@react-three/fiber'
 import { createContext, type ReactNode, Suspense, useEffect, useRef, useState } from 'react'
-import { ACESFilmicToneMapping, SRGBColorSpace } from 'three'
+import { NeutralToneMapping, SRGBColorSpace } from 'three'
 
 /**
  * Calque HTML posé sur le canevas, dans lequel les scènes placent leurs étiquettes.
@@ -45,24 +46,52 @@ export function Stage({
   const [webgl, setWebgl] = useState<boolean | undefined>(undefined)
   useEffect(() => setWebgl(supportsWebGL()), [])
   const labels = useRef<HTMLDivElement>(null)
+  const frame = useRef<HTMLDivElement>(null)
+
+  // Fluidité : la scène n'est dessinée que lorsqu'elle est visible à l'écran et que l'onglet
+  // est actif ; la résolution baisse d'elle-même si l'appareil peine à suivre.
+  const [visible, setVisible] = useState(true)
+  const [dpr, setDpr] = useState(1.5)
+  useEffect(() => {
+    setDpr(Math.min(window.devicePixelRatio || 1, 1.5))
+    const node = frame.current
+    if (!node) return
+    let onScreen = true
+    const update = () => setVisible(onScreen && !document.hidden)
+    const observer = new IntersectionObserver(([entry]) => {
+      onScreen = entry.isIntersecting
+      update()
+    })
+    observer.observe(node)
+    document.addEventListener('visibilitychange', update)
+    return () => {
+      observer.disconnect()
+      document.removeEventListener('visibilitychange', update)
+    }
+  }, [])
 
   return (
-    <div className={['stage', className].filter(Boolean).join(' ')} data-tone={tone}>
+    <div ref={frame} className={['stage', className].filter(Boolean).join(' ')} data-tone={tone}>
       {webgl && (
         <Canvas
           aria-label={label}
           role="img"
           shadows
-          dpr={[1, 2]}
+          dpr={dpr}
+          frameloop={visible ? 'always' : 'never'}
           camera={{ position: camera.position, fov: camera.fov ?? 40, near: 0.1, far: 200 }}
           gl={{
             antialias: true,
             alpha: true,
             powerPreference: 'high-performance',
-            toneMapping: ACESFilmicToneMapping,
+            toneMapping: NeutralToneMapping,
             outputColorSpace: SRGBColorSpace,
           }}
         >
+          <PerformanceMonitor
+            onDecline={() => setDpr(1)}
+            onIncline={() => setDpr(Math.min(window.devicePixelRatio || 1, 1.5))}
+          />
           <LabelLayer.Provider value={labels}>
             <Suspense fallback={null}>{children}</Suspense>
           </LabelLayer.Provider>

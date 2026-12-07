@@ -1,9 +1,18 @@
 'use client'
 import { Billboard, OrbitControls, Sparkles } from '@react-three/drei'
 import { type ThreeEvent, useFrame, useThree } from '@react-three/fiber'
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
-import { type Group, MathUtils, type Mesh, type MeshStandardMaterial, Vector3 } from 'three'
-import { Burst, Flame, FloatingText, Mat, PALETTE, seeded } from './kit'
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  Color,
+  type Group,
+  type InstancedMesh,
+  MathUtils,
+  Matrix4,
+  type Mesh,
+  type MeshStandardMaterial,
+  Vector3,
+} from 'three'
+import { Burst, Flame, FloatingText, Ink, Mat, PALETTE, RBox, roundedGeometry, seeded } from './kit'
 import { Stage } from './stage'
 
 /**
@@ -128,15 +137,15 @@ function DungeonWorld({
 
   return (
     <>
-      <color attach="background" args={['#0b0807']} />
-      <fog attach="fog" args={['#0b0807', 9, 22]} />
-      <ambientLight intensity={0.55} color="#ffd9b0" />
-      <pointLight position={[0, 3.5, 5]} intensity={10} distance={12} color="#ffb27a" />
-      <hemisphereLight args={['#6b5a4a', '#120c08', 0.5]} />
+      <color attach="background" args={['#15111f']} />
+      <fog attach="fog" args={['#15111f', 10, 24]} />
+      <ambientLight intensity={0.45} color="#c9c2ff" />
+      <pointLight position={[0, 3.5, 5]} intensity={5} distance={13} color="#ffd2a8" />
+      <hemisphereLight args={['#d9d2ff', '#241a30', 0.7]} />
       <directionalLight
         position={[3, 8, 6]}
-        intensity={phase === 'lost' ? 0.3 : 0.9}
-        color={phase === 'lost' ? '#ff6b6b' : '#ffe2c2'}
+        intensity={phase === 'lost' ? 0.4 : 1}
+        color={phase === 'lost' ? '#ff6b6b' : '#fff0dc'}
         castShadow
         shadow-mapSize={[1024, 1024]}
       />
@@ -233,22 +242,32 @@ function DungeonWorld({
 
 /** Sol dallé, murs, piliers, torches et double porte qui s'ouvre à chaque nouvelle salle. */
 function Room({ room, open }: { room: number; open: boolean }) {
+  // Dalles du sol : une seule géométrie arrondie, instanciée, avec une teinte par dalle.
+  const floor = useRef<InstancedMesh>(null)
   const tiles = useMemo(() => {
     const random = seeded(11)
-    const result: { key: string; position: [number, number, number]; color: string }[] = []
+    const result: { x: number; y: number; z: number; color: Color }[] = []
+    const light = new Color('#a9a3bf')
+    const dark = new Color('#847d9c')
     for (let x = -5; x <= 5; x++) {
       for (let z = -4; z <= 4; z++) {
-        const shade = 0.82 + random() * 0.18
-        const c = Math.round(72 * shade)
-        result.push({
-          key: `${x},${z}`,
-          position: [x, -0.1 + random() * 0.04, z],
-          color: `rgb(${c + 8}, ${c}, ${c - 6})`,
-        })
+        result.push({ x, y: -0.1 + random() * 0.04, z, color: dark.clone().lerp(light, random()) })
       }
     }
     return result
   }, [])
+  useLayoutEffect(() => {
+    const mesh = floor.current
+    if (!mesh) return
+    const matrix = new Matrix4()
+    tiles.forEach((tile, i) => {
+      mesh.setMatrixAt(i, matrix.makeTranslation(tile.x, tile.y, tile.z))
+      mesh.setColorAt(i, tile.color)
+    })
+    mesh.instanceMatrix.needsUpdate = true
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
+    mesh.computeBoundingSphere()
+  }, [tiles])
 
   // Ouverture de la porte : rejouée à chaque changement de salle.
   const left = useRef<Group>(null)
@@ -271,79 +290,77 @@ function Room({ room, open }: { room: number; open: boolean }) {
 
   return (
     <group>
-      {tiles.map((tile) => (
-        <mesh key={tile.key} receiveShadow position={tile.position}>
-          <boxGeometry args={[0.96, 0.2, 0.96]} />
-          <Mat color={tile.color} />
-        </mesh>
-      ))}
+      <instancedMesh
+        ref={floor}
+        args={[roundedGeometry(0.94, 0.22, 0.94), undefined, tiles.length]}
+        receiveShadow
+      >
+        <Mat color="#ffffff" />
+      </instancedMesh>
       {/* Mur du fond et murs latéraux. */}
-      <mesh receiveShadow position={[0, 2, -4.6]}>
-        <boxGeometry args={[11, 4.4, 0.4]} />
-        <Mat color="#3a302a" />
-      </mesh>
+      <RBox args={[11, 4.4, 0.4]} receiveShadow position={[0, 2, -4.6]}>
+        <Mat color="#5b5276" />
+      </RBox>
       {[-5.6, 5.6].map((x) => (
-        <mesh key={x} receiveShadow position={[x, 2, -0.5]}>
-          <boxGeometry args={[0.4, 4.4, 8.6]} />
-          <Mat color="#332a24" />
-        </mesh>
+        <RBox args={[0.4, 4.4, 8.6]} key={x} receiveShadow position={[x, 2, -0.5]}>
+          <Mat color="#4e4668" />
+        </RBox>
       ))}
       {/* Piliers. */}
       {[-3.6, 3.6].map((x) => (
         <group key={x} position={[x, 0, -3.6]}>
           <mesh castShadow position={[0, 1.8, 0]}>
-            <cylinderGeometry args={[0.32, 0.38, 3.6, 8]} />
-            <Mat color="#5a4f47" />
+            <cylinderGeometry args={[0.32, 0.38, 3.6, 24]} />
+            <Mat color="#b7b0cc" />
+            <Ink thickness={0.026} />
           </mesh>
-          <mesh position={[0, 3.65, 0]}>
-            <boxGeometry args={[0.9, 0.2, 0.9]} />
-            <Mat color="#4a403a" />
-          </mesh>
+          <RBox args={[0.9, 0.2, 0.9]} position={[0, 3.65, 0]}>
+            <Mat color="#968fb0" />
+          </RBox>
         </group>
       ))}
       {/* Torches murales. */}
       {[-2.2, 2.2].map((x, i) => (
         <group key={x} position={[x, 2.1, -4.3]}>
           <mesh rotation={[0.4, 0, 0]} position={[0, -0.15, 0.1]}>
-            <cylinderGeometry args={[0.05, 0.04, 0.45, 6]} />
+            <cylinderGeometry args={[0.05, 0.04, 0.45, 24]} />
             <Mat color={PALETTE.woodDark} />
           </mesh>
           <group position={[0, 0.08, 0.2]}>
-            <Flame intensity={9} distance={9} seed={i + 1} />
+            <Flame intensity={4} distance={7} seed={i + 1} />
           </group>
         </group>
       ))}
       {/* Encadrement et double porte. */}
-      <mesh position={[0, 1.4, -4.38]}>
-        <boxGeometry args={[2.2, 2.8, 0.1]} />
+      <RBox args={[2.2, 2.8, 0.1]} position={[0, 1.4, -4.38]}>
         <meshBasicMaterial color="#050303" />
-      </mesh>
-      <mesh castShadow position={[0, 2.9, -4.3]}>
-        <boxGeometry args={[2.5, 0.3, 0.3]} />
-        <Mat color="#5a4f47" />
-      </mesh>
+      </RBox>
+      <RBox args={[2.5, 0.3, 0.3]} castShadow position={[0, 2.9, -4.3]}>
+        <Mat color="#b7b0cc" />
+        <Ink thickness={0.026} />
+      </RBox>
       <group ref={left} position={[-1, 0, -4.25]}>
-        <mesh castShadow position={[0.5, 1.35, 0]}>
-          <boxGeometry args={[1, 2.7, 0.12]} />
-          <Mat color={PALETTE.woodDark} />
-        </mesh>
+        <RBox args={[1, 2.7, 0.12]} castShadow position={[0.5, 1.35, 0]}>
+          <Mat color="#b0703f" />
+          <Ink thickness={0.026} />
+        </RBox>
         <mesh position={[0.8, 1.3, 0.08]}>
-          <torusGeometry args={[0.1, 0.02, 6, 12]} />
+          <torusGeometry args={[0.1, 0.02, 10, 32]} />
           <Mat color={PALETTE.iron} metalness={0.7} />
         </mesh>
       </group>
       <group ref={right} position={[1, 0, -4.25]}>
-        <mesh castShadow position={[-0.5, 1.35, 0]}>
-          <boxGeometry args={[1, 2.7, 0.12]} />
-          <Mat color={PALETTE.woodDark} />
-        </mesh>
+        <RBox args={[1, 2.7, 0.12]} castShadow position={[-0.5, 1.35, 0]}>
+          <Mat color="#b0703f" />
+          <Ink thickness={0.026} />
+        </RBox>
         <mesh position={[-0.8, 1.3, 0.08]}>
-          <torusGeometry args={[0.1, 0.02, 6, 12]} />
+          <torusGeometry args={[0.1, 0.02, 10, 32]} />
           <Mat color={PALETTE.iron} metalness={0.7} />
         </mesh>
       </group>
       {/* Lueur derrière la porte. */}
-      <pointLight position={[0, 1.4, -5.2]} intensity={open ? 4 : 0} color="#7aa7ff" distance={5} />
+      <pointLight position={[0, 1.4, -5.2]} intensity={open ? 3 : 0} color="#7aa7ff" distance={5} />
     </group>
   )
 }
@@ -356,12 +373,10 @@ function Chest() {
   })
   return (
     <group position={[0, 0, -1.6]}>
-      <mesh castShadow position={[0, 0.3, 0]}>
-        <boxGeometry args={[1, 0.6, 0.6]} />
+      <RBox args={[1, 0.6, 0.6]} castShadow position={[0, 0.3, 0]}>
         <Mat color={PALETTE.wood} />
-      </mesh>
-      <mesh position={[0, 0.62, 0]}>
-        <boxGeometry args={[0.9, 0.08, 0.5]} />
+      </RBox>
+      <RBox args={[0.9, 0.08, 0.5]} position={[0, 0.62, 0]}>
         <Mat
           color={PALETTE.gold}
           emissive={PALETTE.gold}
@@ -369,12 +384,11 @@ function Chest() {
           metalness={0.8}
           roughness={0.3}
         />
-      </mesh>
+      </RBox>
       <group ref={lid} position={[0, 0.6, -0.3]}>
-        <mesh castShadow position={[0, 0.12, 0.3]}>
-          <boxGeometry args={[1.02, 0.24, 0.62]} />
+        <RBox args={[1.02, 0.24, 0.62]} castShadow position={[0, 0.12, 0.3]}>
           <Mat color={PALETTE.woodDark} />
-        </mesh>
+        </RBox>
       </group>
       <pointLight position={[0, 1, 0]} intensity={6} color={PALETTE.gold} distance={4} />
       <Sparkles
@@ -522,7 +536,7 @@ function Fighter({
         <HpBar
           ratio={fighter.maxHp > 0 ? fighter.hp / fighter.maxHp : 0}
           monster={isMonster}
-          height={fighter.kind === 'troll' ? 3.1 : 2}
+          height={fighter.kind === 'troll' ? 2.6 : 1.75}
         />
       )}
     </group>
@@ -569,7 +583,7 @@ function HpBar({ ratio, monster, height }: { ratio: number; monster: boolean; he
   )
 }
 
-/** Modèle de chaque sorte de combattant, assemblé à partir de formes simples. */
+/** Modèle de chaque sorte de combattant : proportions rondes, grosse tête, contours encrés. */
 function FighterModel({ kind, me }: { kind: string; me?: boolean }) {
   if (kind === 'goblin') return <Goblin />
   if (kind === 'skeleton') return <Skeleton />
@@ -577,59 +591,97 @@ function FighterModel({ kind, me }: { kind: string; me?: boolean }) {
   return <Hero companion={kind === 'companion'} me={me} />
 }
 
+/** Paire d'yeux : de petites billes sombres avec un reflet, qui ne clignotent pas au coup. */
+function Eyes({
+  y,
+  z,
+  gap,
+  color = '#1b1020',
+  size = 0.055,
+}: {
+  y: number
+  z: number
+  gap: number
+  color?: string
+  size?: number
+}) {
+  return (
+    <>
+      {[-gap, gap].map((x) => (
+        <group key={x} position={[x, y, z]}>
+          <mesh userData={{ flashable: false }} scale={[1, 1.3, 0.6]}>
+            <sphereGeometry args={[size, 16, 12]} />
+            <meshBasicMaterial color={color} toneMapped={false} />
+          </mesh>
+          <mesh position={[size * 0.3, size * 0.45, size * 0.4]} userData={{ flashable: false }}>
+            <sphereGeometry args={[size * 0.32, 8, 6]} />
+            <meshBasicMaterial color="#ffffff" toneMapped={false} />
+          </mesh>
+        </group>
+      ))}
+    </>
+  )
+}
+
 function Hero({ companion, me }: { companion: boolean; me?: boolean }) {
-  const tunic = companion ? '#3f8f86' : me ? '#3e6fd8' : '#8a4fbf'
+  const tunic = companion ? '#2fbfa8' : me ? '#3d7cf0' : '#a35ce0'
+  const cape = companion ? '#1f8a7a' : '#e2463f'
   return (
     <group>
-      {/* Jambes. */}
-      {[-0.13, 0.13].map((x) => (
-        <mesh key={x} castShadow position={[x, 0.3, 0]}>
-          <boxGeometry args={[0.16, 0.6, 0.18]} />
-          <Mat color="#3b2f2a" />
+      {/* Pieds et corps. */}
+      {[-0.12, 0.12].map((x) => (
+        <mesh key={x} castShadow position={[x, 0.09, 0.04]} scale={[1, 0.7, 1.3]}>
+          <sphereGeometry args={[0.11, 16, 12]} />
+          <Mat color="#6b3f2a" />
         </mesh>
       ))}
-      {/* Torse et cape. */}
-      <mesh castShadow position={[0, 0.85, 0]}>
-        <boxGeometry args={[0.5, 0.6, 0.3]} />
+      <mesh castShadow position={[0, 0.46, 0]}>
+        <capsuleGeometry args={[0.24, 0.26, 8, 20]} />
         <Mat color={tunic} />
+        <Ink thickness={0.026} />
       </mesh>
-      <mesh castShadow position={[0, 0.8, -0.18]} rotation={[0.08, 0, 0]}>
-        <boxGeometry args={[0.56, 0.8, 0.04]} />
-        <Mat color={companion ? '#25554f' : '#7a1f2b'} />
+      <mesh position={[0, 0.36, 0]}>
+        <torusGeometry args={[0.245, 0.04, 8, 32]} />
+        <Mat color="#7a4a2a" />
       </mesh>
-      <mesh position={[0, 0.6, 0]}>
-        <boxGeometry args={[0.52, 0.08, 0.32]} />
-        <Mat color={PALETTE.woodDark} />
+      <mesh castShadow position={[0, 0.5, -0.2]} rotation={[0.18, 0, 0]} scale={[1, 1, 0.25]}>
+        <sphereGeometry args={[0.3, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.7]} />
+        <Mat color={cape} />
       </mesh>
-      {/* Tête et casque. */}
-      <mesh castShadow position={[0, 1.35, 0]}>
-        <icosahedronGeometry args={[0.2, 1]} />
-        <Mat color="#e2b48c" />
+      {/* Tête, yeux et casque. */}
+      <mesh castShadow position={[0, 1.02, 0]}>
+        <sphereGeometry args={[0.3, 32, 24]} />
+        <Mat color="#ffd2ae" />
+        <Ink thickness={0.026} />
       </mesh>
-      <mesh castShadow position={[0, 1.45, 0]}>
-        <sphereGeometry args={[0.23, 8, 6, 0, Math.PI * 2, 0, Math.PI / 2]} />
-        <Mat color={PALETTE.stoneLight} metalness={0.6} roughness={0.35} />
+      <Eyes y={1.0} z={0.26} gap={0.1} />
+      <mesh castShadow position={[0, 1.08, 0]}>
+        <sphereGeometry args={[0.32, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2]} />
+        <Mat color={companion ? '#c9f2ea' : '#dfe6ef'} metalness={0.6} />
+        <Ink thickness={0.026} />
       </mesh>
-      {companion && (
-        <mesh position={[0, 1.38, 0.19]}>
-          <boxGeometry args={[0.24, 0.05, 0.02]} />
-          <meshBasicMaterial color="#7af0e0" toneMapped={false} />
-        </mesh>
-      )}
+      <mesh position={[0, 1.42, 0]}>
+        <sphereGeometry args={[0.06, 12, 8]} />
+        <Mat
+          color={companion ? '#7af0e0' : PALETTE.gold}
+          emissive={companion ? '#7af0e0' : PALETTE.gold}
+          emissiveIntensity={0.4}
+        />
+      </mesh>
       {/* Épée et bouclier. */}
-      <group position={[0.36, 0.85, 0.12]} rotation={[0.3, 0, -0.1]}>
-        <mesh castShadow position={[0, 0.35, 0]}>
-          <boxGeometry args={[0.06, 0.7, 0.02]} />
-          <Mat color="#dfe6ef" metalness={0.8} roughness={0.2} />
-        </mesh>
-        <mesh position={[0, 0, 0]}>
-          <boxGeometry args={[0.22, 0.04, 0.05]} />
+      <group position={[0.34, 0.5, 0.12]} rotation={[0.35, 0, -0.15]}>
+        <RBox args={[0.08, 0.6, 0.03]} castShadow position={[0, 0.34, 0]}>
+          <Mat color="#eef3fa" metalness={0.8} />
+          <Ink thickness={0.016} />
+        </RBox>
+        <RBox args={[0.24, 0.06, 0.06]}>
           <Mat color={PALETTE.gold} metalness={0.7} />
-        </mesh>
+        </RBox>
       </group>
-      <mesh castShadow position={[-0.34, 0.85, 0.12]} rotation={[0, -0.3, 0]}>
-        <cylinderGeometry args={[0.24, 0.24, 0.05, 8]} />
-        <Mat color={companion ? '#2f6f68' : '#7a1f2b'} metalness={0.3} />
+      <mesh castShadow position={[-0.32, 0.5, 0.12]} rotation={[Math.PI / 2, 0, -0.3]}>
+        <cylinderGeometry args={[0.22, 0.22, 0.06, 32]} />
+        <Mat color={companion ? '#2fbfa8' : '#e2463f'} />
+        <Ink thickness={0.016} />
       </mesh>
     </group>
   )
@@ -637,37 +689,50 @@ function Hero({ companion, me }: { companion: boolean; me?: boolean }) {
 
 function Goblin() {
   return (
-    <group scale={0.85}>
-      {[-0.1, 0.1].map((x) => (
-        <mesh key={x} castShadow position={[x, 0.2, 0]}>
-          <boxGeometry args={[0.12, 0.4, 0.14]} />
-          <Mat color="#4c6b2a" />
+    <group scale={0.9}>
+      {[-0.11, 0.11].map((x) => (
+        <mesh key={x} castShadow position={[x, 0.08, 0.04]} scale={[1, 0.7, 1.3]}>
+          <sphereGeometry args={[0.1, 16, 12]} />
+          <Mat color="#4f7a2a" />
         </mesh>
       ))}
-      <mesh castShadow position={[0, 0.6, 0]}>
-        <icosahedronGeometry args={[0.3, 0]} />
-        <Mat color="#6f8f3a" />
+      <mesh castShadow position={[0, 0.36, 0]}>
+        <sphereGeometry args={[0.27, 24, 18]} />
+        <Mat color="#8fcf4a" />
+        <Ink thickness={0.026} />
       </mesh>
-      <mesh castShadow position={[0, 1.02, 0.02]}>
-        <icosahedronGeometry args={[0.24, 0]} />
-        <Mat color="#7fa443" />
+      <mesh position={[0, 0.3, 0.02]}>
+        <torusGeometry args={[0.25, 0.05, 8, 32]} />
+        <Mat color="#7a4a2a" />
+      </mesh>
+      <mesh castShadow position={[0, 0.82, 0.02]}>
+        <sphereGeometry args={[0.3, 32, 24]} />
+        <Mat color="#a2dc5a" />
+        <Ink thickness={0.026} />
       </mesh>
       {[-1, 1].map((side) => (
-        <mesh key={side} castShadow position={[side * 0.3, 1.08, 0]} rotation={[0, 0, side * -1.2]}>
-          <coneGeometry args={[0.07, 0.34, 4]} />
-          <Mat color="#7fa443" />
+        <mesh
+          key={side}
+          castShadow
+          position={[side * 0.34, 0.9, 0]}
+          rotation={[0, 0, side * -1.25]}
+        >
+          <coneGeometry args={[0.08, 0.38, 16]} />
+          <Mat color="#a2dc5a" />
+          <Ink thickness={0.016} />
         </mesh>
       ))}
-      {[-0.08, 0.08].map((x) => (
-        <mesh key={x} position={[x, 1.07, 0.21]} userData={{ flashable: false }}>
-          <sphereGeometry args={[0.035, 6, 6]} />
-          <meshBasicMaterial color="#ffd23f" toneMapped={false} />
-        </mesh>
-      ))}
-      <mesh castShadow position={[0.32, 0.6, 0.15]} rotation={[0.6, 0, 0]}>
-        <coneGeometry args={[0.04, 0.4, 4]} />
-        <Mat color="#c7ccd6" metalness={0.7} />
+      <mesh position={[0, 0.78, 0.3]}>
+        <sphereGeometry args={[0.06, 12, 8]} />
+        <Mat color="#7fc23f" />
       </mesh>
+      <Eyes y={0.88} z={0.26} gap={0.11} color="#ffcf2e" size={0.06} />
+      <group position={[0.32, 0.38, 0.16]} rotation={[0.7, 0, 0]}>
+        <mesh castShadow position={[0, 0.18, 0]}>
+          <coneGeometry args={[0.05, 0.34, 12]} />
+          <Mat color="#dfe6ef" metalness={0.7} />
+        </mesh>
+      </group>
     </group>
   )
 }
@@ -675,37 +740,37 @@ function Goblin() {
 function Skeleton() {
   return (
     <group>
-      {[-0.11, 0.11].map((x) => (
-        <mesh key={x} castShadow position={[x, 0.32, 0]}>
-          <cylinderGeometry args={[0.04, 0.04, 0.64, 5]} />
-          <Mat color="#e8e2d2" />
+      {[-0.1, 0.1].map((x) => (
+        <mesh key={x} castShadow position={[x, 0.24, 0]}>
+          <capsuleGeometry args={[0.035, 0.36, 4, 10]} />
+          <Mat color="#f2ecdc" />
         </mesh>
       ))}
-      <mesh castShadow position={[0, 0.68, 0]}>
-        <boxGeometry args={[0.3, 0.1, 0.16]} />
-        <Mat color="#e8e2d2" />
+      <mesh castShadow position={[0, 0.66, 0]}>
+        <capsuleGeometry args={[0.17, 0.22, 8, 16]} />
+        <Mat color="#ece4d0" />
+        <Ink thickness={0.026} />
       </mesh>
-      {[0, 1, 2, 3].map((i) => (
-        <mesh key={i} castShadow position={[0, 0.82 + i * 0.1, 0]}>
-          <torusGeometry args={[0.17 - i * 0.015, 0.025, 4, 10]} />
-          <Mat color="#ddd6c4" />
+      {[0, 1, 2].map((i) => (
+        <mesh key={i} position={[0, 0.58 + i * 0.1, 0]}>
+          <torusGeometry args={[0.175, 0.022, 8, 32]} />
+          <Mat color="#cfc5ae" />
         </mesh>
       ))}
-      <mesh castShadow position={[0, 1.35, 0]}>
-        <icosahedronGeometry args={[0.2, 1]} />
-        <Mat color="#f1ece0" />
+      <mesh castShadow position={[0, 1.1, 0]}>
+        <sphereGeometry args={[0.28, 32, 24]} />
+        <Mat color="#fbf6ea" />
+        <Ink thickness={0.026} />
       </mesh>
-      {[-0.07, 0.07].map((x) => (
-        <mesh key={x} position={[x, 1.37, 0.16]} userData={{ flashable: false }}>
-          <sphereGeometry args={[0.045, 6, 6]} />
-          <meshBasicMaterial color="#7af0ff" toneMapped={false} />
-        </mesh>
-      ))}
-      <group position={[0.3, 0.95, 0.1]} rotation={[0.4, 0, -0.2]}>
-        <mesh castShadow position={[0, 0.3, 0]}>
-          <boxGeometry args={[0.05, 0.6, 0.02]} />
-          <Mat color="#9aa0aa" metalness={0.6} roughness={0.5} />
-        </mesh>
+      <RBox args={[0.3, 0.1, 0.2]} position={[0, 0.9, 0.08]}>
+        <Mat color="#ece4d0" />
+      </RBox>
+      <Eyes y={1.1} z={0.23} gap={0.1} color="#5ee8ff" size={0.065} />
+      <group position={[0.3, 0.66, 0.1]} rotation={[0.4, 0, -0.2]}>
+        <RBox args={[0.07, 0.6, 0.03]} castShadow position={[0, 0.3, 0]}>
+          <Mat color="#b8c0cc" metalness={0.6} />
+          <Ink thickness={0.016} />
+        </RBox>
       </group>
     </group>
   )
@@ -713,57 +778,55 @@ function Skeleton() {
 
 function Troll() {
   return (
-    <group scale={1.55}>
-      {[-0.17, 0.17].map((x) => (
-        <mesh key={x} castShadow position={[x, 0.28, 0]}>
-          <cylinderGeometry args={[0.13, 0.15, 0.56, 6]} />
-          <Mat color="#5d6a4a" />
+    <group scale={1.5}>
+      {[-0.18, 0.18].map((x) => (
+        <mesh key={x} castShadow position={[x, 0.14, 0.02]} scale={[1, 0.8, 1.2]}>
+          <sphereGeometry args={[0.16, 16, 12]} />
+          <Mat color="#5f7d4c" />
         </mesh>
       ))}
-      <mesh castShadow position={[0, 0.9, 0]} scale={[1, 0.9, 0.8]}>
-        <icosahedronGeometry args={[0.5, 0]} />
-        <Mat color="#728259" />
+      <mesh castShadow position={[0, 0.66, 0]} scale={[1, 0.95, 0.85]}>
+        <sphereGeometry args={[0.52, 32, 24]} />
+        <Mat color="#8aa86a" />
+        <Ink thickness={0.026} />
       </mesh>
-      <mesh castShadow position={[0, 0.75, 0.05]}>
-        <boxGeometry args={[0.7, 0.14, 0.5]} />
-        <Mat color="#5a3a22" />
+      <mesh position={[0, 0.5, 0.06]} scale={[1, 0.5, 0.86]}>
+        <sphereGeometry args={[0.5, 24, 12, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2]} />
+        <Mat color="#7a4a2a" />
       </mesh>
-      <mesh castShadow position={[0, 1.42, 0.12]}>
-        <icosahedronGeometry args={[0.26, 0]} />
-        <Mat color="#8a9a6b" />
+      <mesh castShadow position={[0, 1.22, 0.1]}>
+        <sphereGeometry args={[0.27, 32, 24]} />
+        <Mat color="#9cbb7a" />
+        <Ink thickness={0.026} />
       </mesh>
       {[-1, 1].map((side) => (
-        <mesh key={side} castShadow position={[side * 0.12, 1.36, 0.36]} rotation={[-0.4, 0, 0]}>
-          <coneGeometry args={[0.04, 0.14, 4]} />
-          <Mat color="#f1ece0" />
+        <mesh key={side} position={[side * 0.11, 1.08, 0.33]} rotation={[-0.5, 0, 0]}>
+          <coneGeometry args={[0.04, 0.13, 12]} />
+          <Mat color="#fffbef" />
         </mesh>
       ))}
-      {[-0.09, 0.09].map((x) => (
-        <mesh key={x} position={[x, 1.5, 0.34]} userData={{ flashable: false }}>
-          <sphereGeometry args={[0.035, 6, 6]} />
-          <meshBasicMaterial color="#ff4d3d" toneMapped={false} />
-        </mesh>
-      ))}
-      {/* Bras et massue. */}
+      <Eyes y={1.26} z={0.33} gap={0.09} color="#ff4d3d" size={0.045} />
       {[-1, 1].map((side) => (
         <mesh
           key={side}
           castShadow
-          position={[side * 0.55, 0.85, 0.05]}
-          rotation={[0, 0, side * 0.25]}
+          position={[side * 0.55, 0.7, 0.05]}
+          rotation={[0, 0, side * 0.3]}
         >
-          <cylinderGeometry args={[0.1, 0.12, 0.7, 6]} />
-          <Mat color="#728259" />
+          <capsuleGeometry args={[0.11, 0.36, 6, 14]} />
+          <Mat color="#8aa86a" />
+          <Ink thickness={0.016} />
         </mesh>
       ))}
-      <group position={[0.62, 0.5, 0.25]} rotation={[0.9, 0, -0.2]}>
+      <group position={[0.62, 0.42, 0.25]} rotation={[0.9, 0, -0.2]}>
         <mesh castShadow position={[0, 0.3, 0]}>
-          <cylinderGeometry args={[0.05, 0.12, 0.8, 6]} />
+          <cylinderGeometry args={[0.05, 0.11, 0.8, 16]} />
           <Mat color={PALETTE.woodDark} />
         </mesh>
-        <mesh castShadow position={[0, 0.72, 0]}>
-          <dodecahedronGeometry args={[0.16, 0]} />
+        <mesh castShadow position={[0, 0.74, 0]}>
+          <sphereGeometry args={[0.18, 20, 14]} />
           <Mat color={PALETTE.wood} />
+          <Ink thickness={0.016} />
         </mesh>
       </group>
     </group>
