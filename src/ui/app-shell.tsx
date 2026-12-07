@@ -4,6 +4,7 @@ import { usePathname } from 'next/navigation'
 import type { ReactNode } from 'react'
 import { authClient } from '@/platform/auth/client'
 import { Entity } from './entity'
+import { MotionProvider, motion, SPRING } from './motion'
 
 /** Liens de navigation : chaque module ajouté au jeu y reçoit une entrée. */
 export const NAV = [
@@ -27,28 +28,46 @@ export function AppShell({ userName, children }: { userName: string; children: R
   }
 
   return (
-    <>
-      <nav className="nav" aria-label="Navigation principale">
-        {NAV.map((item) => (
-          <Link
-            key={item.href}
-            href={item.href}
-            aria-current={pathname.startsWith(item.href) ? 'page' : undefined}
-          >
-            <Entity kind={item.kind} /> {item.label}
-          </Link>
-        ))}
-        <span className="muted" style={{ marginLeft: 'auto' }}>
+    <MotionProvider>
+      <motion.nav
+        className="nav"
+        aria-label="Navigation principale"
+        initial={{ opacity: 0, y: -16 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
+      >
+        <span className="brand">Royaumes</span>
+        {/* La pastille de la page courante glisse d'un lien à l'autre (layoutId partagé). */}
+        {NAV.map((item) => {
+          const current = pathname.startsWith(item.href)
+          return (
+            <Link key={item.href} href={item.href} aria-current={current ? 'page' : undefined}>
+              {current && (
+                <motion.span layoutId="nav-pill" className="nav-pill" transition={SPRING} />
+              )}
+              <span className="nav-label">
+                <Entity kind={item.kind} /> {item.label}
+              </span>
+            </Link>
+          )
+        })}
+        <span className="player">
+          <span className="avatar" aria-hidden="true">
+            {userName.trim().charAt(0).toUpperCase() || '?'}
+          </span>
           {userName}
         </span>
         <Link href="/account" aria-current={pathname === '/account' ? 'page' : undefined}>
-          Mes données
+          {pathname === '/account' && (
+            <motion.span layoutId="nav-pill" className="nav-pill" transition={SPRING} />
+          )}
+          <span className="nav-label">Mes données</span>
         </Link>
         <button className="link" type="button" onClick={signOut}>
           Déconnexion
         </button>
-      </nav>
+      </motion.nav>
       {children}
-    </>
+    </MotionProvider>
   )
 }

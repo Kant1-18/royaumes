@@ -2,9 +2,21 @@
 import { hc } from 'hono/client'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useChannel } from '@/platform/realtime/use-channel'
 import { Entity } from '@/ui/entity'
+import {
+  AnimatedNumber,
+  AnimatePresence,
+  CountdownRing,
+  HealthBar,
+  motion,
+  Reveal,
+  rise,
+  SPRING,
+  stagger,
+} from '@/ui/motion'
+import { DungeonScene, type SceneFighter } from '@/ui/scene'
 import { useCountdown } from '@/ui/use-countdown'
 import type { DungeonApi } from './api'
 import {
@@ -19,6 +31,7 @@ import {
   MONSTERS,
   type Monster,
   type OpenGame,
+  ROUND_MS,
 } from './contracts'
 
 /** Client HTTP typé, déduit de la sous-application Hono du module. */
@@ -46,6 +59,13 @@ const ERRORS: Record<ApiError['code'], string> = {
 
 /** Libellé de chaque niveau de difficulté. */
 const DIFFICULTY_LABELS: Record<Difficulty, string> = { easy: 'Facile', hard: 'Difficile' }
+
+/** Groupe de héros qui garde l'entrée du donjon, sur l'écran d'accueil. */
+const LOBBY_PARTY: SceneFighter[] = [
+  { id: 'lobby-1', kind: 'hero', hp: 1, maxHp: 1 },
+  { id: 'lobby-2', kind: 'companion', hp: 1, maxHp: 1 },
+  { id: 'lobby-3', kind: 'hero', hp: 1, maxHp: 1 },
+]
 
 /** Libellé affiché pour chaque état de la connexion temps réel. */
 const STATUS_LABELS = {
@@ -80,27 +100,54 @@ export function DungeonLobby() {
 
   return (
     <>
-      <h1>
-        <Entity kind="dungeon" /> Donjon
-      </h1>
-      <div className="panel row">
-        <label htmlFor="difficulty">Niveau</label>
-        <select
-          id="difficulty"
-          value={difficulty}
-          onChange={(e) => setDifficulty(e.target.value as Difficulty)}
-        >
-          {DIFFICULTIES.map((level) => (
-            <option key={level} value={level}>
-              {DIFFICULTY_LABELS[level]}
-            </option>
-          ))}
-        </select>
-        <button type="button" onClick={open}>
-          Ouvrir une nouvelle expédition
-        </button>
+      <div className="screen-head">
+        <div>
+          <span className="eyebrow">Les profondeurs</span>
+          <h1>
+            <Entity kind="dungeon" /> Donjon
+          </h1>
+        </div>
       </div>
-      <section className="panel" aria-label="Expéditions ouvertes">
+
+      <DungeonScene
+        phase="lobby"
+        room={-1}
+        heroes={LOBBY_PARTY}
+        monsters={[]}
+        overlay={
+          <div className="row" style={{ width: '100%', justifyContent: 'space-between' }}>
+            <fieldset className="segmented" aria-label="Niveau de difficulté" style={{ margin: 0 }}>
+              {DIFFICULTIES.map((level) => (
+                <button
+                  key={level}
+                  type="button"
+                  aria-pressed={difficulty === level}
+                  onClick={() => setDifficulty(level)}
+                >
+                  {difficulty === level && (
+                    <motion.span
+                      layoutId="difficulty-pill"
+                      className="seg-pill"
+                      transition={SPRING}
+                    />
+                  )}
+                  <span>{DIFFICULTY_LABELS[level]}</span>
+                </button>
+              ))}
+            </fieldset>
+            <motion.button
+              type="button"
+              onClick={open}
+              whileHover={{ y: -2 }}
+              whileTap={{ scale: 0.95 }}
+            >
+              Ouvrir une nouvelle expédition
+            </motion.button>
+          </div>
+        }
+      />
+
+      <Reveal className="panel" label="Expéditions ouvertes" delay={0.1}>
         <div className="row" style={{ justifyContent: 'space-between' }}>
           <h2>Expéditions ouvertes</h2>
           <button className="link" type="button" onClick={refresh}>
@@ -108,20 +155,32 @@ export function DungeonLobby() {
           </button>
         </div>
         {games?.length === 0 && <p className="muted">Aucune expédition ouverte pour le moment.</p>}
-        <ul className="games">
-          {games?.map((game) => (
-            <li key={game.gameId}>
-              <span>
-                Expédition de {game.hostName}{' '}
-                <span className="muted">
-                  ({game.heroCount}/{MAX_HEROES} héros)
+        <motion.ul className="games" variants={stagger} initial="hidden" animate="show">
+          <AnimatePresence>
+            {games?.map((game) => (
+              <motion.li key={game.gameId} variants={rise} layout exit={{ opacity: 0, x: -20 }}>
+                <span className="row" style={{ gap: 14 }}>
+                  <span>
+                    Expédition de <strong>{game.hostName}</strong>
+                  </span>
+                  <span className="slots" title={`${game.heroCount}/${MAX_HEROES} héros`}>
+                    {Array.from({ length: MAX_HEROES }, (_, i) => (
+                      // biome-ignore lint/suspicious/noArrayIndexKey: les places sont fixes et ordonnées.
+                      <span key={i} data-on={i < game.heroCount} />
+                    ))}
+                  </span>
+                  <span className="sr-only">
+                    ({game.heroCount}/{MAX_HEROES} héros)
+                  </span>
                 </span>
-              </span>
-              <Link href={`/dungeon/${game.gameId}`}>Voir</Link>
-            </li>
-          ))}
-        </ul>
-      </section>
+                <Link className="button" href={`/dungeon/${game.gameId}`}>
+                  Voir
+                </Link>
+              </motion.li>
+            ))}
+          </AnimatePresence>
+        </motion.ul>
+      </Reveal>
     </>
   )
 }
@@ -215,12 +274,26 @@ export function DungeonGame({ gameId, userId }: { gameId: string; userId: string
     checkDeadline,
   )
 
+  // Durée totale de l'échéance en cours, pour l'anneau du compte à rebours : elle est mesurée
+  // à la première lecture de chaque échéance.
+  const span = useRef<{ deadline: number | null; total: number }>({ deadline: null, total: 1 })
+  if (view?.deadline != null && remaining !== null && span.current.deadline !== view.deadline) {
+    span.current = { deadline: view.deadline, total: Math.max(1, remaining) }
+  }
+
   const title = (
-    <div className="row" style={{ justifyContent: 'space-between' }}>
-      <h1>
-        <Entity kind="dungeon" /> Expédition
-        {view && <span className="muted"> - {DIFFICULTY_LABELS[view.difficulty]}</span>}
-      </h1>
+    <div className="screen-head">
+      <div>
+        <span className="eyebrow">Expédition</span>
+        <h1>
+          <Entity kind="dungeon" /> Expédition{' '}
+          {view && (
+            <span className="badge" data-tone={view.difficulty}>
+              {DIFFICULTY_LABELS[view.difficulty]}
+            </span>
+          )}
+        </h1>
+      </div>
       {view?.isMember && (
         <span className="status" data-status={status}>
           {STATUS_LABELS[status]}
@@ -250,170 +323,367 @@ export function DungeonGame({ gameId, userId }: { gameId: string; userId: string
   const me = view.heroes.find((hero) => hero.id === userId)
   const standingMonsters = view.monsters.filter((monster) => monster.hp > 0)
   const standingHeroes = view.heroes.filter((hero) => hero.hp > 0)
+  const canAct = view.phase === 'combat' && !!me && me.hp > 0 && !me.action
+  // Durée d'une manche connue ; pour un tour d'exploration, la première valeur observée.
+  const total = view.phase === 'combat' ? ROUND_MS / 1000 : span.current.total
 
   return (
     <>
       {title}
 
-      {/* Héros de l'expédition. */}
-      <section className="panel heroes" aria-label="Héros">
-        {view.heroes.map((hero) => (
-          <div key={hero.id} className="fighter" data-down={hero.hp <= 0}>
-            <span>
-              <Entity kind={hero.companion ? 'companion' : 'hero'} /> {hero.name}
-              {hero.id === view.hostId && <span className="muted"> (hôte)</span>}
-              {hero.companion && <span className="muted"> (piloté par l'ordinateur)</span>}
+      {/* Progression dans les salles du donjon. */}
+      {view.phase !== 'lobby' && (
+        <ol
+          className="track"
+          aria-label={`Salle ${view.room + 1} sur ${view.roomCount}`}
+          style={{ listStyle: 'none', padding: 0, margin: '8px 0 0' }}
+        >
+          {Array.from({ length: view.roomCount }, (_, i) => {
+            const state = i < view.room ? 'done' : i === view.room ? 'current' : 'next'
+            return (
+              // biome-ignore lint/suspicious/noArrayIndexKey: les salles sont fixes et ordonnées.
+              <li key={i} className="row" style={{ gap: 0 }}>
+                {i > 0 && <span className="link" data-done={i <= view.room} />}
+                <motion.span
+                  className="node"
+                  data-state={state}
+                  initial={false}
+                  animate={state === 'current' ? { scale: [1, 1.2, 1] } : { scale: 1 }}
+                  transition={{ duration: 0.6 }}
+                >
+                  {i === view.roomCount - 1 ? <Entity kind="troll" /> : i + 1}
+                </motion.span>
+              </li>
+            )
+          })}
+        </ol>
+      )}
+
+      <DungeonScene
+        phase={view.phase}
+        room={view.room}
+        roomKind={view.currentRoom?.kind ?? null}
+        heroes={view.heroes.map((hero) => ({
+          id: hero.id,
+          kind: hero.companion ? 'companion' : 'hero',
+          hp: hero.hp,
+          maxHp: hero.maxHp,
+          me: hero.id === userId,
+          turn: view.turnHeroId === hero.id,
+        }))}
+        monsters={view.monsters.map((monster) => ({
+          id: monster.id,
+          kind: monster.kind,
+          hp: monster.hp,
+          maxHp: monster.maxHp,
+        }))}
+        lastRound={view.lastRound}
+        onPickMonster={canAct ? (target) => act({ type: 'attack', target }) : undefined}
+        top={
+          <>
+            <span className="badge">
+              <Entity kind="gold" /> <AnimatedNumber value={view.loot} />
             </span>
-            <span className="muted">
-              {hero.hp}/{hero.maxHp} PV
-            </span>
-            {view.phase === 'combat' && hero.ready && <span className="ok">prêt</span>}
-            {view.turnHeroId === hero.id && <span className="ok">à son tour</span>}
-          </div>
-        ))}
-      </section>
+            {remaining !== null && (
+              <CountdownRing
+                seconds={remaining}
+                total={total}
+                title={
+                  view.phase === 'exploring' ? "La porte s'ouvrira d'elle-même" : 'Fin de la manche'
+                }
+              />
+            )}
+          </>
+        }
+        overlay={
+          <span className="hint">
+            {canAct ? 'Cliquez un monstre pour l’attaquer' : 'Glissez pour observer la salle'}
+          </span>
+        }
+      />
+
+      <div className={view.phase === 'combat' ? 'combat-grid' : undefined}>
+        {/* Héros de l'expédition. */}
+        <section className="panel" aria-label="Héros">
+          <h2>Héros</h2>
+          <motion.div className="heroes" variants={stagger} initial="hidden" animate="show">
+            {view.heroes.map((hero) => (
+              <motion.div
+                key={hero.id}
+                className="fighter"
+                data-down={hero.hp <= 0}
+                data-me={hero.id === userId}
+                variants={rise}
+                layout
+              >
+                <div className="f-head">
+                  <span className="f-name">
+                    <Entity kind={hero.companion ? 'companion' : 'hero'} /> {hero.name}
+                  </span>
+                  <span className="row" style={{ gap: 6 }}>
+                    {hero.id === view.hostId && <span className="badge">hôte</span>}
+                    {view.phase === 'combat' && hero.ready && <span className="ok">prêt</span>}
+                    {view.turnHeroId === hero.id && <span className="ok">à son tour</span>}
+                  </span>
+                </div>
+                {hero.companion && <span className="hp-text">Piloté par l'ordinateur</span>}
+                <HealthBar hp={hero.hp} max={hero.maxHp} label={`Points de vie de ${hero.name}`} />
+                <span className="hp-text">
+                  {hero.hp}/{hero.maxHp} PV
+                </span>
+              </motion.div>
+            ))}
+          </motion.div>
+        </section>
+
+        {/* Combat : monstres et choix de l'action. */}
+        {view.phase === 'combat' && (
+          <Reveal className="panel" label="Combat">
+            <h2>
+              Combat - salle {view.room + 1}, manche {view.round}
+            </h2>
+            <div className="monsters">
+              {view.monsters.map((monster) => (
+                <motion.div
+                  key={monster.id}
+                  className="fighter"
+                  data-side="monster"
+                  data-down={monster.hp <= 0}
+                  layout
+                  initial={{ opacity: 0, scale: 0.9 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                >
+                  <div className="f-head">
+                    <span className="f-name">
+                      <Entity kind={monster.kind} /> {monsterName(monster, view.monsters)}
+                    </span>
+                  </div>
+                  <HealthBar
+                    hp={monster.hp}
+                    max={monster.maxHp}
+                    label={`Points de vie de ${monsterName(monster, view.monsters)}`}
+                  />
+                  <span className="hp-text">
+                    {monster.hp}/{monster.maxHp} PV
+                  </span>
+                </motion.div>
+              ))}
+            </div>
+            <AnimatePresence mode="wait">
+              {canAct && (
+                <motion.div
+                  key="actions"
+                  className="actions"
+                  variants={stagger}
+                  initial="hidden"
+                  animate="show"
+                  exit={{ opacity: 0, y: 8 }}
+                >
+                  {standingMonsters.map((monster) => (
+                    <motion.button
+                      key={monster.id}
+                      type="button"
+                      className="action"
+                      data-kind="attack"
+                      variants={rise}
+                      whileTap={{ scale: 0.95 }}
+                      onClick={() => act({ type: 'attack', target: monster.id })}
+                    >
+                      Attaquer {monsterName(monster, view.monsters)}
+                      <small>
+                        {monster.hp}/{monster.maxHp} PV
+                      </small>
+                    </motion.button>
+                  ))}
+                  <motion.button
+                    type="button"
+                    className="action"
+                    data-kind="defend"
+                    variants={rise}
+                    whileTap={{ scale: 0.95 }}
+                    onClick={() => act({ type: 'defend' })}
+                  >
+                    Se défendre
+                    <small>Divise par deux les dégâts reçus</small>
+                  </motion.button>
+                  {standingHeroes.map((hero) => (
+                    <motion.button
+                      key={hero.id}
+                      type="button"
+                      className="action"
+                      data-kind="heal"
+                      variants={rise}
+                      whileTap={{ scale: 0.95 }}
+                      onClick={() => act({ type: 'heal', target: hero.id })}
+                    >
+                      Soigner {hero.name}
+                      <small>
+                        {hero.hp}/{hero.maxHp} PV
+                      </small>
+                    </motion.button>
+                  ))}
+                </motion.div>
+              )}
+              {me?.action && (
+                <motion.p
+                  key="chosen"
+                  className="muted"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                >
+                  Votre choix : {describeAction(me.action, nameOf)}. En attente des autres héros.
+                </motion.p>
+              )}
+            </AnimatePresence>
+          </Reveal>
+        )}
+      </div>
 
       {/* Salon : rejoindre ou lancer l'expédition. */}
       {view.phase === 'lobby' && (
-        <div className="panel">
+        <Reveal className="panel" label="Salon">
           <p className="muted">
             Communiquez l'adresse de cette page aux joueurs que vous souhaitez inviter.
           </p>
-          {!view.isMember && view.heroes.length < MAX_HEROES && (
-            <button type="button" onClick={join}>
-              Rejoindre l'expédition
-            </button>
-          )}
-          {view.isHost && view.heroes.length < MAX_HEROES && (
-            <button type="button" onClick={addCompanion}>
-              <Entity kind="companion" /> Ajouter un compagnon
-            </button>
-          )}
-          {view.isHost && (
-            <button type="button" onClick={start}>
-              Entrer dans le donjon
-            </button>
-          )}
+          <div className="row">
+            {!view.isMember && view.heroes.length < MAX_HEROES && (
+              <motion.button type="button" onClick={join} whileTap={{ scale: 0.95 }}>
+                Rejoindre l'expédition
+              </motion.button>
+            )}
+            {view.isHost && view.heroes.length < MAX_HEROES && (
+              <motion.button
+                type="button"
+                className="ghost"
+                onClick={addCompanion}
+                whileTap={{ scale: 0.95 }}
+              >
+                <Entity kind="companion" /> Ajouter un compagnon
+              </motion.button>
+            )}
+            {view.isHost && (
+              <motion.button
+                type="button"
+                onClick={start}
+                whileHover={{ y: -2 }}
+                whileTap={{ scale: 0.95 }}
+              >
+                Entrer dans le donjon
+              </motion.button>
+            )}
+          </div>
           {view.isMember && !view.isHost && (
             <p className="muted">En attente du lancement par l'hôte.</p>
           )}
-        </div>
+        </Reveal>
       )}
 
       {/* Exploration : ouvrir la porte suivante, à tour de rôle. */}
       {view.phase === 'exploring' && (
-        <div className="panel">
-          <div className="row" style={{ justifyContent: 'space-between' }}>
-            <h2>Exploration</h2>
-            {remaining !== null && (
-              <span className="countdown" title="La porte s'ouvrira d'elle-même">
-                {remaining} s
-              </span>
-            )}
-          </div>
-          <p>
-            Salle {view.room + 1} sur {view.roomCount}
-            {view.currentRoom?.kind === 'treasure' && ` : un trésor de ${view.currentRoom.gold} or`}
-            {view.currentRoom?.kind === 'empty' && ' : une salle vide'}
-            {' - '}
-            <Entity kind="gold" /> {view.loot}
-          </p>
+        <Reveal className="panel" label="Exploration">
+          <h2>Exploration</h2>
+          <AnimatePresence mode="wait">
+            <motion.p
+              key={view.room}
+              initial={{ opacity: 0, x: 20 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: -20 }}
+            >
+              Salle {view.room + 1} sur {view.roomCount}
+              {view.currentRoom?.kind === 'treasure' &&
+                ` : un trésor de ${view.currentRoom.gold} or`}
+              {view.currentRoom?.kind === 'empty' && ' : une salle vide'}
+              {' - '}
+              <Entity kind="gold" /> {view.loot}
+            </motion.p>
+          </AnimatePresence>
           {view.turnHeroId === userId ? (
-            <button type="button" onClick={openDoor}>
+            <motion.button
+              type="button"
+              onClick={openDoor}
+              animate={{
+                boxShadow: ['0 0 0 0 rgb(226 169 79 / 0.6)', '0 0 0 14px rgb(226 169 79 / 0)'],
+              }}
+              transition={{ duration: 1.6, repeat: Number.POSITIVE_INFINITY }}
+              whileTap={{ scale: 0.95 }}
+            >
               <Entity kind="door" /> Ouvrir la porte suivante
-            </button>
+            </motion.button>
           ) : (
             <p className="muted">Au tour de {nameOf(view.turnHeroId ?? '')}.</p>
           )}
-        </div>
-      )}
-
-      {/* Combat : monstres, compte à rebours et choix de l'action. */}
-      {view.phase === 'combat' && (
-        <div className="panel">
-          <div className="row" style={{ justifyContent: 'space-between' }}>
-            <h2>
-              Combat - salle {view.room + 1}, manche {view.round}
-            </h2>
-            {remaining !== null && <span className="countdown">{remaining} s</span>}
-          </div>
-          <div className="monsters">
-            {view.monsters.map((monster) => (
-              <div key={monster.id} className="fighter" data-down={monster.hp <= 0}>
-                <span>
-                  <Entity kind={monster.kind} /> {monsterName(monster, view.monsters)}
-                </span>
-                <span className="muted">
-                  {monster.hp}/{monster.maxHp} PV
-                </span>
-              </div>
-            ))}
-          </div>
-          {me && me.hp > 0 && !me.action && (
-            <div className="actions">
-              {standingMonsters.map((monster) => (
-                <button
-                  key={monster.id}
-                  type="button"
-                  onClick={() => act({ type: 'attack', target: monster.id })}
-                >
-                  Attaquer {monsterName(monster, view.monsters)}
-                </button>
-              ))}
-              <button type="button" onClick={() => act({ type: 'defend' })}>
-                Se défendre
-              </button>
-              {standingHeroes.map((hero) => (
-                <button
-                  key={hero.id}
-                  type="button"
-                  onClick={() => act({ type: 'heal', target: hero.id })}
-                >
-                  Soigner {hero.name}
-                </button>
-              ))}
-            </div>
-          )}
-          {me?.action && (
-            <p className="muted">
-              Votre choix : {describeAction(me.action, nameOf)}. En attente des autres héros.
-            </p>
-          )}
-        </div>
+        </Reveal>
       )}
 
       {/* Fin de l'expédition. */}
       {(view.phase === 'won' || view.phase === 'lost') && (
-        <div className="panel">
+        <motion.div
+          className="panel outcome"
+          data-phase={view.phase}
+          initial={{ opacity: 0, scale: 0.85, y: 20 }}
+          animate={{ opacity: 1, scale: 1, y: 0 }}
+          transition={{ type: 'spring', stiffness: 200, damping: 18 }}
+        >
           <h2>{view.phase === 'won' ? 'Victoire !' : 'Défaite...'}</h2>
           <p>
-            Butin de l'expédition : <Entity kind="gold" /> {view.loot}
+            Butin de l'expédition : <Entity kind="gold" /> <AnimatedNumber value={view.loot} />
           </p>
-          <Link href="/dungeon">Retour au Donjon</Link>
-        </div>
+          <Link className="button" href="/dungeon">
+            Retour au Donjon
+          </Link>
+        </motion.div>
       )}
 
       {/* Résultat de la dernière manche, connu de tous une fois la manche résolue. */}
       {view.lastRound && (
         <section className="panel" aria-label="Dernière manche">
           <h2>Manche {view.lastRound.round}</h2>
-          <ul className="log">
-            {Object.entries(view.lastRound.actions).map(([heroId, action]) => (
-              <li key={heroId}>
-                {nameOf(heroId)} a choisi {ofVerb(describeAction(action, nameOf))}.
-              </li>
-            ))}
-            {view.lastRound.effects.map((effect) => (
-              // Chaque combattant n'agit qu'une fois par manche : ce triplet identifie l'effet.
-              <li key={`${effect.kind}-${effect.source}-${effect.target}`}>
-                {describeEffect(effect, nameOf)}.
-              </li>
-            ))}
-          </ul>
+          <AnimatePresence mode="wait">
+            <motion.ul
+              key={view.lastRound.round}
+              className="log"
+              variants={stagger}
+              initial="hidden"
+              animate="show"
+              exit={{ opacity: 0 }}
+            >
+              {Object.entries(view.lastRound.actions).map(([heroId, action]) => (
+                <motion.li key={heroId} variants={rise}>
+                  {nameOf(heroId)} a choisi {ofVerb(describeAction(action, nameOf))}.
+                </motion.li>
+              ))}
+              {view.lastRound.effects.map((effect) => (
+                // Chaque combattant n'agit qu'une fois par manche : ce triplet identifie l'effet.
+                <motion.li
+                  key={`${effect.kind}-${effect.source}-${effect.target}`}
+                  data-kind={effect.kind}
+                  variants={rise}
+                >
+                  <b>
+                    {effect.kind === 'damage' ? '-' : '+'}
+                    {effect.amount}
+                  </b>
+                  {describeEffect(effect, nameOf)}.
+                </motion.li>
+              ))}
+            </motion.ul>
+          </AnimatePresence>
         </section>
       )}
 
-      {error && <p className="error">{error}</p>}
+      <AnimatePresence>
+        {error && (
+          <motion.p
+            className="error"
+            role="status"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+          >
+            {error}
+          </motion.p>
+        )}
+      </AnimatePresence>
     </>
   )
 }

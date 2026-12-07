@@ -3,7 +3,8 @@ import { useRouter } from 'next/navigation'
 import { type FormEvent, useState } from 'react'
 import { HealthStatus } from '@/modules/system/ui'
 import { authClient } from '@/platform/auth/client'
-import { Entity } from '@/ui/entity'
+import { AnimatePresence, motion } from '@/ui/motion'
+import { VillageScene } from '@/ui/scene'
 
 /**
  * Messages affichés pour les erreurs renvoyées par Better Auth.
@@ -21,6 +22,9 @@ function messageFor(error: { code?: string; status: number }): string {
   if (error.status === 429) return 'Trop de tentatives : réessayez dans une minute.'
   return (error.code && ERRORS[error.code]) || 'La connexion a échoué.'
 }
+
+/** Village de démonstration, montré en vitrine sur la page de connexion. */
+const SHOWCASE = { sawmill: 6, quarry: 4, mine: 7, forge: 10 }
 
 /** Page de connexion et de création de compte. */
 export default function LoginPage() {
@@ -50,16 +54,47 @@ export default function LoginPage() {
   }
 
   return (
-    <>
-      <h1>
-        <Entity kind="village" /> Royaumes
-      </h1>
-      <p className="muted">{mode === 'signIn' ? 'Connexion' : 'Création de compte'}</p>
-      <div className="panel">
+    <div className="login">
+      <VillageScene
+        name="Royaumes"
+        levels={SHOWCASE}
+        overlay={<span className="hint">Bâtissez, explorez, commercez.</span>}
+      />
+      <motion.div
+        className="panel card"
+        initial={{ opacity: 0, x: 30 }}
+        animate={{ opacity: 1, x: 0 }}
+        transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1] }}
+      >
+        <span className="eyebrow">Jeu multijoueur</span>
+        <h1>Royaumes</h1>
+        <AnimatePresence mode="wait">
+          <motion.p
+            key={mode}
+            className="muted"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+          >
+            {mode === 'signIn' ? 'Connexion' : 'Création de compte'}
+          </motion.p>
+        </AnimatePresence>
         <form onSubmit={submit}>
-          {mode === 'signUp' && (
-            <input name="name" placeholder="Pseudo" required minLength={2} maxLength={30} />
-          )}
+          <AnimatePresence initial={false}>
+            {mode === 'signUp' && (
+              <motion.input
+                key="name"
+                name="name"
+                placeholder="Pseudo"
+                required
+                minLength={2}
+                maxLength={30}
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: 'auto' }}
+                exit={{ opacity: 0, height: 0 }}
+              />
+            )}
+          </AnimatePresence>
           <input
             name="email"
             type="email"
@@ -75,9 +110,9 @@ export default function LoginPage() {
             minLength={8}
             autoComplete={mode === 'signIn' ? 'current-password' : 'new-password'}
           />
-          <button type="submit" disabled={pending}>
+          <motion.button type="submit" disabled={pending} whileTap={{ scale: 0.96 }}>
             {mode === 'signIn' ? 'Se connecter' : 'Créer mon compte'}
-          </button>
+          </motion.button>
           {error && <p className="error">{error}</p>}
         </form>
         <p>
@@ -92,8 +127,8 @@ export default function LoginPage() {
             {mode === 'signIn' ? 'Pas de compte ? En créer un' : 'Déjà un compte ? Se connecter'}
           </button>
         </p>
-      </div>
-      <HealthStatus />
-    </>
+        <HealthStatus />
+      </motion.div>
+    </div>
   )
 }

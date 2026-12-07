@@ -1,0 +1,811 @@
+'use client'
+import { ContactShadows, OrbitControls, Sparkles } from '@react-three/drei'
+import { type ThreeEvent, useFrame } from '@react-three/fiber'
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { type Group, MathUtils, type Mesh } from 'three'
+import { Burst, Flame, Mat, PALETTE, SceneLabel, Smoke, seeded } from './kit'
+import { Stage } from './stage'
+
+/**
+ * Village en 3D : une île flottante sur laquelle chaque bâtiment grandit avec son niveau.
+ * La scène ne connaît que des niveaux et des noms : aucune règle du jeu n'est calculée ici.
+ */
+export interface VillageSceneProps {
+  /** Nom du village, affiché sur la bannière du donjon central ; vide avant la fondation. */
+  name?: string
+  /** Niveau de chaque bâtiment, par identifiant (sawmill, quarry, mine, forge). */
+  levels: Record<string, number>
+  /** Libellé affiché au-dessus de chaque bâtiment. */
+  labels?: Record<string, string>
+  selected?: string | null
+  onSelect?: (building: string) => void
+  /** Rotation automatique de la caméra. */
+  autoRotate?: boolean
+  overlay?: ReactNode
+  top?: ReactNode
+  className?: string
+}
+
+/** Emplacement de chaque bâtiment sur l'île. */
+const SLOTS: Record<string, { position: [number, number, number]; rotation: number }> = {
+  sawmill: { position: [-3.3, 0, 1.5], rotation: 0.6 },
+  quarry: { position: [3.2, 0, 1.7], rotation: -0.5 },
+  mine: { position: [2.6, 0, -2.6], rotation: -2.4 },
+  forge: { position: [-2.7, 0, -2.3], rotation: 2.3 },
+}
+
+/** Couleur de la bannière selon le palier du bâtiment. */
+function tierColor(level: number) {
+  if (level >= 10) return '#b06cff'
+  if (level >= 7) return PALETTE.gold
+  if (level >= 4) return '#d7dde8'
+  return '#c27a44'
+}
+
+export function VillageScene(props: VillageSceneProps) {
+  return (
+    <Stage
+      label="Vue en trois dimensions du village"
+      camera={{ position: [10, 8.5, 11.5], fov: 38 }}
+      overlay={props.overlay}
+      top={props.top}
+      className={props.className}
+    >
+      <VillageWorld {...props} />
+    </Stage>
+  )
+}
+
+function VillageWorld({
+  name,
+  levels,
+  labels,
+  selected,
+  onSelect,
+  autoRotate = true,
+}: VillageSceneProps) {
+  const [hovered, setHovered] = useState<string | null>(null)
+
+  // Le curseur signale les bâtiments cliquables.
+  useEffect(() => {
+    document.body.style.cursor = hovered && onSelect ? 'pointer' : ''
+    return () => {
+      document.body.style.cursor = ''
+    }
+  }, [hovered, onSelect])
+
+  return (
+    <>
+      <fog attach="fog" args={['#1a2336', 22, 48]} />
+      <hemisphereLight args={['#cfe3ff', '#3a2a1c', 0.9]} />
+      <directionalLight
+        position={[8, 14, 6]}
+        intensity={2.4}
+        color="#fff1d6"
+        castShadow
+        shadow-mapSize={[1024, 1024]}
+        shadow-camera-left={-10}
+        shadow-camera-right={10}
+        shadow-camera-top={10}
+        shadow-camera-bottom={-10}
+        shadow-bias={-0.0005}
+      />
+      <directionalLight position={[-10, 6, -8]} intensity={0.6} color="#7aa7ff" />
+
+      <FloatingIsland>
+        <Keep name={name} />
+        <Trees />
+        <Paths />
+        {Object.entries(SLOTS).map(([id, slot]) => (
+          <BuildingSlot
+            key={id}
+            id={id}
+            level={levels[id] ?? 0}
+            label={labels?.[id]}
+            position={slot.position}
+            rotation={slot.rotation}
+            selected={selected === id}
+            hovered={hovered === id}
+            onHover={setHovered}
+            onSelect={onSelect}
+          />
+        ))}
+      </FloatingIsland>
+
+      <Clouds />
+      <Sparkles
+        count={60}
+        scale={[18, 6, 18]}
+        position={[0, 3, 0]}
+        size={2.2}
+        speed={0.25}
+        color="#ffe3a3"
+        opacity={0.6}
+      />
+      <ContactShadows position={[0, -4.2, 0]} opacity={0.35} scale={20} blur={2.8} far={6} />
+      <OrbitControls
+        makeDefault
+        enablePan={false}
+        enableDamping
+        dampingFactor={0.08}
+        minDistance={10}
+        maxDistance={24}
+        minPolarAngle={0.45}
+        maxPolarAngle={1.25}
+        autoRotate={autoRotate && !hovered}
+        autoRotateSpeed={0.35}
+        target={[0, 0.6, 0]}
+      />
+    </>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Décor
+// ---------------------------------------------------------------------------
+
+/** Île flottante : plateau herbeux, falaise et rocher pendant, qui ondule doucement. */
+function FloatingIsland({ children }: { children: ReactNode }) {
+  const group = useRef<Group>(null)
+  useFrame(({ clock }) => {
+    if (group.current) group.current.position.y = Math.sin(clock.elapsedTime * 0.6) * 0.12
+  })
+  const rocks = useMemo(() => {
+    const random = seeded(7)
+    return Array.from({ length: 14 }, (_, i) => {
+      const angle = (i / 14) * Math.PI * 2 + random() * 0.3
+      return {
+        key: i,
+        position: [Math.cos(angle) * 4.6, -1.6 - random() * 1.4, Math.sin(angle) * 4.6] as [
+          number,
+          number,
+          number,
+        ],
+        scale: 0.6 + random() * 0.9,
+      }
+    })
+  }, [])
+  return (
+    <group ref={group}>
+      {/* Plateau d'herbe et sa bordure de terre. */}
+      <mesh receiveShadow position={[0, -0.15, 0]}>
+        <cylinderGeometry args={[6.2, 6, 0.3, 12]} />
+        <Mat color={PALETTE.grass} />
+      </mesh>
+      <mesh position={[0, -0.55, 0]}>
+        <cylinderGeometry args={[6, 5.4, 0.6, 12]} />
+        <Mat color={PALETTE.dirt} />
+      </mesh>
+      {/* Rocher pendant sous l'île. */}
+      <mesh position={[0, -2.9, 0]} rotation={[Math.PI, 0.3, 0]}>
+        <coneGeometry args={[5.4, 4.2, 9, 3]} />
+        <Mat color={PALETTE.rockDark} />
+      </mesh>
+      {rocks.map((rock) => (
+        <mesh key={rock.key} position={rock.position} scale={rock.scale}>
+          <dodecahedronGeometry args={[0.7, 0]} />
+          <Mat color={PALETTE.rock} />
+        </mesh>
+      ))}
+      {children}
+    </group>
+  )
+}
+
+/** Donjon central du village, avec la bannière portant son nom. */
+function Keep({ name }: { name?: string }) {
+  const flag = useRef<Group>(null)
+  useFrame(({ clock }) => {
+    if (flag.current) flag.current.rotation.y = Math.sin(clock.elapsedTime * 2.2) * 0.25
+  })
+  const towers: [number, number][] = [
+    [-1, -1],
+    [1, -1],
+    [-1, 1],
+    [1, 1],
+  ]
+  return (
+    <group position={[0, 0, 0]}>
+      <mesh castShadow receiveShadow position={[0, 0.5, 0]}>
+        <boxGeometry args={[2, 1, 2]} />
+        <Mat color={PALETTE.stone} />
+      </mesh>
+      {towers.map(([x, z]) => (
+        <group key={`${x}${z}`} position={[x, 0, z]}>
+          <mesh castShadow position={[0, 0.8, 0]}>
+            <cylinderGeometry args={[0.32, 0.36, 1.6, 8]} />
+            <Mat color={PALETTE.stoneLight} />
+          </mesh>
+          <mesh castShadow position={[0, 1.85, 0]}>
+            <coneGeometry args={[0.44, 0.6, 8]} />
+            <Mat color={PALETTE.roofBlue} />
+          </mesh>
+        </group>
+      ))}
+      <mesh castShadow position={[0, 1.6, 0]}>
+        <boxGeometry args={[1, 1.2, 1]} />
+        <Mat color={PALETTE.stoneLight} />
+      </mesh>
+      <mesh castShadow position={[0, 2.55, 0]} rotation={[0, Math.PI / 4, 0]}>
+        <coneGeometry args={[0.85, 0.8, 4]} />
+        <Mat color={PALETTE.roof} />
+      </mesh>
+      {/* Porte. */}
+      <mesh position={[0, 0.35, 1.01]}>
+        <boxGeometry args={[0.5, 0.7, 0.04]} />
+        <Mat color={PALETTE.woodDark} />
+      </mesh>
+      {/* Mât et bannière. */}
+      <mesh position={[0, 3.3, 0]}>
+        <cylinderGeometry args={[0.03, 0.03, 1.1, 6]} />
+        <Mat color={PALETTE.woodDark} />
+      </mesh>
+      <group ref={flag} position={[0, 3.6, 0]}>
+        <mesh position={[0.3, 0, 0]}>
+          <boxGeometry args={[0.6, 0.36, 0.02]} />
+          <Mat color={PALETTE.gold} emissive={PALETTE.gold} emissiveIntensity={0.25} />
+        </mesh>
+      </group>
+      {name && <SceneLabel text={name} selected position={[0, 4.3, 0]} />}
+    </group>
+  )
+}
+
+/** Arbres disposés autour de l'île, à l'écart des bâtiments. */
+function Trees() {
+  const trees = useMemo(() => {
+    const random = seeded(42)
+    const result: {
+      key: number
+      position: [number, number, number]
+      scale: number
+      tone: string
+    }[] = []
+    let attempts = 0
+    while (result.length < 26 && attempts < 400) {
+      attempts++
+      const angle = random() * Math.PI * 2
+      const radius = 2.2 + random() * 3.6
+      const x = Math.cos(angle) * radius
+      const z = Math.sin(angle) * radius
+      const nearBuilding = Object.values(SLOTS).some(
+        ({ position }) => Math.hypot(position[0] - x, position[2] - z) < 1.6,
+      )
+      const onPath = Math.abs(x) < 0.7 && z > 1
+      if (nearBuilding || onPath || Math.hypot(x, z) < 2) continue
+      result.push({
+        key: result.length,
+        position: [x, 0, z],
+        scale: 0.55 + random() * 0.6,
+        tone: random() > 0.5 ? PALETTE.leaf : PALETTE.leafLight,
+      })
+    }
+    return result
+  }, [])
+  return (
+    <>
+      {trees.map((tree) => (
+        <group key={tree.key} position={tree.position} scale={tree.scale}>
+          <mesh castShadow position={[0, 0.3, 0]}>
+            <cylinderGeometry args={[0.08, 0.12, 0.6, 5]} />
+            <Mat color={PALETTE.woodDark} />
+          </mesh>
+          <mesh castShadow position={[0, 0.95, 0]}>
+            <coneGeometry args={[0.5, 1, 6]} />
+            <Mat color={tree.tone} />
+          </mesh>
+          <mesh castShadow position={[0, 1.4, 0]}>
+            <coneGeometry args={[0.36, 0.7, 6]} />
+            <Mat color={tree.tone} />
+          </mesh>
+        </group>
+      ))}
+    </>
+  )
+}
+
+/** Chemins de terre qui relient le donjon aux bâtiments. */
+function Paths() {
+  return (
+    <>
+      {Object.values(SLOTS).map(({ position }) => {
+        const length = Math.hypot(position[0], position[2])
+        const angle = Math.atan2(position[0], position[2])
+        return (
+          <mesh
+            key={position.join()}
+            receiveShadow
+            position={[position[0] / 2, 0.011, position[2] / 2]}
+            rotation={[-Math.PI / 2, 0, angle]}
+          >
+            <planeGeometry args={[0.5, length]} />
+            <Mat color="#9a7b55" />
+          </mesh>
+        )
+      })}
+      <mesh receiveShadow position={[0, 0.012, 2.4]} rotation={[-Math.PI / 2, 0, 0]}>
+        <planeGeometry args={[0.6, 3]} />
+        <Mat color="#9a7b55" />
+      </mesh>
+    </>
+  )
+}
+
+/** Nuages qui dérivent lentement autour de l'île. */
+function Clouds() {
+  const group = useRef<Group>(null)
+  useFrame((_, delta) => {
+    if (group.current) group.current.rotation.y += delta * 0.02
+  })
+  const clouds = useMemo(() => {
+    const random = seeded(3)
+    // Une mer de nuages, sous le plateau : elle ne masque jamais le village.
+    return Array.from({ length: 9 }, (_, i) => {
+      const angle = (i / 9) * Math.PI * 2
+      const radius = 8 + random() * 4
+      return {
+        key: i,
+        position: [Math.cos(angle) * radius, -4.6 + random() * 1.8, Math.sin(angle) * radius] as [
+          number,
+          number,
+          number,
+        ],
+        scale: 1 + random() * 0.7,
+        puffs: Array.from({ length: 4 }, (_, j) => ({
+          key: j,
+          position: [j * 0.7 - 1, random() * 0.3, random() * 0.4] as [number, number, number],
+          radius: 0.6 + random() * 0.4,
+        })),
+      }
+    })
+  }, [])
+  return (
+    <group ref={group}>
+      {clouds.map((cloud) => (
+        <group
+          key={cloud.key}
+          position={cloud.position}
+          scale={[cloud.scale, cloud.scale * 0.55, cloud.scale]}
+        >
+          {cloud.puffs.map((puff) => (
+            <mesh key={puff.key} position={puff.position}>
+              <icosahedronGeometry args={[puff.radius, 0]} />
+              <meshStandardMaterial color={PALETTE.cloud} flatShading transparent opacity={0.9} />
+            </mesh>
+          ))}
+        </group>
+      ))}
+    </group>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Bâtiments
+// ---------------------------------------------------------------------------
+
+/**
+ * Emplacement d'un bâtiment : il gère le survol, la sélection, la taille selon le niveau
+ * et l'animation d'amélioration. Un bâtiment non construit apparaît comme un chantier.
+ */
+function BuildingSlot({
+  id,
+  level,
+  label,
+  position,
+  rotation,
+  selected,
+  hovered,
+  onHover,
+  onSelect,
+}: {
+  id: string
+  level: number
+  label?: string
+  position: [number, number, number]
+  rotation: number
+  selected: boolean
+  hovered: boolean
+  onHover: (id: string | null) => void
+  onSelect?: (id: string) => void
+}) {
+  const group = useRef<Group>(null)
+  const ring = useRef<Mesh>(null)
+  // Chaque montée de niveau déclenche un rebond et un anneau doré.
+  const [upgrades, setUpgrades] = useState(0)
+  const previous = useRef(level)
+  const bounce = useRef(0)
+  useEffect(() => {
+    if (level > previous.current) {
+      setUpgrades((n) => n + 1)
+      bounce.current = 1
+    }
+    previous.current = level
+  }, [level])
+
+  useFrame(({ clock }, delta) => {
+    const g = group.current
+    if (!g) return
+    const target = level === 0 ? 0.85 : 0.78 + Math.min(level, 10) * 0.045
+    bounce.current = Math.max(0, bounce.current - delta * 1.6)
+    const pop = Math.sin(bounce.current * Math.PI) * 0.25
+    const s = MathUtils.damp(g.scale.x, target + pop, 6, delta)
+    g.scale.setScalar(s)
+    g.position.y = MathUtils.damp(g.position.y, hovered || selected ? 0.18 : 0, 8, delta)
+    if (ring.current) {
+      ring.current.rotation.z = clock.elapsedTime * 0.6
+      ring.current.visible = hovered || selected
+    }
+  })
+
+  const interactive = !!onSelect
+  return (
+    <group position={position}>
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: groupe three.js, pas un élément HTML ; la même action existe en 2D. */}
+      <group
+        ref={group}
+        rotation={[0, rotation, 0]}
+        onPointerOver={(e: ThreeEvent<PointerEvent>) => {
+          e.stopPropagation()
+          onHover(id)
+        }}
+        onPointerOut={() => onHover(null)}
+        onClick={(e: ThreeEvent<MouseEvent>) => {
+          e.stopPropagation()
+          onSelect?.(id)
+        }}
+      >
+        {level === 0 ? <ConstructionSite /> : <Model id={id} level={level} />}
+        {level > 0 && <Banner level={level} />}
+      </group>
+      {/* Socle lumineux au survol et à la sélection. */}
+      <mesh ref={ring} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.03, 0]} visible={false}>
+        <ringGeometry args={[1.25, 1.4, 40, 1, 0, Math.PI * 1.6]} />
+        <meshBasicMaterial
+          color={selected ? PALETTE.gold : '#ffffff'}
+          transparent
+          opacity={0.85}
+          toneMapped={false}
+        />
+      </mesh>
+      <Burst trigger={upgrades} />
+      {upgrades > 0 && (
+        <Sparkles
+          key={upgrades}
+          count={30}
+          scale={[2.4, 2.6, 2.4]}
+          position={[0, 1.2, 0]}
+          size={5}
+          speed={1.2}
+          color={PALETTE.gold}
+        />
+      )}
+      {/* L'étiquette reste montée : seule sa visibilité change, ce qui évite de recréer
+          sa racine React à chaque survol. */}
+      {label && (
+        <SceneLabel
+          text={`${label} · ${level === 0 ? 'à construire' : `niv. ${level}`}`}
+          selected={selected}
+          visible={!interactive || hovered || selected}
+          position={[0, 2.9, 0]}
+        />
+      )}
+    </group>
+  )
+}
+
+/** Petite bannière dont la couleur indique le palier du bâtiment. */
+function Banner({ level }: { level: number }) {
+  const cloth = useRef<Group>(null)
+  useFrame(({ clock }) => {
+    if (cloth.current) cloth.current.rotation.y = Math.sin(clock.elapsedTime * 3 + level) * 0.3
+  })
+  const color = tierColor(level)
+  return (
+    <group position={[0.9, 0, 0.7]}>
+      <mesh position={[0, 0.9, 0]}>
+        <cylinderGeometry args={[0.025, 0.025, 1.8, 5]} />
+        <Mat color={PALETTE.woodDark} />
+      </mesh>
+      <group ref={cloth} position={[0, 1.6, 0]}>
+        <mesh position={[0.18, 0, 0]}>
+          <boxGeometry args={[0.36, 0.26, 0.015]} />
+          <Mat color={color} emissive={color} emissiveIntensity={level >= 10 ? 0.8 : 0.2} />
+        </mesh>
+      </group>
+    </group>
+  )
+}
+
+/** Chantier : piquets, cordes et contour fantôme du futur bâtiment. */
+function ConstructionSite() {
+  const ghost = useRef<Mesh>(null)
+  useFrame(({ clock }) => {
+    if (ghost.current) {
+      const material = ghost.current.material as { opacity: number }
+      material.opacity = 0.12 + (Math.sin(clock.elapsedTime * 2) + 1) * 0.06
+    }
+  })
+  const stakes: [number, number][] = [
+    [-0.7, -0.6],
+    [0.7, -0.6],
+    [-0.7, 0.6],
+    [0.7, 0.6],
+  ]
+  return (
+    <group>
+      <mesh receiveShadow position={[0, 0.02, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+        <planeGeometry args={[1.8, 1.6]} />
+        <Mat color={PALETTE.dirt} />
+      </mesh>
+      {stakes.map(([x, z]) => (
+        <mesh key={`${x}${z}`} castShadow position={[x, 0.3, z]}>
+          <boxGeometry args={[0.07, 0.6, 0.07]} />
+          <Mat color={PALETTE.wood} />
+        </mesh>
+      ))}
+      <mesh ref={ghost} position={[0, 0.6, 0]}>
+        <boxGeometry args={[1.3, 1.1, 1.1]} />
+        <meshBasicMaterial color={PALETTE.gold} transparent opacity={0.15} wireframe />
+      </mesh>
+      <mesh castShadow position={[0.3, 0.08, 0.2]} rotation={[0, 0.4, Math.PI / 2]}>
+        <cylinderGeometry args={[0.08, 0.08, 0.8, 6]} />
+        <Mat color={PALETTE.wood} />
+      </mesh>
+    </group>
+  )
+}
+
+/** Modèle du bâtiment, enrichi de détails à mesure que son niveau augmente. */
+function Model({ id, level }: { id: string; level: number }) {
+  if (id === 'sawmill') return <Sawmill level={level} />
+  if (id === 'quarry') return <Quarry level={level} />
+  if (id === 'mine') return <Mine level={level} />
+  if (id === 'forge') return <Forge level={level} />
+  return null
+}
+
+/** Toit à deux pans : un prisme triangulaire dont la base repose à la hauteur y. */
+function GableRoof({
+  width,
+  depth,
+  height,
+  color,
+  y,
+}: {
+  width: number
+  depth: number
+  height: number
+  color: string
+  y: number
+}) {
+  // Le cylindre à trois faces, couché, forme un prisme : sa section va de -r/2 à r.
+  const sz = height / 1.5
+  return (
+    <mesh
+      castShadow
+      position={[0, y + sz / 2, 0]}
+      rotation={[-Math.PI / 2, 0, 0]}
+      scale={[width / Math.sqrt(3), 1, sz]}
+    >
+      <cylinderGeometry args={[1, 1, depth, 3]} />
+      <Mat color={color} />
+    </mesh>
+  )
+}
+
+/** Scierie : cabane en bois, lame qui tourne et piles de rondins. */
+function Sawmill({ level }: { level: number }) {
+  const blade = useRef<Mesh>(null)
+  useFrame((_, delta) => {
+    if (blade.current) blade.current.rotation.z -= delta * (2 + level * 0.5)
+  })
+  const logs = Math.min(9, 1 + Math.floor(level / 1.2))
+  return (
+    <group>
+      <mesh castShadow receiveShadow position={[0, 0.45, 0]}>
+        <boxGeometry args={[1.4, 0.9, 1]} />
+        <Mat color={PALETTE.wood} />
+      </mesh>
+      <GableRoof width={1.6} depth={1.2} height={0.55} color={PALETTE.roof} y={0.9} />
+      {level >= 5 && (
+        <mesh castShadow position={[-0.4, 1.4, 0]}>
+          <boxGeometry args={[0.5, 0.4, 0.5]} />
+          <Mat color={PALETTE.woodDark} />
+        </mesh>
+      )}
+      <mesh ref={blade} position={[0.72, 0.55, 0.2]} rotation={[0, Math.PI / 2, 0]}>
+        <cylinderGeometry args={[0.38, 0.38, 0.03, 12]} />
+        <Mat color={PALETTE.iron} metalness={0.6} roughness={0.3} />
+      </mesh>
+      {Array.from({ length: logs }, (_, i) => {
+        const row = Math.floor(i / 3)
+        const col = i % 3
+        return (
+          <mesh
+            // biome-ignore lint/suspicious/noArrayIndexKey: éléments décoratifs fixes et ordonnés.
+            key={i}
+            castShadow
+            position={[-0.3 + col * 0.24 + row * 0.12, 0.1 + row * 0.2, -0.85]}
+            rotation={[0, 0, Math.PI / 2]}
+          >
+            <cylinderGeometry args={[0.1, 0.1, 0.9, 7]} />
+            <Mat color={i % 2 ? PALETTE.wood : '#b57d47'} />
+          </mesh>
+        )
+      })}
+    </group>
+  )
+}
+
+/** Carrière : fosse en gradins, blocs taillés et grue qui pivote. */
+function Quarry({ level }: { level: number }) {
+  const crane = useRef<Group>(null)
+  useFrame(({ clock }) => {
+    if (crane.current) crane.current.rotation.y = Math.sin(clock.elapsedTime * 0.5) * 0.9
+  })
+  const blocks = Math.min(8, 1 + Math.floor(level * 0.8))
+  return (
+    <group>
+      {[0, 1, 2].map((step) => (
+        <mesh key={step} castShadow receiveShadow position={[0, 0.12 + step * 0.22, -0.2 * step]}>
+          <boxGeometry args={[1.7 - step * 0.4, 0.24, 1.3 - step * 0.3]} />
+          <Mat color={step % 2 ? PALETTE.rock : PALETTE.stone} />
+        </mesh>
+      ))}
+      {Array.from({ length: blocks }, (_, i) => (
+        <mesh
+          // biome-ignore lint/suspicious/noArrayIndexKey: éléments décoratifs fixes et ordonnés.
+          key={i}
+          castShadow
+          position={[-0.6 + (i % 4) * 0.36, 0.13 + Math.floor(i / 4) * 0.24, 0.85]}
+        >
+          <boxGeometry args={[0.3, 0.22, 0.3]} />
+          <Mat color={PALETTE.stoneLight} />
+        </mesh>
+      ))}
+      <group position={[0.75, 0, -0.5]}>
+        <mesh castShadow position={[0, 0.8, 0]}>
+          <boxGeometry args={[0.1, 1.6, 0.1]} />
+          <Mat color={PALETTE.woodDark} />
+        </mesh>
+        <group ref={crane} position={[0, 1.55, 0]}>
+          <mesh castShadow position={[-0.45, 0, 0]}>
+            <boxGeometry args={[1, 0.08, 0.08]} />
+            <Mat color={PALETTE.wood} />
+          </mesh>
+          <mesh position={[-0.9, -0.3, 0]}>
+            <boxGeometry args={[0.02, 0.6, 0.02]} />
+            <Mat color="#333" />
+          </mesh>
+          <mesh castShadow position={[-0.9, -0.65, 0]}>
+            <boxGeometry args={[0.2, 0.16, 0.2]} />
+            <Mat color={PALETTE.stoneLight} />
+          </mesh>
+        </group>
+      </group>
+    </group>
+  )
+}
+
+/** Mine : colline percée d'une galerie, wagonnet qui va et vient, pépites qui scintillent. */
+function Mine({ level }: { level: number }) {
+  const cart = useRef<Group>(null)
+  useFrame(({ clock }) => {
+    if (cart.current) cart.current.position.z = 0.75 + Math.sin(clock.elapsedTime * 0.9) * 0.35
+  })
+  const nuggets = Math.min(10, level + 1)
+  return (
+    <group>
+      <mesh castShadow receiveShadow position={[0, 0.45, -0.3]} scale={[1.3, 0.9, 1]}>
+        <dodecahedronGeometry args={[1, 0]} />
+        <Mat color={PALETTE.rock} />
+      </mesh>
+      <mesh position={[0, 0.35, 0.55]}>
+        <boxGeometry args={[0.6, 0.7, 0.3]} />
+        <meshBasicMaterial color="#0b0b0f" />
+      </mesh>
+      {/* Étais en bois de l'entrée. */}
+      {[-0.34, 0.34].map((x) => (
+        <mesh key={x} castShadow position={[x, 0.38, 0.72]}>
+          <boxGeometry args={[0.08, 0.76, 0.08]} />
+          <Mat color={PALETTE.wood} />
+        </mesh>
+      ))}
+      <mesh castShadow position={[0, 0.78, 0.72]}>
+        <boxGeometry args={[0.8, 0.1, 0.1]} />
+        <Mat color={PALETTE.wood} />
+      </mesh>
+      {/* Rails et wagonnet. */}
+      {[-0.15, 0.15].map((x) => (
+        <mesh key={x} position={[x, 0.02, 1]}>
+          <boxGeometry args={[0.03, 0.03, 1]} />
+          <Mat color={PALETTE.iron} metalness={0.5} />
+        </mesh>
+      ))}
+      <group ref={cart} position={[0, 0, 0.75]}>
+        <mesh castShadow position={[0, 0.16, 0]}>
+          <boxGeometry args={[0.4, 0.2, 0.3]} />
+          <Mat color={PALETTE.iron} metalness={0.4} />
+        </mesh>
+        <mesh position={[0, 0.28, 0]}>
+          <icosahedronGeometry args={[0.13, 0]} />
+          <Mat
+            color={PALETTE.gold}
+            emissive={PALETTE.gold}
+            emissiveIntensity={0.6}
+            metalness={0.8}
+            roughness={0.25}
+          />
+        </mesh>
+      </group>
+      {Array.from({ length: nuggets }, (_, i) => {
+        const angle = i * 2.1
+        return (
+          <mesh
+            // biome-ignore lint/suspicious/noArrayIndexKey: éléments décoratifs fixes et ordonnés.
+            key={i}
+            position={[Math.cos(angle) * 0.9, 0.5 + (i % 3) * 0.22, -0.3 + Math.sin(angle) * 0.6]}
+          >
+            <octahedronGeometry args={[0.07, 0]} />
+            <Mat
+              color={PALETTE.gold}
+              emissive={PALETTE.gold}
+              emissiveIntensity={1.2}
+              metalness={0.9}
+              roughness={0.2}
+            />
+          </mesh>
+        )
+      })}
+      {level >= 3 && (
+        <Sparkles
+          count={6 + level * 2}
+          scale={[1.6, 1, 1.4]}
+          position={[0, 0.8, -0.2]}
+          size={3}
+          speed={0.4}
+          color={PALETTE.gold}
+        />
+      )}
+    </group>
+  )
+}
+
+/** Forge : atelier de pierre, cheminée qui fume, foyer incandescent et enclume. */
+function Forge({ level }: { level: number }) {
+  return (
+    <group>
+      <mesh castShadow receiveShadow position={[0, 0.5, 0]}>
+        <boxGeometry args={[1.4, 1, 1.1]} />
+        <Mat color={PALETTE.rock} />
+      </mesh>
+      <GableRoof width={1.6} depth={1.3} height={0.5} color={PALETTE.roofBlue} y={1} />
+      <mesh castShadow position={[0.45, 1.5, -0.25]}>
+        <boxGeometry args={[0.3, 1, 0.3]} />
+        <Mat color={PALETTE.rockDark} />
+      </mesh>
+      <group position={[0.45, 2, -0.25]}>
+        <Smoke count={5 + Math.min(level, 6)} color="#8f8a85" />
+      </group>
+      {/* Foyer ouvert, dont la lueur grandit avec le niveau. */}
+      <mesh position={[0, 0.35, 0.56]}>
+        <boxGeometry args={[0.55, 0.45, 0.05]} />
+        <meshBasicMaterial color={PALETTE.ember} toneMapped={false} />
+      </mesh>
+      <group position={[0, 0.25, 0.75]}>
+        <Flame scale={0.6} intensity={2 + level * 0.6} distance={3.5} seed={level} />
+      </group>
+      {/* Enclume. */}
+      <group position={[-0.55, 0, 0.85]}>
+        <mesh castShadow position={[0, 0.15, 0]}>
+          <boxGeometry args={[0.18, 0.3, 0.18]} />
+          <Mat color={PALETTE.woodDark} />
+        </mesh>
+        <mesh castShadow position={[0, 0.35, 0]}>
+          <boxGeometry args={[0.38, 0.12, 0.18]} />
+          <Mat color={PALETTE.iron} metalness={0.7} roughness={0.35} />
+        </mesh>
+      </group>
+    </group>
+  )
+}
