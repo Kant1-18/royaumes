@@ -5,7 +5,10 @@ import type { WorldMap } from '../contracts'
  * l'enregistrement des signaux de présence.
  */
 export interface MapReader {
-  /** Le village du joueur, puis ceux des joueurs connectés depuis l'instant since. */
+  /**
+   * Tous les villages du royaume, connectés ou non : est connecté un joueur qui a envoyé
+   * un signal de présence depuis l'instant since.
+   */
   map(playerId: string, since: number): Promise<WorldMap>
   /** Enregistre un signal de présence du joueur, à l'instant at. */
   touch(playerId: string, at: number): Promise<void>

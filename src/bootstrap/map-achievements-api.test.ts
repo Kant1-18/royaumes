@@ -19,7 +19,7 @@ describe('API de la carte', () => {
     expect((await api.post('/api/map/presence', {}, null)).status).toBe(401)
   })
 
-  it('présente le village du joueur, et ceux des seuls joueurs connectés', async () => {
+  it('présente tous les villages, et indique les joueurs connectés', async () => {
     const api = await createTestApi()
     await api.post('/api/realm/village', { name: 'Valombre' })
     await api.post('/api/realm/village', { name: 'Rochebrune' }, 'bob')
@@ -28,7 +28,7 @@ describe('API de la carte', () => {
     // Seul Bob a signalé sa présence.
     expect((await api.post('/api/map/presence', {}, 'bob')).status).toBe(204)
     const map = await mapOf(api)
-    expect(map.villages.map((v) => v.playerId).sort()).toEqual(['alice', 'bob'])
+    expect(map.villages.map((v) => v.playerId).sort()).toEqual(['alice', 'bob', 'carol'])
     expect(map.villages.find((v) => v.playerId === 'alice')).toMatchObject({
       name: 'Valombre',
       me: true,
@@ -36,10 +36,13 @@ describe('API de la carte', () => {
       ...coordinatesOf('alice'),
     })
     expect(map.villages.find((v) => v.playerId === 'bob')).toMatchObject({ online: true })
+    expect(map.villages.find((v) => v.playerId === 'carol')).toMatchObject({ online: false })
 
-    // Sans nouveau signal, Bob disparaît de la carte au bout de deux minutes.
+    // Sans nouveau signal, Bob passe hors ligne au bout de deux minutes, mais reste sur la carte.
     api.advance(3)
-    expect((await mapOf(api)).villages.map((v) => v.playerId)).toEqual(['alice'])
+    const later = await mapOf(api)
+    expect(later.villages).toHaveLength(3)
+    expect(later.villages.every((v) => !v.online)).toBe(true)
   })
 })
 

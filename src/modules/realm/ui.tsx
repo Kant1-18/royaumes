@@ -566,7 +566,7 @@ function marchOf(campaign: Campaign, from: { x: number; y: number }, now: number
   return { x: a.x + (b.x - a.x) * p, y: a.y + (b.y - a.y) * p, outbound, progress: p }
 }
 
-/** Écran de la Guerre : carte des joueurs connectés, attaques en cours et rapports. */
+/** Écran de la Guerre : carte de tous les villages, attaques en cours et rapports. */
 export function WarScreen({ userId }: { userId: string }) {
   const [view, setView] = useState<VillageView | null | undefined>(undefined)
   const [now, setNow] = useState(() => Date.now())
@@ -592,6 +592,7 @@ export function WarScreen({ userId }: { userId: string }) {
   const villages = map?.villages ?? []
   const others = villages.filter((village) => !village.me)
   const selected = others.find((village) => village.playerId === target) ?? null
+  const online = others.filter((village) => village.online).length
 
   async function launch() {
     if (!selected) return
@@ -619,9 +620,10 @@ export function WarScreen({ userId }: { userId: string }) {
       </div>
       <span className="row">
         <span className="badge">
-          {others.filter((v) => v.online).length} seigneur
-          {others.filter((v) => v.online).length > 1 ? 's' : ''} connecté
-          {others.filter((v) => v.online).length > 1 ? 's' : ''}
+          {others.length} {others.length > 1 ? 'villages rivaux' : 'village rival'}
+        </span>
+        <span className="badge" data-tone={online > 0 ? 'ok' : undefined}>
+          {online} connecté{online > 1 ? 's' : ''}
         </span>
         <span className="status" data-status={status}>
           {STATUS_LABELS[status]}
@@ -681,7 +683,8 @@ export function WarScreen({ userId }: { userId: string }) {
                   <Entity kind="village" /> {selected.name}
                 </h2>
                 <p className="muted">
-                  {selected.levels} niveaux de bâtiments ·{' '}
+                  {selected.online ? 'Seigneur connecté' : 'Seigneur absent'} · {selected.levels}{' '}
+                  niveaux de bâtiments ·{' '}
                   {Math.round(
                     Math.hypot(
                       selected.x - coordinatesOf(userId).x,
@@ -762,7 +765,7 @@ export function WarScreen({ userId }: { userId: string }) {
                 </div>
                 <p className="muted">
                   {others.length === 0
-                    ? 'Aucun autre seigneur n’est connecté pour le moment. La carte se met à jour toute seule.'
+                    ? 'Aucun autre village dans le royaume pour le moment. La carte se met à jour toute seule.'
                     : 'Choisissez un village sur la carte pour préparer une attaque.'}
                 </p>
                 {headcount(army) === 0 && (
@@ -895,7 +898,7 @@ function Report({ report }: { report: RaidReport }) {
 }
 
 /**
- * Mini-carte du royaume : le village du joueur, ceux des joueurs connectés, et les armées
+ * Mini-carte du royaume : le village du joueur, ceux des autres joueurs, et les armées
  * en marche. Un village se choisit d'un clic, ou au clavier.
  */
 function WarMap({
@@ -1047,11 +1050,14 @@ function WarMap({
               transform={`translate(${village.x} ${village.y})`}
               className="map-village"
               data-me={village.me}
+              data-online={village.online}
               data-selected={isSelected}
               role="button"
               tabIndex={village.me ? -1 : 0}
               aria-label={
-                village.me ? `Votre village : ${village.name}` : `Attaquer ${village.name}`
+                village.me
+                  ? `Votre village : ${village.name}`
+                  : `Attaquer ${village.name}${village.online ? ' (connecté)' : ' (absent)'}`
               }
               aria-pressed={village.me ? undefined : isSelected}
               onClick={() => !village.me && onSelect(village.playerId)}

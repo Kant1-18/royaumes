@@ -1,4 +1,4 @@
-import { asc, eq, gte, lt, or } from 'drizzle-orm'
+import { asc, desc, eq, lt, sql } from 'drizzle-orm'
 import { coordinatesOf } from '@/modules/realm/contracts'
 import type { Db } from '@/platform/db/client'
 import type { ProjectionRunner } from '@/platform/projection/projection'
@@ -6,8 +6,11 @@ import type { MapReader } from '../application/map-reader'
 import { mapProjection } from './map-projection'
 import { presence, villages } from './schema'
 
-/** Nombre maximal de villages présentés sur la carte. */
-const MAP_LIMIT = 200
+/**
+ * Nombre maximal de villages présentés sur la carte : les joueurs connectés d'abord, puis
+ * les autres par ordre alphabétique. Le village du joueur est toujours présenté.
+ */
+const MAP_LIMIT = 300
 
 /** Adaptateur du port MapReader, fondé sur les tables du schéma map. */
 export function createDrizzleMapReader(db: Db, projections: ProjectionRunner): MapReader {
@@ -24,8 +27,11 @@ export function createDrizzleMapReader(db: Db, projections: ProjectionRunner): M
         })
         .from(villages)
         .leftJoin(presence, eq(presence.playerId, villages.playerId))
-        .where(or(eq(villages.playerId, playerId), gte(presence.lastSeen, since)))
-        .orderBy(asc(villages.name))
+        .orderBy(
+          desc(sql`${villages.playerId} = ${playerId}`),
+          sql`${presence.lastSeen} desc nulls last`,
+          asc(villages.name),
+        )
         .limit(MAP_LIMIT)
       return {
         villages: rows.map((row) => ({

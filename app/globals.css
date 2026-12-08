@@ -541,3 +541,6 @@ button.attack:hover:not(:disabled) { box-shadow: 0 10px 26px -8px rgb(239 122 84
 .toast strong { font-family: var(--font-display); }
 .achievement > div { min-width: 0; }
 .achievement .badge { white-space: normal; display: inline-block; }
+/* Village d'un joueur absent : attaquable, mais estompé sur la carte. */
+.map-village[data-online='false'][data-me='false'][data-selected='false'] { opacity: 0.62; }
+.map-village[data-online='false'][data-me='false']:hover { opacity: 1; }

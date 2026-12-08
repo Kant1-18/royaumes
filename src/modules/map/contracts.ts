@@ -18,7 +18,7 @@ export interface MapVillage {
   me: boolean
 }
 
-/** Carte renvoyée par l'API : le village du joueur, puis ceux des joueurs connectés. */
+/** Carte renvoyée par l'API : tous les villages du royaume, attaquables même hors ligne. */
 export interface WorldMap {
   villages: MapVillage[]
 }
