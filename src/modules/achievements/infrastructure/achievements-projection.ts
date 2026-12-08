@@ -74,7 +74,7 @@ async function bump(
 /** Projection des succès : compteurs des joueurs et succès débloqués, à partir du journal. */
 export const achievementsProjection: Projection = {
   name: 'achievements',
-  version: 1,
+  version: 2,
   eventTypes: [
     'VillageFounded',
     'BuildingUpgraded',
@@ -87,6 +87,8 @@ export const achievementsProjection: Projection = {
     'OfferAccepted',
     'TradeCompleted',
     'OfferWithdrawn',
+    'TileOccupied',
+    'TileConquered',
   ],
 
   async apply(event, tx) {
@@ -162,6 +164,18 @@ export const achievementsProjection: Projection = {
         }
         await tx.delete(pendingTrades).where(eq(pendingTrades.offerId, offerId()))
         return
+      }
+
+      // Territoire : les événements des cases nomment le joueur qui s'y établit.
+      case 'TileOccupied': {
+        const { playerId, claimed } = event.data as { playerId: string; claimed: boolean }
+        if (claimed) await bump(tx, playerId, 'tilesClaimed', 1, at)
+        return
+      }
+      case 'TileConquered': {
+        const { playerId } = event.data as { playerId: string }
+        await bump(tx, playerId, 'tilesClaimed', 1, at)
+        return bump(tx, playerId, 'tilesConquered', 1, at)
       }
 
       case 'OfferWithdrawn':

@@ -1,0 +1,588 @@
+'use client'
+import {
+  type KeyboardEvent,
+  memo,
+  type PointerEvent,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
+import type { MapVillage } from '@/modules/map/contracts'
+import type { OwnedTile } from '@/modules/territory/contracts'
+import { motion } from '@/ui/motion'
+import {
+  BANNER_COLORS,
+  type Campaign,
+  coordinatesOf,
+  EMBLEMS,
+  EXPEDITION_RANGE,
+  type Expedition,
+  type Hex,
+  hexDistance,
+  hexOf,
+  isClaimable,
+  MAP_SIZE,
+  type Terrain,
+  terrainOf,
+  tileIdOf,
+} from './contracts'
+
+/** Largeur d'une case : les cases ont la pointe en haut, et un rayon de 1. */
+const SQ3 = Math.sqrt(3)
+
+/** Centre d'une case, les rangées impaires étant décalées d'une demi-case vers la droite. */
+export const hexCenter = ({ x, y }: Hex) => ({ x: SQ3 * (x + (y & 1) / 2), y: 1.5 * y })
+
+/** Case sous un point du dessin. */
+function hexAt(px: number, py: number): Hex | null {
+  // Coordonnées axiales fractionnaires, arrondies en coordonnées cubiques.
+  const q = (SQ3 / 3) * px - py / 3
+  const r = (2 / 3) * py
+  let rq = Math.round(q)
+  let rr = Math.round(r)
+  const rs = Math.round(-q - r)
+  const dq = Math.abs(rq - q)
+  const dr = Math.abs(rr - r)
+  const ds = Math.abs(rs + q + r)
+  if (dq > dr && dq > ds) rq = -rr - rs
+  else if (dr > ds) rr = -rq - rs
+  const hex = { x: rq + (rr - (rr & 1)) / 2, y: rr }
+  return hex.x >= 0 && hex.y >= 0 && hex.x < MAP_SIZE && hex.y < MAP_SIZE ? hex : null
+}
+
+/** Sommets d'une case de rayon 1, centrée sur l'origine. */
+const HEX_POINTS = Array.from({ length: 6 }, (_, i) => {
+  const angle = (Math.PI / 180) * (60 * i - 30)
+  return `${(Math.cos(angle) * 0.98).toFixed(3)},${(Math.sin(angle) * 0.98).toFixed(3)}`
+}).join(' ')
+
+export const TERRAIN_COLORS: Record<Terrain, string> = {
+  plains: '#d8cf8f',
+  fields: '#ecd36a',
+  forest: '#5f9a4c',
+  hills: '#bf9f6c',
+  goldvein: '#e0b440',
+  ironvein: '#949aa6',
+  ruins: '#bba88d',
+  water: '#7fb4d8',
+  mountain: '#8a7d70',
+}
+
+/** Nom affiché de chaque terrain. */
+export const TERRAIN_LABELS: Record<Terrain, string> = {
+  plains: 'Plaine',
+  fields: 'Champs',
+  forest: 'Forêt',
+  hills: 'Collines',
+  goldvein: "Filon d'or",
+  ironvein: 'Filon de fer',
+  ruins: 'Ruines',
+  water: 'Lac',
+  mountain: 'Montagne',
+}
+
+export const TERRAIN_GLYPHS: Record<Terrain, string> = {
+  plains: '',
+  fields: '🌾',
+  forest: '🌲',
+  hills: '⛰️',
+  goldvein: '🪙',
+  ironvein: '⛏️',
+  ruins: '🏛️',
+  water: '',
+  mountain: '🏔️',
+}
+
+/** Toutes les cases de la carte, calculées une seule fois. */
+const HEXES = Array.from({ length: MAP_SIZE * MAP_SIZE }, (_, i) => {
+  const hex = { x: i % MAP_SIZE, y: Math.floor(i / MAP_SIZE) }
+  return { ...hex, id: tileIdOf(hex), terrain: terrainOf(hex), ...center(hex) }
+})
+function center(hex: Hex) {
+  const c = hexCenter(hex)
+  return { cx: c.x, cy: c.y }
+}
+
+const WIDTH = SQ3 * (MAP_SIZE + 0.5)
+/** Proportions de la fenêtre de la carte, hauteur sur largeur. */
+const ratio = 0.72
+const HEIGHT = 1.5 * (MAP_SIZE - 1) + 2
+
+/**
+ * Relief de la carte : il ne change jamais, et n'est redessiné que lorsque les symboles
+ * apparaissent ou disparaissent avec le zoom.
+ */
+const TerrainLayer = memo(function TerrainLayer({ glyphs }: { glyphs: boolean }) {
+  return (
+    <g>
+      {HEXES.map((hex) => (
+        <use
+          key={hex.id}
+          href="#hex"
+          x={hex.cx}
+          y={hex.cy}
+          fill={TERRAIN_COLORS[hex.terrain]}
+          stroke="#00000022"
+          strokeWidth="0.05"
+        />
+      ))}
+      {glyphs && (
+        <g fontSize="0.9" textAnchor="middle" dominantBaseline="central" pointerEvents="none">
+          {HEXES.filter((hex) => TERRAIN_GLYPHS[hex.terrain]).map((hex) => (
+            <text key={hex.id} x={hex.cx} y={hex.cy} opacity="0.85">
+              {TERRAIN_GLYPHS[hex.terrain]}
+            </text>
+          ))}
+        </g>
+      )}
+    </g>
+  )
+})
+
+/**
+ * Portée des expéditions : les cases à portée sont éclaircies, et leur contour est tracé
+ * d'un trait pointillé.
+ */
+const RangeLayer = memo(function RangeLayer({ home }: { home: Hex }) {
+  const { inRange, contour } = useMemo(() => {
+    const near = HEXES.filter((hex) => hexDistance(home, hex) <= EXPEDITION_RANGE)
+    const edges: string[] = []
+    for (const hex of near) {
+      for (let i = 0; i < 6; i++) {
+        // Le côté i fait face à la case voisine située dans la direction 60 × i degrés.
+        const angle = (Math.PI / 3) * i
+        const next = hexAt(hex.cx + Math.cos(angle) * SQ3, hex.cy + Math.sin(angle) * SQ3)
+        if (next && hexDistance(home, next) <= EXPEDITION_RANGE) continue
+        const a = angle - Math.PI / 6
+        const b = angle + Math.PI / 6
+        edges.push(
+          `M${(hex.cx + Math.cos(a)).toFixed(3)} ${(hex.cy + Math.sin(a)).toFixed(3)}L${(hex.cx + Math.cos(b)).toFixed(3)} ${(hex.cy + Math.sin(b)).toFixed(3)}`,
+        )
+      }
+    }
+    return { inRange: near.filter(isClaimable), contour: edges.join('') }
+  }, [home])
+  return (
+    <g pointerEvents="none">
+      {inRange.map((hex) => (
+        <use key={hex.id} href="#hex" x={hex.cx} y={hex.cy} fill="#fff8e0" opacity="0.28" />
+      ))}
+      <path
+        d={contour}
+        fill="none"
+        stroke="#fff8e0"
+        strokeWidth="0.16"
+        strokeDasharray="0.4 0.25"
+        strokeLinecap="round"
+      />
+    </g>
+  )
+})
+
+/** Fenêtre visible de la carte, maintenue sur la carte : on ne fait pas défiler que de la mer. */
+function clamp(v: { x: number; y: number; w: number }) {
+  const w = Math.max(10, Math.min(WIDTH + 2, v.w))
+  const fit = (value: number, size: number, total: number) =>
+    size >= total + 2 ? (total - size) / 2 : Math.max(-1, Math.min(total + 1 - size, value))
+  return { w, x: fit(v.x, w, WIDTH), y: fit(v.y, w * ratio, HEIGHT) }
+}
+
+/** Position d'une armée entre deux points, selon l'avancement de son trajet. */
+function along(from: { x: number; y: number }, to: { x: number; y: number }, p: number) {
+  const t = Math.max(0, Math.min(1, p))
+  return { x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t }
+}
+
+export interface HexMapProps {
+  villages: MapVillage[]
+  tiles: OwnedTile[]
+  campaigns: Campaign[]
+  expeditions: Expedition[]
+  me: string
+  now: number
+  selected: string | null
+  onSelect: (tileId: string) => void
+}
+
+/**
+ * Carte de guerre interactive : cases hexagonales du royaume, terres tenues aux couleurs de
+ * leur seigneur, villages, armées et expéditions en marche. Elle se déplace en glissant, se
+ * zoome à la molette ou par les boutons, et se parcourt au clavier avec les flèches.
+ */
+export function HexMap({
+  villages,
+  tiles,
+  campaigns,
+  expeditions,
+  me,
+  now,
+  selected,
+  onSelect,
+}: HexMapProps) {
+  const home = useMemo(() => coordinatesOf(me), [me])
+  const homeCenter = hexCenter(home)
+  const svg = useRef<SVGSVGElement>(null)
+  // Fenêtre visible, en unités du dessin : elle s'ouvre centrée sur le village du joueur.
+  const [view, setView] = useState(() =>
+    clamp({ x: homeCenter.x - 14, y: homeCenter.y - 10, w: 28 }),
+  )
+  const [hover, setHover] = useState<string | null>(null)
+  const drag = useRef<{ x: number; y: number; vx: number; vy: number; moved: boolean } | null>(null)
+  const h = view.w * ratio
+
+  /** Point du dessin sous le pointeur. */
+  function toMap(clientX: number, clientY: number) {
+    const box = svg.current?.getBoundingClientRect()
+    if (!box) return null
+    return {
+      x: view.x + ((clientX - box.left) / box.width) * view.w,
+      y: view.y + ((clientY - box.top) / box.height) * h,
+    }
+  }
+
+  function zoom(factor: number, around?: { x: number; y: number }) {
+    setView((v) => {
+      const c = around ?? { x: v.x + v.w / 2, y: v.y + (v.w * ratio) / 2 }
+      const w = Math.max(10, Math.min(WIDTH + 2, v.w * factor))
+      const k = w / v.w
+      return clamp({ w, x: c.x - (c.x - v.x) * k, y: c.y - (c.y - v.y) * k })
+    })
+  }
+
+  // La molette zoome sur la carte sans faire défiler la page : l'écouteur doit être actif.
+  const wheel = useRef<(e: globalThis.WheelEvent) => void>(() => {})
+  wheel.current = (e) => {
+    e.preventDefault()
+    zoom(e.deltaY > 0 ? 1.15 : 1 / 1.15, toMap(e.clientX, e.clientY) ?? undefined)
+  }
+  useEffect(() => {
+    const node = svg.current
+    if (!node) return
+    const listener = (e: globalThis.WheelEvent) => wheel.current(e)
+    node.addEventListener('wheel', listener, { passive: false })
+    return () => node.removeEventListener('wheel', listener)
+  }, [])
+
+  function onPointerDown(e: PointerEvent<SVGSVGElement>) {
+    drag.current = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y, moved: false }
+  }
+  function onPointerMove(e: PointerEvent<SVGSVGElement>) {
+    const d = drag.current
+    const box = svg.current?.getBoundingClientRect()
+    if (d && box && e.buttons === 1) {
+      const dx = e.clientX - d.x
+      const dy = e.clientY - d.y
+      if (!d.moved && Math.hypot(dx, dy) > 5) {
+        d.moved = true
+        e.currentTarget.setPointerCapture(e.pointerId)
+      }
+      if (d.moved) {
+        setView((v) =>
+          clamp({ ...v, x: d.vx - (dx / box.width) * v.w, y: d.vy - (dy / box.height) * h }),
+        )
+      }
+      return
+    }
+    const p = toMap(e.clientX, e.clientY)
+    const hex = p && hexAt(p.x, p.y)
+    setHover(hex ? tileIdOf(hex) : null)
+  }
+  function onPointerUp(e: PointerEvent<SVGSVGElement>) {
+    const d = drag.current
+    drag.current = null
+    if (d?.moved) return
+    const p = toMap(e.clientX, e.clientY)
+    const hex = p && hexAt(p.x, p.y)
+    if (hex) onSelect(tileIdOf(hex))
+  }
+
+  // Les flèches déplacent la case choisie ; la carte la suit.
+  function onKeyDown(e: KeyboardEvent<SVGSVGElement>) {
+    const moves: Record<string, [number, number]> = {
+      ArrowLeft: [-1, 0],
+      ArrowRight: [1, 0],
+      ArrowUp: [0, -1],
+      ArrowDown: [0, 1],
+    }
+    if (e.key === '+' || e.key === '=') return zoom(1 / 1.2)
+    if (e.key === '-') return zoom(1.2)
+    const move = moves[e.key]
+    if (!move) return
+    e.preventDefault()
+    const from = (selected && hexOf(selected)) || home
+    const next = {
+      x: Math.max(0, Math.min(MAP_SIZE - 1, from.x + move[0])),
+      y: Math.max(0, Math.min(MAP_SIZE - 1, from.y + move[1])),
+    }
+    onSelect(tileIdOf(next))
+    const c = hexCenter(next)
+    setView((v) => {
+      const vh = v.w * ratio
+      const inside = c.x > v.x + 2 && c.x < v.x + v.w - 2 && c.y > v.y + 2 && c.y < v.y + vh - 2
+      return inside ? v : clamp({ ...v, x: c.x - v.w / 2, y: c.y - vh / 2 })
+    })
+  }
+
+  const bannerOf = useMemo(() => {
+    const colors = new Map<string, string>()
+    for (const village of villages) colors.set(village.playerId, BANNER_COLORS[village.banner])
+    return (playerId: string) => colors.get(playerId) ?? '#777'
+  }, [villages])
+
+  const selectedHex = selected ? hexOf(selected) : null
+  const hoverHex = hover && hover !== selected ? hexOf(hover) : null
+
+  return (
+    <div className="hex-map">
+      <svg
+        ref={svg}
+        viewBox={`${view.x} ${view.y} ${view.w} ${h}`}
+        role="application"
+        aria-label="Carte du royaume : glissez pour vous déplacer, molette pour zoomer, flèches pour choisir une case"
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: la carte se parcourt au clavier, avec les flèches.
+        tabIndex={0}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerLeave={() => setHover(null)}
+        onKeyDown={onKeyDown}
+      >
+        <defs>
+          <polygon id="hex" points={HEX_POINTS} />
+        </defs>
+        <rect x={-50} y={-50} width={WIDTH + 100} height={HEIGHT + 100} fill="#5b8fb3" />
+        <TerrainLayer glyphs={view.w < 46} />
+        <RangeLayer home={home} />
+
+        {/* Terres tenues, aux couleurs de la bannière de leur seigneur. */}
+        <g pointerEvents="none">
+          {tiles.map((tile) => {
+            const hex = hexOf(tile.tileId)
+            if (!hex) return null
+            const c = hexCenter(hex)
+            const color = bannerOf(tile.ownerId)
+            return (
+              <g key={tile.tileId} transform={`translate(${c.x} ${c.y})`}>
+                <use
+                  href="#hex"
+                  fill={color}
+                  fillOpacity={tile.ownerId === me ? 0.55 : 0.45}
+                  stroke={color}
+                  strokeWidth="0.16"
+                />
+                <path
+                  d="M -0.05 -0.75 v 1.05 M -0.05 -0.75 l 0.55 0.18 l -0.55 0.18"
+                  stroke="#3a2614"
+                  strokeWidth="0.07"
+                  fill={color}
+                />
+                <text
+                  y="0.62"
+                  fontSize="0.42"
+                  textAnchor="middle"
+                  fill="#fff"
+                  stroke="#3a2614"
+                  strokeWidth="0.08"
+                  paintOrder="stroke"
+                  fontWeight="700"
+                >
+                  {tile.garrison}
+                </text>
+              </g>
+            )
+          })}
+        </g>
+
+        {hoverHex && (
+          <use
+            href="#hex"
+            {...xy(hoverHex)}
+            fill="none"
+            stroke="#fff"
+            strokeWidth="0.12"
+            pointerEvents="none"
+          />
+        )}
+
+        {/* Trajets des raids et des expéditions. */}
+        <g pointerEvents="none">
+          {campaigns.map((campaign) => {
+            const to = hexCenter(coordinatesOf(campaign.targetId))
+            const outbound = now < campaign.arrivesAt
+            const p = outbound
+              ? (now - campaign.at) / (campaign.arrivesAt - campaign.at)
+              : (now - campaign.arrivesAt) / (campaign.returnsAt - campaign.arrivesAt)
+            const pos = outbound ? along(homeCenter, to, p) : along(to, homeCenter, p)
+            return (
+              <g key={campaign.raidId}>
+                <line
+                  x1={homeCenter.x}
+                  y1={homeCenter.y}
+                  x2={to.x}
+                  y2={to.y}
+                  stroke="#5b1a1a"
+                  strokeWidth="0.12"
+                  strokeDasharray="0.35 0.3"
+                />
+                <Token x={pos.x} y={pos.y} color={outbound ? '#b3261e' : '#2f7d4a'}>
+                  {outbound ? '⚔' : '💰'}
+                </Token>
+              </g>
+            )
+          })}
+          {expeditions.map((expedition) => {
+            const hex = hexOf(expedition.tileId)
+            if (!hex) return null
+            const to = hexCenter(hex)
+            const p = (now - expedition.at) / (expedition.arrivesAt - expedition.at)
+            const pos = along(homeCenter, to, p)
+            return (
+              <g key={expedition.expeditionId}>
+                <line
+                  x1={homeCenter.x}
+                  y1={homeCenter.y}
+                  x2={to.x}
+                  y2={to.y}
+                  stroke="#3a2614"
+                  strokeWidth="0.1"
+                  strokeDasharray="0.25 0.25"
+                />
+                <use
+                  href="#hex"
+                  x={to.x}
+                  y={to.y}
+                  fill="none"
+                  stroke="#3a2614"
+                  strokeWidth="0.1"
+                  strokeDasharray="0.3 0.2"
+                />
+                <Token x={pos.x} y={pos.y} color="#c98a1e">
+                  🚩
+                </Token>
+              </g>
+            )
+          })}
+        </g>
+
+        {/* Villages, avec leur emblème et la couleur de leur bannière. */}
+        <g pointerEvents="none">
+          {villages.map((village) => {
+            const c = hexCenter(village)
+            const color = BANNER_COLORS[village.banner]
+            return (
+              <g
+                key={village.playerId}
+                transform={`translate(${c.x} ${c.y})`}
+                className="map-village"
+                data-me={village.me}
+              >
+                {village.online && !village.me && (
+                  <motion.circle
+                    r="1"
+                    fill="none"
+                    stroke="#3fae5a"
+                    strokeWidth="0.12"
+                    animate={{ r: [0.9, 1.7], opacity: [0.9, 0] }}
+                    transition={{ repeat: Infinity, duration: 1.8, ease: 'easeOut' }}
+                  />
+                )}
+                <use
+                  href="#hex"
+                  fill={color}
+                  stroke={village.me ? '#fff' : '#3a2614'}
+                  strokeWidth="0.18"
+                />
+                <text fontSize="1" textAnchor="middle" dominantBaseline="central">
+                  {EMBLEMS[village.emblem]}
+                </text>
+                <text
+                  className="map-name"
+                  y="1.75"
+                  fontSize="0.7"
+                  textAnchor="middle"
+                  paintOrder="stroke"
+                >
+                  {village.me ? 'Vous' : village.name}
+                </text>
+              </g>
+            )
+          })}
+        </g>
+
+        {selectedHex && (
+          <motion.use
+            key={selected}
+            href="#hex"
+            {...xy(selectedHex)}
+            fill="none"
+            stroke="#ffd23f"
+            strokeWidth="0.22"
+            pointerEvents="none"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: [1, 0.45, 1] }}
+            transition={{ repeat: Infinity, duration: 1.4 }}
+          />
+        )}
+      </svg>
+
+      <div className="hex-controls">
+        <button type="button" aria-label="Zoomer" onClick={() => zoom(1 / 1.3)}>
+          +
+        </button>
+        <button type="button" aria-label="Dézoomer" onClick={() => zoom(1.3)}>
+          −
+        </button>
+        <button
+          type="button"
+          aria-label="Revenir à mon village"
+          onClick={() =>
+            setView((v) =>
+              clamp({ ...v, x: homeCenter.x - v.w / 2, y: homeCenter.y - (v.w * ratio) / 2 }),
+            )
+          }
+        >
+          ⌂
+        </button>
+      </div>
+      <ul className="hex-legend" aria-label="Légende">
+        {(['fields', 'forest', 'hills', 'goldvein', 'ironvein', 'ruins'] as const).map((t) => (
+          <li key={t}>
+            <i style={{ background: TERRAIN_COLORS[t] }} /> {TERRAIN_LABELS[t]}
+          </li>
+        ))}
+        <li>
+          <i className="range" /> À portée
+        </li>
+      </ul>
+    </div>
+  )
+}
+
+/** Coordonnées du centre d'une case, sous la forme attendue par un élément use. */
+function xy(hex: Hex) {
+  const c = hexCenter(hex)
+  return { x: c.x, y: c.y }
+}
+
+/** Jeton d'une armée en marche. */
+function Token({
+  x,
+  y,
+  color,
+  children,
+}: {
+  x: number
+  y: number
+  color: string
+  children: string
+}) {
+  return (
+    <g transform={`translate(${x} ${y})`}>
+      <circle r="0.62" fill={color} stroke="#fff" strokeWidth="0.1" />
+      <text fontSize="0.7" textAnchor="middle" dominantBaseline="central">
+        {children}
+      </text>
+    </g>
+  )
+}

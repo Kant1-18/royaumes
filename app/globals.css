@@ -496,11 +496,41 @@ a.button {
  * ------------------------------------------------------------------------- */
 .war { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr); gap: 16px; align-items: start; margin-bottom: 16px; }
 @media (max-width: 900px) { .war { grid-template-columns: 1fr; } }
-.war-map { position: relative; aspect-ratio: 1; border-radius: var(--radius); overflow: hidden; border: 1px solid var(--panel-border); box-shadow: var(--shadow); background: #e9d6a8; }
-.war-map svg { display: block; width: 100%; height: 100%; }
-.map-village { cursor: pointer; outline: none; transition: transform 0.2s var(--ease-out); }
-.map-village:focus-visible circle:first-of-type { stroke: var(--accent); stroke-width: 0.35; }
-.map-name { font-family: var(--font-display); font-weight: 700; fill: #3b2514; paint-order: stroke; stroke: rgb(250 240 215 / 0.85); stroke-width: 0.3; pointer-events: none; }
+/* Carte hexagonale de la guerre : elle se déplace en glissant et se zoome. */
+.hex-map { position: relative; aspect-ratio: 1 / 0.72; border-radius: var(--radius); overflow: hidden; border: 1px solid var(--panel-border); box-shadow: var(--shadow); background: #5b8fb3; touch-action: none; user-select: none; }
+.hex-map svg { display: block; width: 100%; height: 100%; cursor: grab; outline: none; }
+.hex-map svg:active { cursor: grabbing; }
+.hex-map svg:focus-visible { box-shadow: inset 0 0 0 3px var(--accent); }
+.hex-controls { position: absolute; top: 12px; right: 12px; display: grid; gap: 6px; }
+.hex-controls button { width: 36px; height: 36px; padding: 0; border-radius: 10px; font-size: 1.1rem; background: rgb(10 12 18 / 0.75); color: var(--ink); border: 1px solid var(--panel-border); box-shadow: none; }
+.hex-legend { position: absolute; left: 12px; bottom: 12px; display: flex; flex-wrap: wrap; gap: 4px 10px; margin: 0; padding: 6px 10px; list-style: none; border-radius: 10px; background: rgb(10 12 18 / 0.7); font-size: 0.8rem; color: var(--ink); }
+.hex-legend li { display: inline-flex; align-items: center; gap: 4px; }
+.hex-legend i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+.hex-legend i.range { background: rgb(255 255 255 / 0.5); }
+@media (max-width: 600px) { .hex-legend { display: none; } }
+.tile-owner { display: flex; align-items: center; gap: 8px; margin: 8px 0; font-weight: 600; }
+.tile-owner i { width: 14px; height: 14px; border-radius: 4px; border: 1px solid rgb(0 0 0 / 0.4); }
+.war-side > div > button.ghost { width: 100%; margin-top: 10px; }
+
+/* Blason, devise et atelier d'apparence du village. */
+.crest { display: inline-grid; place-items: center; width: 1.5em; height: 1.5em; border-radius: 8px 8px 50% 50%; background: var(--banner, var(--accent)); box-shadow: inset 0 -3px 0 rgb(0 0 0 / 0.2), 0 4px 12px -4px rgb(0 0 0 / 0.6); font-size: 0.8em; vertical-align: middle; }
+.motto { margin: 2px 0 0; font-family: var(--font-display); font-style: italic; color: var(--accent-2); }
+.style-grid { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 24px; }
+@media (max-width: 800px) { .style-grid { grid-template-columns: 1fr; } }
+.style-panel fieldset { border: 0; padding: 0; margin: 0 0 12px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.style-panel legend { color: var(--muted); font-size: 0.85rem; margin-bottom: 6px; padding: 0; }
+.swatch { width: 34px; height: 34px; padding: 0; border-radius: 10px 10px 50% 50%; border: 2px solid rgb(255 255 255 / 0.15); box-shadow: none; transition: transform 140ms var(--ease-out); }
+.swatch[data-shape='roof'] { border-radius: 50% 50% 6px 6px / 70% 70% 6px 6px; }
+.swatch.emblem { background: rgb(255 255 255 / 0.05); border-radius: 10px; font-size: 1.2rem; }
+.swatch:hover { transform: translateY(-2px); }
+.swatch[aria-pressed='true'] { border-color: var(--ink); box-shadow: 0 0 0 3px var(--accent); }
+.seasons button { padding: 6px 12px; }
+.seasons button[aria-pressed='true'] { background: var(--accent); color: #1c1205; }
+.motto-field { display: grid; gap: 4px; margin-bottom: 12px; max-width: 360px; }
+.lands h2 { margin-top: 0; }
+.land-list { list-style: none; padding: 0; margin: 10px 0; display: grid; gap: 4px; max-height: 180px; overflow: auto; }
+.land-list li { display: flex; justify-content: space-between; padding: 6px 10px; border-radius: 8px; background: rgb(255 255 255 / 0.04); }
+.map-name { font-family: var(--font-display); font-weight: 700; fill: #3b2514; paint-order: stroke; stroke: rgb(250 240 215 / 0.85); stroke-width: 0.2; pointer-events: none; }
 .war-side { position: sticky; top: 16px; display: grid; gap: 12px; }
 .war-side h2 { margin: 4px 0; font-family: var(--font-display); }
 .dispatch { display: grid; gap: 10px; margin: 12px 0; }

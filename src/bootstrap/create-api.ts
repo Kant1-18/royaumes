@@ -8,6 +8,7 @@ import { createRankingModule } from '@/modules/ranking'
 import { createRealmModule, createRemoteRealmModule } from '@/modules/realm'
 import { createSystemModule } from '@/modules/system'
 import { createTavernModule } from '@/modules/tavern'
+import { createTerritoryModule } from '@/modules/territory'
 import { createIdentityPersonalData } from '@/platform/auth/personal-data'
 import type { AuthPort } from '@/platform/auth/port'
 import { createCronApi } from '@/platform/cron/cron-api'
@@ -95,6 +96,16 @@ export function createApi({
   // lecture du journal, qui ne modifient aucun autre module.
   const worldMap = createMapModule({ db, projections, clock })
   const achievements = createAchievementsModule({ db, projections })
+  // Le Territoire demande à la Carte si un village occupe une case : un village ne se
+  // conquiert pas comme une case.
+  const territory = createTerritoryModule({
+    store,
+    db,
+    projections,
+    isVillageTile: worldMap.isVillageTile,
+    dispatch: () => dispatcher.dispatch(),
+    clock,
+  })
 
   // La Forge déclenche elle aussi la distribution après ses commandes et ses consultations.
   const forge = createForgeModule({
@@ -117,6 +128,7 @@ export function createApi({
       ranking.personalData,
       tavern.personalData,
       worldMap.personalData,
+      territory.personalData,
       achievements.personalData,
       createIdentityPersonalData(db),
     ],
@@ -127,6 +139,7 @@ export function createApi({
   dispatcher.register(realm.handlers)
   dispatcher.register(market.handlers)
   dispatcher.register(forge.handlers)
+  dispatcher.register(territory.handlers)
 
   // Règles d'accès aux canaux temps réel, déclarées par les modules.
   const policies: ChannelPolicy[] = [
@@ -137,6 +150,7 @@ export function createApi({
     forge.channelPolicy,
     tavern.channelPolicy,
     achievements.channelPolicy,
+    territory.channelPolicy,
   ]
 
   // 2. Application principale : toutes ses routes sont préfixées par /api.
@@ -215,6 +229,8 @@ export function createApi({
   app.use('/forge/*', requireUser(auth))
   app.use('/map', requireUser(auth))
   app.use('/map/*', requireUser(auth))
+  app.use('/territory', requireUser(auth))
+  app.use('/territory/*', requireUser(auth))
   app.use('/achievements', requireUser(auth))
   app.use('/achievements/*', requireUser(auth))
   app.use('/account', requireUser(auth))
@@ -233,6 +249,7 @@ export function createApi({
     .route('/forge', forge.api)
     .route('/map', worldMap.api)
     .route('/achievements', achievements.api)
+    .route('/territory', territory.api)
     .route('/account', createPrivacyApi(privacy))
     .route('/stream', createRealtimeApi({ store, policies, ...realtime }))
 }

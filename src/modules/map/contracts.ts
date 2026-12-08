@@ -3,6 +3,8 @@
  * comme par l'interface.
  */
 
+import type { BannerColor, Emblem } from '@/modules/realm/contracts'
+
 /** Village présenté sur la carte du royaume. */
 export interface MapVillage {
   playerId: string
@@ -12,6 +14,9 @@ export interface MapVillage {
   y: number
   /** Somme des niveaux des bâtiments : une mesure de la taille du village. */
   levels: number
+  /** Couleur de bannière et blason du village (clés des catalogues du Village). */
+  banner: BannerColor
+  emblem: Emblem
   /** Vrai si le joueur a envoyé un signal de présence récemment. */
   online: boolean
   /** Vrai pour le village du joueur qui consulte la carte. */

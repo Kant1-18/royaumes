@@ -15,6 +15,8 @@ export const METRICS = [
   'expeditionsWon',
   'itemsForged',
   'tradesCompleted',
+  'tilesClaimed',
+  'tilesConquered',
 ] as const
 export type Metric = (typeof METRICS)[number]
 
@@ -32,6 +34,8 @@ export const METRIC_MODE: Record<Metric, 'add' | 'max'> = {
   expeditionsWon: 'add',
   itemsForged: 'add',
   tradesCompleted: 'add',
+  tilesClaimed: 'add',
+  tilesConquered: 'add',
 }
 
 export interface AchievementDefinition {
@@ -147,6 +151,22 @@ export const ACHIEVEMENTS: AchievementDefinition[] = [
     glyph: '⚖️',
     metric: 'tradesCompleted',
     threshold: 1,
+  },
+  {
+    id: 'pioneer',
+    label: 'Pionnier',
+    description: 'Occuper une première case de la carte.',
+    glyph: '🚩',
+    metric: 'tilesClaimed',
+    threshold: 1,
+  },
+  {
+    id: 'landlord',
+    label: 'Seigneur des terres',
+    description: 'Conquérir 5 cases tenues par un autre joueur.',
+    glyph: '🗺️',
+    metric: 'tilesConquered',
+    threshold: 5,
   },
 ]
 

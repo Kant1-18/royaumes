@@ -1,10 +1,12 @@
 'use client'
 import { hc } from 'hono/client'
 import Link from 'next/link'
-import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type CSSProperties, useCallback, useEffect, useRef, useState } from 'react'
 import { useInventory } from '@/modules/forge/ui'
 import type { MapVillage } from '@/modules/map/contracts'
 import { useWorldMap } from '@/modules/map/ui'
+import type { TileDetail } from '@/modules/territory/contracts'
+import { recallGarrison, tileDetail, useTerritory } from '@/modules/territory/ui'
 import { useChannel } from '@/platform/realtime/use-channel'
 import { Entity } from '@/ui/entity'
 import { AnimatedNumber, AnimatePresence, motion, Reveal, rise, SPRING, stagger } from '@/ui/motion'
@@ -15,30 +17,46 @@ import {
   type Army,
   armyAt,
   attackOf,
+  BANNER_COLORS,
   BUILDINGS,
   type Building,
   type Campaign,
   carryOf,
   coordinatesOf,
   type DomainError,
+  defenseOf,
+  EMBLEMS,
+  EXPEDITION_RANGE,
+  type Hex,
   headcount,
-  MAP_SIZE,
+  hexDistance,
+  hexOf,
+  isClaimable,
   MAX_BATCH,
   MAX_LEVEL,
+  MOTTO_MAX,
   type RaidReport,
   RESOURCES,
+  ROOF_COLORS,
+  SEASONS,
+  type Season,
   type Stock,
   stockAt,
+  terrainOf,
   trainingCost,
+  travelBetweenMs,
   travelMs,
   UNIT_CATALOG,
   UNITS,
   type Unit,
+  type VillageStyle,
   type VillageView,
   villageChannel,
   WARLORD_AURA,
   WARLORD_MAX,
+  yieldOf,
 } from './contracts'
+import { HexMap, TERRAIN_GLYPHS, TERRAIN_LABELS } from './hex-map'
 
 /** Client HTTP typé, déduit de la sous-application Hono du module. */
 const client = hc<RealmApi>('/api/realm')
@@ -59,6 +77,9 @@ const ERRORS: Record<ApiError['code'], string> = {
   NOT_ENOUGH_UNITS: "Vous n'avez pas assez d'unités.",
   CANNOT_ATTACK_SELF: 'Vous ne pouvez pas attaquer votre propre village.',
   TARGET_NOT_FOUND: "Ce village n'existe plus.",
+  INVALID_STYLE: 'Apparence invalide.',
+  TILE_NOT_CLAIMABLE: 'Cette case ne peut pas être occupée.',
+  TILE_OUT_OF_RANGE: 'Cette case est trop loin de votre village.',
 }
 
 /** Indique si le stock couvre un coût ; faux si le coût est absent (niveau maximal). */
@@ -127,6 +148,8 @@ export function VillageScreen({ userId }: { userId: string }) {
   const [error, setError] = useState<string | null>(null)
   // Bâtiment mis en avant, dans la scène 3D comme dans la liste.
   const [selected, setSelected] = useState<Building | null>(null)
+  // Apparence en cours de choix : la scène la montre avant qu'elle soit enregistrée.
+  const [draft, setDraft] = useState<VillageStyle | null>(null)
   const cards = useRef<Partial<Record<Building, HTMLElement | null>>>({})
   // Un clic dans la scène 3D amène la fiche du bâtiment à l'écran.
   function select(building: Building) {
@@ -168,6 +191,12 @@ export function VillageScreen({ userId }: { userId: string }) {
     const res = await client.village.train.$post({ json: { unit, count } })
     handle(await res.json())
   }
+  async function customize(style: VillageStyle) {
+    const res = await client.village.style.$post({ json: style })
+    const body = await res.json()
+    handle(body)
+    if (!('error' in body)) setDraft(null)
+  }
   function handle(body: { view: VillageView } | { error: ApiError }) {
     if ('error' in body) {
       setError(ERRORS[body.error.code])
@@ -177,13 +206,26 @@ export function VillageScreen({ userId }: { userId: string }) {
     }
   }
 
+  const style = draft ?? view?.style
   const title = (
     <div className="screen-head">
       <div>
         <span className="eyebrow">Votre royaume</span>
         <h1>
-          <Entity kind="village" /> {view?.name ?? 'Royaumes'}
+          {style ? (
+            <span
+              className="crest"
+              aria-hidden="true"
+              style={{ '--banner': BANNER_COLORS[style.banner] } as CSSProperties}
+            >
+              {EMBLEMS[style.emblem]}
+            </span>
+          ) : (
+            <Entity kind="village" />
+          )}{' '}
+          {view?.name ?? 'Royaumes'}
         </h1>
+        {style?.motto && <p className="motto">« {style.motto} »</p>}
       </div>
       <span className="status" data-status={status}>
         {STATUS_LABELS[status]}
@@ -260,6 +302,7 @@ export function VillageScreen({ userId }: { userId: string }) {
 
       <VillageScene
         name={view.name}
+        look={sceneLook(style ?? view.style)}
         levels={view.levels}
         labels={labels}
         selected={selected}
@@ -282,6 +325,14 @@ export function VillageScreen({ userId }: { userId: string }) {
             )}
           </>
         }
+      />
+
+      <StylePanel
+        saved={view.style}
+        draft={draft}
+        onChange={setDraft}
+        onSave={customize}
+        lands={view.tiles}
       />
 
       <section className="panel" aria-label="Bâtiments">
@@ -394,6 +445,180 @@ export function VillageScreen({ userId }: { userId: string }) {
   )
 }
 
+/** Couleurs de l'herbe et du feuillage selon la saison. */
+const SEASON_LOOK: Record<Season, { grass: string; leaf: string; leafLight: string }> = {
+  spring: { grass: '#7ccb5a', leaf: '#38b25a', leafLight: '#86dc6a' },
+  summer: { grass: '#9bc84a', leaf: '#2f8f46', leafLight: '#c9d84a' },
+  autumn: { grass: '#c2b15a', leaf: '#d0602c', leafLight: '#f0a63a' },
+  winter: { grass: '#e6f0f4', leaf: '#8fb3c4', leafLight: '#d8ecf4' },
+}
+
+const SEASON_LABELS: Record<Season, string> = {
+  spring: '🌸 Printemps',
+  summer: '☀️ Été',
+  autumn: '🍂 Automne',
+  winter: '❄️ Hiver',
+}
+
+/** Couleurs de la scène 3D, déduites de l'apparence choisie. */
+const sceneLook = (style: VillageStyle) => ({
+  roof: ROOF_COLORS[style.roof],
+  banner: BANNER_COLORS[style.banner],
+  ...SEASON_LOOK[style.season],
+})
+
+/**
+ * Atelier du blason : couleurs de la bannière et des toits, emblème, saison et devise.
+ * Chaque choix se voit aussitôt dans la scène ; il n'est enregistré qu'à la validation.
+ */
+function StylePanel({
+  saved,
+  draft,
+  onChange,
+  onSave,
+  lands,
+}: {
+  saved: VillageStyle
+  draft: VillageStyle | null
+  onChange: (style: VillageStyle | null) => void
+  onSave: (style: VillageStyle) => void
+  lands: VillageView['tiles']
+}) {
+  const style = draft ?? saved
+  const set = (patch: Partial<VillageStyle>) => onChange({ ...style, ...patch })
+  const bonus: Partial<Stock> = {}
+  for (const land of lands) {
+    for (const [r, n] of Object.entries(land.yield)) {
+      bonus[r as keyof Stock] = (bonus[r as keyof Stock] ?? 0) + (n ?? 0)
+    }
+  }
+  return (
+    <section className="panel style-panel" aria-label="Apparence du village">
+      <div className="style-grid">
+        <div>
+          <h2>Blason et apparence</h2>
+          <fieldset className="swatches">
+            <legend>Bannière</legend>
+            {(Object.keys(BANNER_COLORS) as (keyof typeof BANNER_COLORS)[]).map((color) => (
+              <button
+                key={color}
+                type="button"
+                className="swatch"
+                aria-label={`Bannière ${color}`}
+                aria-pressed={style.banner === color}
+                style={{ background: BANNER_COLORS[color] }}
+                onClick={() => set({ banner: color })}
+              />
+            ))}
+          </fieldset>
+          <fieldset className="swatches">
+            <legend>Toits</legend>
+            {(Object.keys(ROOF_COLORS) as (keyof typeof ROOF_COLORS)[]).map((color) => (
+              <button
+                key={color}
+                type="button"
+                className="swatch"
+                data-shape="roof"
+                aria-label={`Toits ${color}`}
+                aria-pressed={style.roof === color}
+                style={{ background: ROOF_COLORS[color] }}
+                onClick={() => set({ roof: color })}
+              />
+            ))}
+          </fieldset>
+          <fieldset className="swatches">
+            <legend>Emblème</legend>
+            {(Object.keys(EMBLEMS) as (keyof typeof EMBLEMS)[]).map((emblem) => (
+              <button
+                key={emblem}
+                type="button"
+                className="swatch emblem"
+                aria-label={`Emblème ${emblem}`}
+                aria-pressed={style.emblem === emblem}
+                onClick={() => set({ emblem })}
+              >
+                {EMBLEMS[emblem]}
+              </button>
+            ))}
+          </fieldset>
+          <fieldset className="seasons">
+            <legend>Saison de l'île</legend>
+            {SEASONS.map((season) => (
+              <button
+                key={season}
+                type="button"
+                className="ghost"
+                aria-pressed={style.season === season}
+                onClick={() => set({ season })}
+              >
+                {SEASON_LABELS[season]}
+              </button>
+            ))}
+          </fieldset>
+          <label className="motto-field">
+            Devise
+            <input
+              value={style.motto}
+              maxLength={MOTTO_MAX}
+              placeholder="Par le fer et le blé"
+              onChange={(e) => set({ motto: e.target.value })}
+            />
+          </label>
+          <div className="row">
+            <motion.button
+              type="button"
+              disabled={!draft}
+              whileTap={{ scale: 0.95 }}
+              onClick={() => draft && onSave(draft)}
+            >
+              Enregistrer
+            </motion.button>
+            {draft && (
+              <button type="button" className="ghost" onClick={() => onChange(null)}>
+                Annuler
+              </button>
+            )}
+          </div>
+        </div>
+        <div className="lands">
+          <h2>Terres conquises</h2>
+          {lands.length === 0 ? (
+            <p className="muted">
+              Aucune case tenue. Envoyez une expédition depuis la{' '}
+              <Link href="/war">carte de guerre</Link> pour revendiquer forêts, champs et filons.
+            </p>
+          ) : (
+            <>
+              <p className="muted">
+                {lands.length} case{lands.length > 1 ? 's' : ''} · production en plus :
+              </p>
+              <div className="costs">
+                {Object.entries(bonus).map(([r, n]) => (
+                  <span key={r} className="cost">
+                    <Entity kind={r} /> +{n}/min
+                  </span>
+                ))}
+              </div>
+              <ul className="land-list">
+                {lands.map((land) => {
+                  const hex = hexOf(land.tileId)
+                  return (
+                    <li key={land.tileId}>
+                      <span>{hex ? TERRAIN_LABELS[terrainOf(hex)] : land.tileId}</span>
+                      <span className="muted">case {land.tileId}</span>
+                    </li>
+                  )
+                })}
+              </ul>
+              <Link href="/war">Gérer les garnisons →</Link>
+            </>
+          )}
+        </div>
+      </div>
+    </section>
+  )
+}
+
 /**
  * Relit la vue lorsqu'une armée atteint sa cible ou rentre : la consultation distribue
  * la boîte d'envoi, qui livre la bataille ou le retour.
@@ -406,7 +631,8 @@ function useCampaignRefresh(
   const campaigns = view?.campaigns ?? []
   const due =
     campaigns.filter((c) => now >= c.arrivesAt).length +
-    campaigns.filter((c) => now >= c.returnsAt).length
+    campaigns.filter((c) => now >= c.returnsAt).length +
+    (view?.expeditions ?? []).filter((e) => now >= e.arrivesAt).length
   // Une relecture par échéance atteinte, et une seconde quelques secondes plus tard, qui
   // couvre une distribution encore en cours.
   useEffect(() => {
@@ -624,14 +850,63 @@ function marchOf(campaign: Campaign, from: { x: number; y: number }, now: number
   return { x: a.x + (b.x - a.x) * p, y: a.y + (b.y - a.y) * p, outbound, progress: p }
 }
 
-/** Écran de la Guerre : carte de tous les villages, attaques en cours et rapports. */
+/** Curseurs de composition d'une armée, limités aux unités présentes au village. */
+function ArmyPicker({
+  army,
+  units,
+  onChange,
+}: {
+  army: Army
+  units: Army
+  onChange: (units: Army) => void
+}) {
+  const available = UNITS.filter((unit) => army[unit] > 0)
+  if (available.length === 0) {
+    return (
+      <p className="muted">
+        Aucune unité disponible. Entraînez-en à la <Link href="/village">caserne</Link>.
+      </p>
+    )
+  }
+  return (
+    <div className="dispatch">
+      {available.map((unit) => (
+        <label key={unit} className="dispatch-row">
+          <span>
+            <Entity kind={unit} /> {look(unit).label}
+            <span className="muted"> ({army[unit]})</span>
+          </span>
+          <input
+            type="range"
+            min={0}
+            max={army[unit]}
+            value={Math.min(units[unit], army[unit])}
+            onChange={(e) => onChange({ ...units, [unit]: Number(e.target.value) })}
+          />
+          <b>{Math.min(units[unit], army[unit])}</b>
+        </label>
+      ))}
+      <button type="button" className="ghost" onClick={() => onChange(army)}>
+        Toute l'armée
+      </button>
+    </div>
+  )
+}
+
+/** Unités réellement envoyées : jamais plus que l'armée présente. */
+const capped = (units: Army, army: Army) =>
+  Object.fromEntries(UNITS.map((unit) => [unit, Math.min(units[unit], army[unit])])) as Army
+
+/** Écran de la Guerre : carte hexagonale du royaume, terres, raids et expéditions. */
 export function WarScreen({ userId }: { userId: string }) {
   const [view, setView] = useState<VillageView | null | undefined>(undefined)
   const [now, setNow] = useState(() => Date.now())
   const [error, setError] = useState<string | null>(null)
-  const [target, setTarget] = useState<string | null>(null)
+  const [selected, setSelected] = useState<string | null>(null)
   const [units, setUnits] = useState<Army>(NO_UNITS)
+  const [detail, setDetail] = useState<TileDetail | null>(null)
   const { map, refresh: refreshMap } = useWorldMap()
+  const { territory, refresh: refreshTerritory } = useTerritory()
 
   const refresh = useCallback(async () => {
     const res = await client.village.$get()
@@ -647,36 +922,88 @@ export function WarScreen({ userId }: { userId: string }) {
   }, [])
   useCampaignRefresh(view, now, refresh)
 
-  const villages = map?.villages ?? []
-  const others = villages.filter((village) => !village.me)
-  const selected = others.find((village) => village.playerId === target) ?? null
-  const online = others.filter((village) => village.online).length
+  // Une expédition arrivée change la carte des terres : elle est relue avec le village.
+  const arrived = (view?.expeditions ?? []).filter((e) => now >= e.arrivesAt).length
+  useEffect(() => {
+    if (arrived === 0) return
+    const timer = setTimeout(refreshTerritory, 1_500)
+    return () => clearTimeout(timer)
+  }, [arrived, refreshTerritory])
 
-  async function launch() {
-    if (!selected) return
-    const res = await client.village.raids.$post({
-      json: { targetId: selected.playerId, units },
-    })
-    const body = (await res.json()) as { view: VillageView } | { error: ApiError }
+  const villages = map?.villages ?? []
+  const tiles = territory?.tiles ?? []
+  const others = villages.filter((village) => !village.me)
+  const online = others.filter((village) => village.online).length
+  const mine = tiles.filter((tile) => tile.ownerId === userId)
+
+  const hex = selected ? hexOf(selected) : null
+  const village = hex ? villages.find((v) => v.x === hex.x && v.y === hex.y) : undefined
+  const owned = tiles.find((tile) => tile.tileId === selected)
+  const ownedGarrison = owned?.ownerId === userId ? owned.garrison : null
+
+  // Composition de la garnison d'une case du joueur, demandée lorsqu'il la choisit.
+  useEffect(() => {
+    setDetail(null)
+    if (!selected || ownedGarrison === null) return
+    let live = true
+    tileDetail(selected).then((tile) => live && setDetail(tile))
+    return () => {
+      live = false
+    }
+  }, [selected, ownedGarrison])
+
+  function choose(tileId: string) {
+    setSelected(tileId)
+    setError(null)
+  }
+
+  function answer(body: { view: VillageView } | { error: ApiError }) {
     if ('error' in body) {
       setError(ERRORS[body.error.code])
-      return
+      return false
     }
     setError(null)
     setView(body.view)
     setUnits(NO_UNITS)
-    refreshMap()
+    return true
+  }
+
+  async function launch(targetId: string, army: Army) {
+    const res = await client.village.raids.$post({
+      json: { targetId, units: capped(units, army) },
+    })
+    if (answer((await res.json()) as { view: VillageView } | { error: ApiError })) refreshMap()
+  }
+
+  async function expedition(tileId: string, army: Army) {
+    const res = await client.village.expeditions.$post({
+      json: { tileId, units: capped(units, army) },
+    })
+    answer((await res.json()) as { view: VillageView } | { error: ApiError })
+  }
+
+  async function recall(tileId: string) {
+    if (await recallGarrison(tileId)) {
+      setError(null)
+      refreshTerritory()
+      refresh()
+    } else {
+      setError("Cette case n'est plus à vous.")
+    }
   }
 
   const title = (
     <div className="screen-head">
       <div>
-        <span className="eyebrow">Campagnes militaires</span>
+        <span className="eyebrow">Conquête du royaume</span>
         <h1>
           <Entity kind="war" /> Guerre
         </h1>
       </div>
       <span className="row">
+        <span className="badge">
+          🚩 {mine.length} case{mine.length > 1 ? 's' : ''} tenue{mine.length > 1 ? 's' : ''}
+        </span>
         <span className="badge">
           {others.length} {others.length > 1 ? 'villages rivaux' : 'village rival'}
         </span>
@@ -703,23 +1030,184 @@ export function WarScreen({ userId }: { userId: string }) {
   }
 
   const army = armyAt(view, now)
-  const sent = headcount(units)
-  const travel = selected && sent > 0 ? travelMs(units, userId, selected.playerId) : null
+  const sending = capped(units, army)
+  const sent = headcount(sending)
+  const home = coordinatesOf(userId)
+
+  const errorLine = (
+    <AnimatePresence>
+      {error && (
+        <motion.p
+          className="error"
+          role="status"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+        >
+          {error}
+        </motion.p>
+      )}
+    </AnimatePresence>
+  )
+
+  /** Panneau d'un village rival : préparation d'un raid. */
+  function villagePanel(target: MapVillage) {
+    const travel = sent > 0 ? travelMs(sending, userId, target.playerId) : null
+    return (
+      <>
+        <span className="eyebrow">Village rival</span>
+        <h2>
+          <span
+            className="crest"
+            aria-hidden="true"
+            style={{ '--banner': BANNER_COLORS[target.banner] } as CSSProperties}
+          >
+            {EMBLEMS[target.emblem]}
+          </span>{' '}
+          {target.name}
+        </h2>
+        <p className="muted">
+          {target.online ? 'Seigneur connecté' : 'Seigneur absent'} · {target.levels} niveaux de
+          bâtiments · à {hexDistance(home, target)} cases
+        </p>
+        <ArmyPicker army={army} units={units} onChange={setUnits} />
+        <dl className="stats">
+          <div>
+            <dt>Attaque</dt>
+            <dd>{attackOf(sending)}</dd>
+          </div>
+          <div>
+            <dt>Charge</dt>
+            <dd>{carryOf(sending)}</dd>
+          </div>
+          <div>
+            <dt>Trajet</dt>
+            <dd>{travel === null ? '—' : duration(travel)}</dd>
+          </div>
+        </dl>
+        <motion.button
+          type="button"
+          className="attack"
+          disabled={sent === 0}
+          whileTap={sent > 0 ? { scale: 0.95 } : undefined}
+          onClick={() => launch(target.playerId, army)}
+        >
+          ⚔️ Piller ce village
+        </motion.button>
+      </>
+    )
+  }
+
+  /** Panneau d'une case : terrain, rendement, seigneur et expédition. */
+  function tilePanel(tileId: string, at: Hex) {
+    const terrain = terrainOf(at)
+    const claimable = isClaimable(at)
+    const distance = hexDistance(home, at)
+    const inRange = distance <= EXPEDITION_RANGE
+    const yields = Object.entries(yieldOf(at))
+    const isMine = owned?.ownerId === userId
+    const travel = sent > 0 ? travelBetweenMs(sending, home, at) : null
+    const action = !owned
+      ? '🚩 Revendiquer la case'
+      : isMine
+        ? '🛡️ Renforcer la garnison'
+        : '⚔️ Assaillir la case'
+    return (
+      <>
+        <span className="eyebrow">Case {tileId}</span>
+        <h2>
+          <span aria-hidden="true">{TERRAIN_GLYPHS[terrain] || '🟫'}</span>{' '}
+          {TERRAIN_LABELS[terrain]}
+        </h2>
+        <div className="costs">
+          {yields.length > 0 ? (
+            yields.map(([r, n]) => (
+              <span key={r} className="cost">
+                <Entity kind={r} /> +{n}/min
+              </span>
+            ))
+          ) : (
+            <span className="muted">
+              {claimable ? 'Aucune ressource' : 'Impraticable : aucune armée ne peut s’y établir'}
+            </span>
+          )}
+        </div>
+        <p className="muted">
+          À {distance} case{distance > 1 ? 's' : ''} de votre village
+          {claimable && !inRange && ` · hors de portée (${EXPEDITION_RANGE} cases au plus)`}
+        </p>
+        {owned ? (
+          <p className="tile-owner">
+            <i style={{ background: bannerOf(owned.ownerId) }} />
+            {isMine ? 'Votre terre' : `Tenue par ${owned.ownerName}`} · garnison de {owned.garrison}
+          </p>
+        ) : (
+          claimable && <p className="tile-owner">Terre libre</p>
+        )}
+        {isMine && detail?.units && (
+          <div className="costs">
+            {Object.entries(detail.units).map(([u, n]) => (
+              <span key={u} className="cost">
+                <Entity kind={u} /> {n}
+              </span>
+            ))}
+          </div>
+        )}
+        {claimable && inRange && (
+          <>
+            <ArmyPicker army={army} units={units} onChange={setUnits} />
+            <dl className="stats">
+              <div>
+                <dt>Attaque</dt>
+                <dd>{attackOf(sending)}</dd>
+              </div>
+              <div>
+                <dt>Défense</dt>
+                <dd>{defenseOf(sending, 0) - defenseOf(NO_UNITS, 0)}</dd>
+              </div>
+              <div>
+                <dt>Trajet</dt>
+                <dd>{travel === null ? '—' : duration(travel)}</dd>
+              </div>
+            </dl>
+            <motion.button
+              type="button"
+              className={owned && !isMine ? 'attack' : undefined}
+              disabled={sent === 0}
+              whileTap={sent > 0 ? { scale: 0.95 } : undefined}
+              onClick={() => expedition(tileId, army)}
+            >
+              {action}
+            </motion.button>
+          </>
+        )}
+        {isMine && (
+          <button type="button" className="ghost" onClick={() => recall(tileId)}>
+            ↩ Rappeler la garnison
+          </button>
+        )}
+      </>
+    )
+  }
+
+  function bannerOf(playerId: string) {
+    const owner = villages.find((v) => v.playerId === playerId)
+    return owner ? BANNER_COLORS[owner.banner] : '#777'
+  }
 
   return (
     <>
       {title}
       <div className="war">
-        <WarMap
+        <HexMap
           villages={villages}
+          tiles={tiles}
           campaigns={view.campaigns}
+          expeditions={view.expeditions}
           me={userId}
           now={now}
-          selected={target}
-          onSelect={(id) => {
-            setTarget(id)
-            setError(null)
-          }}
+          selected={selected}
+          onSelect={choose}
         />
 
         <motion.aside
@@ -729,121 +1217,102 @@ export function WarScreen({ userId }: { userId: string }) {
           transition={SPRING}
         >
           <AnimatePresence mode="wait">
-            {selected ? (
-              <motion.div
-                key={selected.playerId}
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -8 }}
-              >
-                <span className="eyebrow">Cible</span>
-                <h2>
-                  <Entity kind="village" /> {selected.name}
-                </h2>
-                <p className="muted">
-                  {selected.online ? 'Seigneur connecté' : 'Seigneur absent'} · {selected.levels}{' '}
-                  niveaux de bâtiments ·{' '}
-                  {Math.round(
-                    Math.hypot(
-                      selected.x - coordinatesOf(userId).x,
-                      selected.y - coordinatesOf(userId).y,
-                    ),
-                  )}{' '}
-                  lieues
-                </p>
-                <div className="dispatch">
-                  {UNITS.filter((unit) => army[unit] > 0).map((unit) => (
-                    <label key={unit} className="dispatch-row">
-                      <span>
-                        <Entity kind={unit} /> {look(unit).label}
-                        <span className="muted"> ({army[unit]})</span>
-                      </span>
-                      <input
-                        type="range"
-                        min={0}
-                        max={army[unit]}
-                        value={Math.min(units[unit], army[unit])}
-                        disabled={army[unit] === 0}
-                        onChange={(e) => setUnits({ ...units, [unit]: Number(e.target.value) })}
-                      />
-                      <b>{Math.min(units[unit], army[unit])}</b>
-                    </label>
-                  ))}
-                  <button type="button" className="ghost" onClick={() => setUnits(army)}>
-                    Toute l'armée
-                  </button>
-                </div>
-                <dl className="stats">
-                  <div>
-                    <dt>Attaque</dt>
-                    <dd>{attackOf(units)}</dd>
-                  </div>
-                  <div>
-                    <dt>Charge</dt>
-                    <dd>{carryOf(units)}</dd>
-                  </div>
-                  <div>
-                    <dt>Trajet</dt>
-                    <dd>{travel === null ? '—' : duration(travel)}</dd>
-                  </div>
-                </dl>
-                <motion.button
-                  type="button"
-                  className="attack"
-                  disabled={sent === 0}
-                  whileHover={sent > 0 ? { y: -2 } : undefined}
-                  whileTap={sent > 0 ? { scale: 0.95 } : undefined}
-                  onClick={launch}
-                >
-                  ⚔️ Lancer l'attaque
-                </motion.button>
-                <AnimatePresence>
-                  {error && (
-                    <motion.p
-                      className="error"
-                      role="status"
-                      initial={{ opacity: 0 }}
-                      animate={{ opacity: 1 }}
-                      exit={{ opacity: 0 }}
-                    >
-                      {error}
-                    </motion.p>
-                  )}
-                </AnimatePresence>
-              </motion.div>
-            ) : (
-              <motion.div key="none" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
-                <span className="eyebrow">Votre armée</span>
-                <div className="costs" style={{ margin: '10px 0 14px' }}>
-                  {UNITS.filter((unit) => army[unit] > 0).map((unit) => (
-                    <span key={unit} className="cost">
-                      <Entity kind={unit} /> {army[unit]}
-                    </span>
-                  ))}
-                </div>
-                <p className="muted">
-                  {others.length === 0
-                    ? 'Aucun autre village dans le royaume pour le moment. La carte se met à jour toute seule.'
-                    : 'Choisissez un village sur la carte pour préparer une attaque.'}
-                </p>
-                {headcount(army) === 0 && (
+            <motion.div
+              key={selected ?? 'none'}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+            >
+              {village && !village.me ? (
+                villagePanel(village)
+              ) : village?.me ? (
+                <>
+                  <span className="eyebrow">Votre village</span>
+                  <h2>{village.name}</h2>
                   <p className="muted">
-                    Entraînez des unités à la <Link href="/village">caserne</Link> de votre village.
+                    Les cases éclaircies autour de lui sont à portée d'expédition (
+                    {EXPEDITION_RANGE} cases).
                   </p>
-                )}
-              </motion.div>
-            )}
+                </>
+              ) : selected && hex ? (
+                tilePanel(selected, hex)
+              ) : (
+                <>
+                  <span className="eyebrow">Votre armée</span>
+                  <div className="costs" style={{ margin: '10px 0 14px' }}>
+                    {UNITS.filter((unit) => army[unit] > 0).map((unit) => (
+                      <span key={unit} className="cost">
+                        <Entity kind={unit} /> {army[unit]}
+                      </span>
+                    ))}
+                  </div>
+                  <p className="muted">
+                    Choisissez une case pour y envoyer une expédition : chaque terre tenue ajoute sa
+                    production à celle de votre village. Choisissez un village rival pour le piller.
+                  </p>
+                  {headcount(army) === 0 && (
+                    <p className="muted">
+                      Entraînez des unités à la <Link href="/village">caserne</Link> de votre
+                      village.
+                    </p>
+                  )}
+                </>
+              )}
+              {errorLine}
+            </motion.div>
           </AnimatePresence>
         </motion.aside>
       </div>
 
       <section className="panel" aria-label="Armées en marche">
         <h2>Armées en marche</h2>
-        {view.campaigns.length === 0 && <p className="muted">Aucune armée en campagne.</p>}
+        {view.campaigns.length === 0 && view.expeditions.length === 0 && (
+          <p className="muted">Aucune armée en campagne.</p>
+        )}
         <ul className="offers">
           <AnimatePresence initial={false}>
+            {view.expeditions.map((expedition) => {
+              const left = expedition.arrivesAt - now
+              const progress = Math.max(
+                0,
+                Math.min(1, (now - expedition.at) / (expedition.arrivesAt - expedition.at)),
+              )
+              const at = hexOf(expedition.tileId)
+              return (
+                <motion.li
+                  key={expedition.expeditionId}
+                  className="job"
+                  layout
+                  initial={{ opacity: 0, x: -12 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  exit={{ opacity: 0, x: 12 }}
+                  transition={SPRING}
+                >
+                  <span>
+                    🚩{' '}
+                    <b>
+                      {at ? TERRAIN_LABELS[terrainOf(at)] : 'Case'} {expedition.tileId}
+                    </b>{' '}
+                    {UNITS.filter((u) => (expedition.units[u] ?? 0) > 0).map((u) => (
+                      <span key={u} className="cost">
+                        <Entity kind={u} /> {expedition.units[u]}
+                      </span>
+                    ))}
+                  </span>
+                  <span className="muted">
+                    {left > 0 ? `Arrivée dans ${duration(left)}` : 'Installation en cours...'}
+                  </span>
+                  <span className="progress" data-status="forging">
+                    <motion.span
+                      animate={{ scaleX: progress }}
+                      transition={{ duration: 0.25, ease: 'linear' }}
+                    />
+                  </span>
+                </motion.li>
+              )
+            })}
             {view.campaigns.map((campaign) => {
-              const march = marchOf(campaign, coordinatesOf(userId), now)
+              const march = marchOf(campaign, home, now)
               const left = (march.outbound ? campaign.arrivesAt : campaign.returnsAt) - now
               return (
                 <motion.li
@@ -898,11 +1367,29 @@ export function WarScreen({ userId }: { userId: string }) {
   )
 }
 
+/** Titre du rapport d'une bataille de territoire. */
+function tileTitle(report: RaidReport, won: boolean) {
+  const at = report.tileId ? hexOf(report.tileId) : null
+  const tile = `${at ? TERRAIN_LABELS[terrainOf(at)] : 'Case'} ${report.tileId}`
+  if (report.role === 'defense') {
+    return won
+      ? `${tile} : la garnison a tenu face à ${report.opponentName}`
+      : `${tile} perdue face à ${report.opponentName}`
+  }
+  if (!report.opponentId) {
+    return won ? `${tile} revendiquée` : `${tile} : un village barre la route, l'expédition rentre`
+  }
+  return won
+    ? `${tile} conquise sur ${report.opponentName}`
+    : `${tile} : assaut repoussé par ${report.opponentName}`
+}
+
 /** Rapport d'une bataille, à l'attaque ou en défense. */
 function Report({ report }: { report: RaidReport }) {
   const won = report.outcome === 'victory'
-  const title =
-    report.role === 'attack'
+  const title = report.tileId
+    ? tileTitle(report, won)
+    : report.role === 'attack'
       ? `${won ? 'Victoire' : 'Défaite'} contre ${report.opponentName}`
       : `${won ? 'Attaque repoussée' : 'Village pillé'} par ${report.opponentName}`
   const lost = UNITS.filter((u) => report.losses[u] > 0)
@@ -918,7 +1405,17 @@ function Report({ report }: { report: RaidReport }) {
       transition={SPRING}
     >
       <span className="report-icon" aria-hidden="true">
-        {report.role === 'attack' ? (won ? '🏆' : '💀') : won ? '🛡️' : '🔥'}
+        {report.tileId
+          ? won
+            ? '🚩'
+            : '🏳️'
+          : report.role === 'attack'
+            ? won
+              ? '🏆'
+              : '💀'
+            : won
+              ? '🛡️'
+              : '🔥'}
       </span>
       <div>
         <strong>{title}</strong>
@@ -952,206 +1449,5 @@ function Report({ report }: { report: RaidReport }) {
         </div>
       </div>
     </motion.li>
-  )
-}
-
-/**
- * Mini-carte du royaume : le village du joueur, ceux des autres joueurs, et les armées
- * en marche. Un village se choisit d'un clic, ou au clavier.
- */
-function WarMap({
-  villages,
-  campaigns,
-  me,
-  now,
-  selected,
-  onSelect,
-}: {
-  villages: MapVillage[]
-  campaigns: Campaign[]
-  me: string
-  now: number
-  selected: string | null
-  onSelect: (id: string) => void
-}) {
-  const home = coordinatesOf(me)
-  const target = villages.find((v) => v.playerId === selected)
-  // Relief décoratif, toujours au même endroit : collines et bosquets.
-  const scenery = useMemo(() => {
-    let seed = 7
-    const random = () => {
-      seed = (seed * 16807) % 2147483647
-      return seed / 2147483647
-    }
-    return Array.from({ length: 46 }, (_, i) => ({
-      key: i,
-      x: 1 + random() * (MAP_SIZE - 2),
-      y: 1 + random() * (MAP_SIZE - 2),
-      kind: random() > 0.55 ? 'hill' : 'tree',
-      size: 0.6 + random() * 0.8,
-    }))
-  }, [])
-
-  return (
-    <div className="war-map">
-      {/* biome-ignore lint/a11y/useSemanticElements: un dessin SVG ne peut pas être un fieldset ; le groupe rassemble les villages à choisir. */}
-      <svg
-        viewBox={`-1 -1 ${MAP_SIZE + 2} ${MAP_SIZE + 2}`}
-        role="group"
-        aria-label="Carte du royaume"
-      >
-        <defs>
-          <radialGradient id="parchment" cx="50%" cy="45%" r="75%">
-            <stop offset="0%" stopColor="#f6e7c4" />
-            <stop offset="70%" stopColor="#e7cf9c" />
-            <stop offset="100%" stopColor="#c9a76a" />
-          </radialGradient>
-          <pattern id="grid" width="4" height="4" patternUnits="userSpaceOnUse">
-            <path d="M 4 0 L 0 0 0 4" fill="none" stroke="#a0804a" strokeWidth="0.04" />
-          </pattern>
-        </defs>
-        <rect
-          x="-1"
-          y="-1"
-          width={MAP_SIZE + 2}
-          height={MAP_SIZE + 2}
-          rx="1.5"
-          fill="url(#parchment)"
-        />
-        <rect x="0" y="0" width={MAP_SIZE} height={MAP_SIZE} fill="url(#grid)" opacity="0.7" />
-        <path
-          d={`M -1 ${MAP_SIZE * 0.62} C ${MAP_SIZE * 0.25} ${MAP_SIZE * 0.5}, ${MAP_SIZE * 0.45} ${MAP_SIZE * 0.8}, ${MAP_SIZE + 1} ${MAP_SIZE * 0.7}`}
-          fill="none"
-          stroke="#7fb4d8"
-          strokeWidth="0.9"
-          strokeLinecap="round"
-          opacity="0.75"
-        />
-        {scenery.map((item) =>
-          item.kind === 'hill' ? (
-            <path
-              key={item.key}
-              d={`M ${item.x - item.size} ${item.y + 0.4} L ${item.x} ${item.y - item.size * 0.9} L ${item.x + item.size} ${item.y + 0.4} Z`}
-              fill="#c2a06a"
-              stroke="#8f7040"
-              strokeWidth="0.06"
-            />
-          ) : (
-            <circle
-              key={item.key}
-              cx={item.x}
-              cy={item.y}
-              r={item.size * 0.45}
-              fill="#7d9f5a"
-              opacity="0.8"
-            />
-          ),
-        )}
-        <g fontSize="1.4" fill="#6a4f2a" opacity="0.7" textAnchor="middle">
-          <text x={MAP_SIZE - 2.2} y="2.8">
-            N
-          </text>
-          <path d={`M ${MAP_SIZE - 2.2} 3.2 l -0.6 1.6 l 0.6 -0.4 l 0.6 0.4 Z`} fill="#6a4f2a" />
-        </g>
-
-        {target && (
-          <motion.line
-            x1={home.x}
-            y1={home.y}
-            x2={target.x}
-            y2={target.y}
-            stroke="#b3261e"
-            strokeWidth="0.18"
-            strokeDasharray="0.6 0.4"
-            initial={{ pathLength: 0 }}
-            animate={{ pathLength: 1, strokeDashoffset: [0, -2] }}
-            transition={{ strokeDashoffset: { repeat: Infinity, duration: 1, ease: 'linear' } }}
-          />
-        )}
-
-        {campaigns.map((campaign) => {
-          const to = coordinatesOf(campaign.targetId)
-          const march = marchOf(campaign, home, now)
-          return (
-            <g key={campaign.raidId}>
-              <line
-                x1={home.x}
-                y1={home.y}
-                x2={to.x}
-                y2={to.y}
-                stroke="#5b3a1a"
-                strokeWidth="0.1"
-                strokeDasharray="0.3 0.3"
-                opacity="0.6"
-              />
-              <g transform={`translate(${march.x} ${march.y})`}>
-                <circle
-                  r="0.75"
-                  fill={march.outbound ? '#b3261e' : '#2f7d4a'}
-                  stroke="#fff"
-                  strokeWidth="0.12"
-                />
-                <text fontSize="0.9" textAnchor="middle" dominantBaseline="central">
-                  {march.outbound ? '⚔' : '💰'}
-                </text>
-              </g>
-            </g>
-          )
-        })}
-
-        {villages.map((village) => {
-          const isSelected = village.playerId === selected
-          return (
-            // biome-ignore lint/a11y/useSemanticElements: un élément SVG ne peut pas être un bouton HTML.
-            <g
-              key={village.playerId}
-              transform={`translate(${village.x} ${village.y})`}
-              className="map-village"
-              data-me={village.me}
-              data-online={village.online}
-              data-selected={isSelected}
-              role="button"
-              tabIndex={village.me ? -1 : 0}
-              aria-label={
-                village.me
-                  ? `Votre village : ${village.name}`
-                  : `Attaquer ${village.name}${village.online ? ' (connecté)' : ' (absent)'}`
-              }
-              aria-pressed={village.me ? undefined : isSelected}
-              onClick={() => !village.me && onSelect(village.playerId)}
-              onKeyDown={(e) => {
-                if (!village.me && (e.key === 'Enter' || e.key === ' ')) {
-                  e.preventDefault()
-                  onSelect(village.playerId)
-                }
-              }}
-            >
-              {village.online && !village.me && (
-                <motion.circle
-                  r="1.4"
-                  fill="none"
-                  stroke="#3fae5a"
-                  strokeWidth="0.15"
-                  animate={{ r: [1.2, 2.2], opacity: [0.8, 0] }}
-                  transition={{ repeat: Infinity, duration: 1.8, ease: 'easeOut' }}
-                />
-              )}
-              <circle
-                r={isSelected ? 1.5 : 1.15}
-                fill={village.me ? '#3d7cf0' : isSelected ? '#b3261e' : '#f6efe0'}
-                stroke="#3a2614"
-                strokeWidth="0.14"
-              />
-              <text fontSize="1.3" textAnchor="middle" dominantBaseline="central">
-                🏰
-              </text>
-              <text className="map-name" y="2.6" fontSize="1" textAnchor="middle">
-                {village.me ? 'Vous' : village.name}
-              </text>
-            </g>
-          )
-        })}
-      </svg>
-    </div>
   )
 }

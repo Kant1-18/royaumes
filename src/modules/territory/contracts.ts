@@ -1,0 +1,57 @@
+/**
+ * Entrée publique « partagée » du module Territoire : utilisable par le serveur
+ * comme par l'interface. Elle ne contient que des types, des schémas de
+ * validation et des fonctions pures, sans aucun code propre au serveur.
+ */
+import { z } from 'zod'
+import { ArmyInput } from '@/modules/realm/contracts'
+
+export type { TileError } from './domain/tile'
+
+/** Préfixe commun aux noms des flux de toutes les cases. */
+export const TILE_STREAM_PREFIX = 'tile-'
+
+/** Nom du flux qui contient les événements d'une case. */
+export const tileStream = (tileId: string) => `${TILE_STREAM_PREFIX}${tileId}`
+
+/**
+ * Canal temps réel du Territoire, commun à tous les joueurs : il annonce chaque changement
+ * d'une case, sans ses données. La carte se relit alors.
+ */
+export const TERRITORY_CHANNEL = 'territory'
+
+/** Sujets des messages adressés au Territoire. */
+export const TERRITORY_TOPICS = {
+  /** Arrivée d'une expédition sur une case : occupation, renfort ou assaut. */
+  arrive: 'territory.arrive',
+} as const
+
+/** Contenu du message d'arrivée d'une expédition, envoyé par le Village. */
+export const ExpeditionArrival = z.object({
+  expeditionId: z.string().min(1),
+  playerId: z.string().min(1),
+  playerName: z.string(),
+  tileId: z.string().regex(/^\d{1,3}-\d{1,3}$/),
+  units: ArmyInput,
+})
+export type ExpeditionArrival = z.infer<typeof ExpeditionArrival>
+
+/** Case tenue par un joueur, telle que la carte la présente. */
+export interface OwnedTile {
+  tileId: string
+  ownerId: string
+  ownerName: string
+  /** Nombre d'unités de la garnison. */
+  garrison: number
+}
+
+/** Carte du territoire : les cases tenues, et la position de la projection. */
+export interface TerritoryMap {
+  position: number
+  tiles: OwnedTile[]
+}
+
+/** Garnison d'une case, détaillée pour son seul propriétaire. */
+export interface TileDetail extends OwnedTile {
+  units: Record<string, number> | null
+}

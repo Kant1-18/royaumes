@@ -1,7 +1,16 @@
 'use client'
 import { OrbitControls, Sparkles } from '@react-three/drei'
 import { type ThreeEvent, useFrame } from '@react-three/fiber'
-import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import {
   Color,
   type Group,
@@ -33,7 +42,30 @@ export interface VillageSceneProps {
   overlay?: ReactNode
   top?: ReactNode
   className?: string
+  /** Couleurs choisies par le joueur ; celles de la palette par défaut. */
+  look?: Partial<SceneLook>
 }
+
+/** Couleurs personnalisables du village : toits, bannière, herbe et feuillage. */
+export interface SceneLook {
+  roof: string
+  banner: string
+  grass: string
+  leaf: string
+  leafLight: string
+}
+
+const DEFAULT_LOOK: SceneLook = {
+  roof: PALETTE.roof,
+  banner: PALETTE.gold,
+  grass: PALETTE.grass,
+  leaf: PALETTE.leaf,
+  leafLight: PALETTE.leafLight,
+}
+
+/** Apparence du village, transmise aux bâtiments sans passer par chaque composant. */
+const LookContext = createContext<SceneLook>(DEFAULT_LOOK)
+const useLook = () => useContext(LookContext)
 
 /** Emplacement de chaque bâtiment sur l'île. */
 const SLOTS: Record<string, { position: [number, number, number]; rotation: number }> = {
@@ -64,6 +96,11 @@ const scaleOf = (level: number) =>
   level === 0 ? 0.85 : 0.78 + Math.min(0.42, Math.log2(level + 1) * 0.085)
 
 export function VillageScene(props: VillageSceneProps) {
+  const { roof, banner, grass, leaf, leafLight } = { ...DEFAULT_LOOK, ...props.look }
+  const look = useMemo(
+    () => ({ roof, banner, grass, leaf, leafLight }),
+    [roof, banner, grass, leaf, leafLight],
+  )
   return (
     <Stage
       label="Vue en trois dimensions du village"
@@ -72,7 +109,9 @@ export function VillageScene(props: VillageSceneProps) {
       top={props.top}
       className={props.className}
     >
-      <VillageWorld {...props} />
+      <LookContext.Provider value={look}>
+        <VillageWorld {...props} />
+      </LookContext.Provider>
     </Stage>
   )
 }
@@ -166,6 +205,7 @@ function VillageWorld({
 
 /** Île flottante : plateau d'herbe aux bords arrondis et dôme de roche, qui ondule doucement. */
 function FloatingIsland({ children }: { children: ReactNode }) {
+  const look = useLook()
   const group = useRef<Group>(null)
   useFrame(({ clock }) => {
     if (group.current) group.current.position.y = Math.sin(clock.elapsedTime * 0.6) * 0.12
@@ -191,11 +231,11 @@ function FloatingIsland({ children }: { children: ReactNode }) {
       {/* Plateau d'herbe, dont le bord est arrondi par un tore. */}
       <mesh receiveShadow position={[0, -0.15, 0]}>
         <cylinderGeometry args={[6, 6, 0.3, 64]} />
-        <Mat color={PALETTE.grass} />
+        <Mat color={look.grass} />
       </mesh>
       <mesh position={[0, -0.15, 0]} rotation={[Math.PI / 2, 0, 0]}>
         <torusGeometry args={[6, 0.15, 12, 64]} />
-        <Mat color={PALETTE.grass} />
+        <Mat color={look.grass} />
         <Ink thickness={0.06} />
       </mesh>
       {/* Couche de terre. */}
@@ -221,6 +261,7 @@ function FloatingIsland({ children }: { children: ReactNode }) {
 
 /** Donjon central du village, avec la bannière portant son nom. */
 function Keep({ name }: { name?: string }) {
+  const look = useLook()
   const flag = useRef<Group>(null)
   useFrame(({ clock }) => {
     if (flag.current) flag.current.rotation.y = Math.sin(clock.elapsedTime * 2.2) * 0.25
@@ -261,7 +302,7 @@ function Keep({ name }: { name?: string }) {
       </RBox>
       <mesh castShadow position={[0, 2.7, 0]}>
         <coneGeometry args={[0.85, 1, 24]} />
-        <Mat color={PALETTE.roof} />
+        <Mat color={look.roof} />
         <Ink />
       </mesh>
       {/* Porte arrondie. */}
@@ -279,7 +320,7 @@ function Keep({ name }: { name?: string }) {
       </mesh>
       <group ref={flag} position={[0, 3.85, 0]}>
         <RBox args={[0.6, 0.36, 0.04]} position={[0.32, 0, 0]}>
-          <Mat color={PALETTE.gold} emissive={PALETTE.gold} emissiveIntensity={0.25} />
+          <Mat color={look.banner} emissive={look.banner} emissiveIntensity={0.25} />
         </RBox>
       </group>
       {name && <SceneLabel text={name} selected position={[0, 4.5, 0]} />}
@@ -292,6 +333,7 @@ function Keep({ name }: { name?: string }) {
  * feuillages sont instanciés : quelques appels de rendu suffisent pour toute la forêt.
  */
 function Trees() {
+  const look = useLook()
   const trunks = useRef<InstancedMesh>(null)
   const crowns = useRef<InstancedMesh>(null)
   const trees = useMemo(() => {
@@ -319,8 +361,8 @@ function Trees() {
     const position = new Vector3()
     const rotation = new Quaternion()
     const size = new Vector3()
-    const light = new Color(PALETTE.leafLight)
-    const dark = new Color(PALETTE.leaf)
+    const light = new Color(look.leafLight)
+    const dark = new Color(look.leaf)
     trees.forEach((tree, i) => {
       position.set(tree.x, 0.3 * tree.scale, tree.z)
       size.setScalar(tree.scale)
@@ -341,7 +383,7 @@ function Trees() {
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
       mesh.computeBoundingSphere()
     }
-  }, [trees])
+  }, [trees, look])
 
   return (
     <>
@@ -656,6 +698,7 @@ function GableRoof({
 
 /** Scierie : cabane en bois, lame qui tourne et piles de rondins. */
 function Sawmill({ level }: { level: number }) {
+  const look = useLook()
   const blade = useRef<Mesh>(null)
   useFrame((_, delta) => {
     if (blade.current) blade.current.rotation.z -= delta * (2 + level * 0.5)
@@ -667,7 +710,7 @@ function Sawmill({ level }: { level: number }) {
         <Mat color={PALETTE.wood} />
         <Ink />
       </RBox>
-      <GableRoof width={1.6} depth={1.2} height={0.55} color={PALETTE.roof} y={0.9} />
+      <GableRoof width={1.6} depth={1.2} height={0.55} color={look.roof} y={0.9} />
       {level >= 5 && (
         <RBox args={[0.5, 0.4, 0.5]} castShadow position={[-0.4, 1.4, 0]}>
           <Mat color={PALETTE.woodDark} />
@@ -972,6 +1015,7 @@ function Smelter({ level }: { level: number }) {
 
 /** Caserne : tente de commandement, râtelier d'armes et étendard qui claque au vent. */
 function Barracks({ level }: { level: number }) {
+  const look = useLook()
   const flag = useRef<Mesh>(null)
   useFrame(({ clock }) => {
     if (flag.current) flag.current.rotation.y = Math.sin(clock.elapsedTime * 4) * 0.35
@@ -988,7 +1032,7 @@ function Barracks({ level }: { level: number }) {
       {Array.from({ length: tents }, (_, i) => (
         <mesh key={`tent-${i.toString()}`} castShadow position={[-0.55 + i * 0.55, 0.28, 0.55]}>
           <coneGeometry args={[0.24, 0.56, 4]} />
-          <Mat color={i % 2 ? '#f2e2bf' : PALETTE.roof} />
+          <Mat color={i % 2 ? '#f2e2bf' : look.roof} />
           <Ink thickness={0.03} />
         </mesh>
       ))}
@@ -1008,7 +1052,7 @@ function Barracks({ level }: { level: number }) {
         </mesh>
         <mesh ref={flag} position={[0.22, 1.6, 0]}>
           <boxGeometry args={[0.42, 0.28, 0.02]} />
-          <Mat color={PALETTE.roof} />
+          <Mat color={look.roof} />
         </mesh>
       </group>
     </group>
@@ -1017,6 +1061,7 @@ function Barracks({ level }: { level: number }) {
 
 /** Rempart : pan de muraille crénelé entre deux tours, qui s'allonge avec le niveau. */
 function Wall({ level }: { level: number }) {
+  const look = useLook()
   const span = Math.min(1.8, 1 + level * 0.04)
   const merlons = Math.round(span / 0.3)
   const towerHeight = 1 + Math.min(level, 40) * 0.01
@@ -1045,7 +1090,7 @@ function Wall({ level }: { level: number }) {
           </mesh>
           <mesh castShadow position={[0, towerHeight + 0.22, 0]}>
             <coneGeometry args={[0.36, 0.45, 16]} />
-            <Mat color={PALETTE.roof} />
+            <Mat color={look.roof} />
             <Ink />
           </mesh>
         </group>

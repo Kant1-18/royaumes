@@ -1,0 +1,121 @@
+/**
+ * Géographie du royaume, en TypeScript pur : une grille de cases hexagonales, dont le
+ * terrain est déduit de sa position. Le même calcul, côté serveur comme dans l'interface,
+ * donne toujours la même carte : elle n'a besoin d'être enregistrée nulle part.
+ *
+ * Les cases sont repérées en coordonnées « décalées » (colonne, ligne) : une ligne impaire
+ * est décalée d'une demi-case vers la droite.
+ */
+import { MAP_SIZE, type Stock } from './catalog'
+
+/** Terrains de la carte. */
+export const TERRAINS = [
+  'plains',
+  'fields',
+  'forest',
+  'hills',
+  'goldvein',
+  'ironvein',
+  'ruins',
+  'water',
+  'mountain',
+] as const
+export type Terrain = (typeof TERRAINS)[number]
+
+/**
+ * Production par minute qu'une case ajoute au village qui la tient. Un terrain sans
+ * production ne se conquiert pas ; l'eau et la montagne sont infranchissables.
+ */
+export const TERRAIN_YIELD: Record<Terrain, Partial<Stock>> = {
+  plains: {},
+  fields: { food: 6 },
+  forest: { wood: 6 },
+  hills: { stone: 5 },
+  goldvein: { gold: 3 },
+  ironvein: { iron: 3 },
+  ruins: { wood: 3, food: 3, gold: 3 },
+  water: {},
+  mountain: {},
+}
+
+/** Terrains que les armées ne traversent pas. */
+export const IMPASSABLE: readonly Terrain[] = ['water', 'mountain']
+
+/** Distance maximale, en cases, entre un village et la case qu'il veut occuper. */
+export const EXPEDITION_RANGE = 6
+
+/** Position d'une case. */
+export interface Hex {
+  x: number
+  y: number
+}
+
+/** Identifiant d'une case : « colonne-ligne ». */
+export const tileIdOf = ({ x, y }: Hex) => `${x}-${y}`
+
+/** Case désignée par un identifiant ; null s'il est mal formé ou hors de la carte. */
+export function hexOf(tileId: string): Hex | null {
+  const match = /^(\d{1,3})-(\d{1,3})$/.exec(tileId)
+  if (!match) return null
+  const x = Number(match[1])
+  const y = Number(match[2])
+  return x < MAP_SIZE && y < MAP_SIZE ? { x, y } : null
+}
+
+/** Coordonnées « cubiques » d'une case, dans lesquelles la distance se calcule simplement. */
+function cube({ x, y }: Hex) {
+  const q = x - (y - (y & 1)) / 2
+  return { q, r: y, s: -q - y }
+}
+
+/** Distance entre deux cases, en nombre de pas d'une case à sa voisine. */
+export function hexDistance(a: Hex, b: Hex) {
+  const p = cube(a)
+  const q = cube(b)
+  return Math.max(Math.abs(p.q - q.q), Math.abs(p.r - q.r), Math.abs(p.s - q.s))
+}
+
+/** Nombre pseudo-aléatoire de [0, 1), déterminé par deux entiers et une graine. */
+function hash(x: number, y: number, seed: number) {
+  let h = Math.imul(x, 374_761_393) ^ Math.imul(y, 668_265_263) ^ Math.imul(seed, 2_147_483_647)
+  h = Math.imul(h ^ (h >>> 13), 1_274_126_177)
+  return ((h ^ (h >>> 16)) >>> 0) / 4_294_967_296
+}
+
+/** Bruit lisse : valeurs aléatoires aux nœuds d'un treillis, interpolées entre eux. */
+function noise(x: number, y: number, scale: number, seed: number) {
+  const gx = x / scale
+  const gy = y / scale
+  const x0 = Math.floor(gx)
+  const y0 = Math.floor(gy)
+  const fx = gx - x0
+  const fy = gy - y0
+  const sx = fx * fx * (3 - 2 * fx)
+  const sy = fy * fy * (3 - 2 * fy)
+  const top = hash(x0, y0, seed) * (1 - sx) + hash(x0 + 1, y0, seed) * sx
+  const bottom = hash(x0, y0 + 1, seed) * (1 - sx) + hash(x0 + 1, y0 + 1, seed) * sx
+  return top * (1 - sy) + bottom * sy
+}
+
+/** Terrain d'une case : relief et humidité donnent le paysage, le hasard ses gisements. */
+export function terrainOf({ x, y }: Hex): Terrain {
+  // La demi-case de décalage des lignes impaires garde au bruit sa régularité.
+  const px = x + (y & 1) / 2
+  const elevation = noise(px, y, 7, 11) * 0.7 + noise(px, y, 3, 12) * 0.3
+  const moisture = noise(px, y, 6, 21)
+  if (elevation < 0.24) return 'water'
+  if (elevation > 0.7) return 'mountain'
+  const luck = hash(x, y, 31)
+  if (luck < 0.012) return 'ruins'
+  if (elevation > 0.6) return luck < 0.1 ? 'goldvein' : luck < 0.22 ? 'ironvein' : 'hills'
+  if (moisture > 0.58) return 'forest'
+  if (moisture < 0.4) return luck < 0.06 ? 'ironvein' : 'fields'
+  return 'plains'
+}
+
+/** Production d'une case ; objet vide pour une case qui ne produit rien. */
+export const yieldOf = (hex: Hex) => TERRAIN_YIELD[terrainOf(hex)]
+
+/** Vrai si la case peut être occupée : elle produit, et les armées peuvent l'atteindre. */
+export const isClaimable = (hex: Hex) =>
+  Object.keys(yieldOf(hex)).length > 0 && !IMPASSABLE.includes(terrainOf(hex))

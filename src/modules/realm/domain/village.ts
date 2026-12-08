@@ -7,27 +7,44 @@
  */
 import {
   type Army,
+  BANNER_COLORS,
   BARRACKS_SPEEDUP,
   BUILDINGS,
   type Building,
   CATALOG,
   COST_EXPONENT,
   COST_GROWTH,
+  DEFAULT_STYLE,
+  EMBLEMS,
   type Equipment,
   type Levels,
   MAX_BATCH,
   MAX_LEVEL,
+  MOTTO_MAX,
   REPORTS_KEPT,
   RESOURCES,
   type Resource,
+  ROOF_COLORS,
+  SEASONS,
   STARTING_LEVELS,
   STARTING_STOCK,
   type Stock,
   UNIT_CATALOG,
   UNITS,
   type Unit,
+  type VillageStyle,
 } from './catalog'
-import { addUnits, fight, headcount, missingUnits, NO_ARMY, travelMs } from './war'
+import {
+  addUnits,
+  coordinatesOf,
+  fight,
+  headcount,
+  missingUnits,
+  NO_ARMY,
+  travelBetweenMs,
+  travelMs,
+} from './war'
+import { EXPEDITION_RANGE, hexDistance, hexOf, isClaimable } from './world'
 
 // ---------------------------------------------------------------------------
 // État
@@ -67,6 +84,35 @@ export interface VillageState {
   equipping: Record<string, EquipmentOrder>
   /** Derniers lots refusés faute d'objets forgés, du plus récent au plus ancien. */
   refusals: EquipmentRefusal[]
+  /** Apparence du village, choisie par le joueur. */
+  style: VillageStyle
+  /** Expéditions parties occuper ou attaquer une case, pas encore arrivées. */
+  expeditions: Record<string, Expedition>
+  /**
+   * Cases de la carte, telles que le Territoire les a annoncées au village : chacune porte
+   * le numéro d'ordre de sa dernière annonce, qui écarte une annonce plus ancienne reçue
+   * en retard. Une case tenue ajoute sa production à celle du village.
+   */
+  territory: Record<string, TileHolding>
+  /** Retours de troupes et rapports du Territoire déjà enregistrés : ils sont idempotents. */
+  settled: Record<string, true>
+}
+
+/** Expédition vers une case de la carte. */
+export interface Expedition {
+  expeditionId: string
+  tileId: string
+  units: Partial<Army>
+  at: number
+  arrivesAt: number
+}
+
+/** Case annoncée par le Territoire. */
+export interface TileHolding {
+  seq: number
+  held: boolean
+  /** Production de la case, par minute. */
+  yield: Partial<Stock>
 }
 
 /** Lot d'unités d'élite payé, qui attend ses objets forgés pour entrer à la caserne. */
@@ -127,6 +173,8 @@ export interface RaidReport {
   /** Ressources gagnées, à l'attaque, ou perdues, en défense. */
   loot: Partial<Stock>
   at: number
+  /** Case disputée, pour une bataille de territoire ; absente pour l'attaque d'un village. */
+  tileId?: string
 }
 
 /** Issue d'un mouvement de ressources. */
@@ -156,6 +204,10 @@ export const initialState: VillageState = {
   reports: [],
   equipping: {},
   refusals: [],
+  style: DEFAULT_STYLE,
+  expeditions: {},
+  territory: {},
+  settled: {},
 }
 
 // ---------------------------------------------------------------------------
@@ -209,6 +261,26 @@ export type VillageEvent =
       }
     }
   | { type: 'EquipmentRefused'; data: { batchId: string; missing: number; at: number } }
+  | { type: 'VillageCustomized'; data: { style: VillageStyle; at: number } }
+  // Territoire : les troupes quittent le village pour une case de la carte ; le Territoire
+  // annonce ensuite au village l'issue de l'expédition, les cases gagnées ou perdues, et le
+  // retour des troupes rappelées.
+  | {
+      type: 'ExpeditionSent'
+      data: {
+        expeditionId: string
+        tileId: string
+        units: Partial<Army>
+        at: number
+        arrivesAt: number
+      }
+    }
+  | {
+      type: 'TileUpdated'
+      data: { tileId: string; seq: number; held: boolean; yield: Partial<Stock>; at: number }
+    }
+  | { type: 'TerritoryReported'; data: TerritoryReport & { at: number } }
+  | { type: 'UnitsReturned'; data: { returnId: string; units: Partial<Army>; at: number } }
   // Guerre : chaque attaque est enregistrée dans le flux de l'attaquant (départ, retour) et
   // dans celui du défenseur (bataille). Les deux villages communiquent par la boîte d'envoi.
   | {
@@ -284,8 +356,39 @@ export type VillageCommand =
       targetName: string | null
       units: Partial<Army>
     }
+  | { type: 'CustomizeVillage'; style: VillageStyle }
+  | {
+      type: 'SendExpedition'
+      expeditionId: string
+      /** Joueur qui envoie l'expédition : celui dont le village reçoit la commande. */
+      playerId: string
+      tileId: string
+      units: Partial<Army>
+    }
   | TransferCommand
   | RaidCommand
+  | TerritoryCommand
+
+/** Rapport d'une bataille de territoire, envoyé par le Territoire à chaque camp. */
+export interface TerritoryReport {
+  reportId: string
+  /** Expédition dont c'est l'issue : elle quitte la liste des expéditions en cours. */
+  expeditionId: string | null
+  tileId: string
+  role: 'attack' | 'defense'
+  /** Adversaire ; vide pour une case libre, occupée sans combat. */
+  opponentId: string
+  opponentName: string
+  outcome: RaidOutcome
+  losses: Army
+  enemyLosses: Army
+}
+
+/** Commandes de territoire reçues du module Territoire, par la boîte d'envoi. */
+export type TerritoryCommand =
+  | { type: 'UpdateTile'; tileId: string; seq: number; held: boolean; yield: Partial<Stock> }
+  | ({ type: 'RecordTerritoryReport' } & TerritoryReport)
+  | { type: 'ReturnUnits'; returnId: string; units: Partial<Army> }
 
 /** Commandes de guerre reçues d'un autre village, par la boîte d'envoi. */
 export type RaidCommand =
@@ -328,6 +431,9 @@ export type DomainError =
   | { code: 'NOT_ENOUGH_UNITS'; missing: Partial<Army> }
   | { code: 'CANNOT_ATTACK_SELF' }
   | { code: 'TARGET_NOT_FOUND' }
+  | { code: 'INVALID_STYLE' }
+  | { code: 'TILE_NOT_CLAIMABLE' }
+  | { code: 'TILE_OUT_OF_RANGE'; range: number }
 
 export type Decision = { ok: true; events: VillageEvent[] } | { ok: false; error: DomainError }
 
@@ -346,6 +452,18 @@ export function productionPerMinute(levels: Levels): Stock {
   return rates
 }
 
+/** Production par minute d'un village : ses bâtiments, puis les cases qu'il tient. */
+export function ratesOf(state: VillageState): Stock {
+  const rates = productionPerMinute(state.levels)
+  for (const tile of Object.values(state.territory)) {
+    if (!tile.held) continue
+    for (const [resource, amount] of Object.entries(tile.yield)) {
+      rates[resource as Resource] += amount ?? 0
+    }
+  }
+  return rates
+}
+
 /**
  * Ajoute au stock la production accumulée entre state.asOf et l'instant at,
  * puis fait de at le nouvel instant de référence.
@@ -356,7 +474,7 @@ export function accrue(state: VillageState, at: number): VillageState {
   let current = state
   if (at > state.asOf) {
     const minutes = (at - state.asOf) / 60_000
-    const rates = productionPerMinute(state.levels)
+    const rates = ratesOf(state)
     const stock = { ...state.stock }
     for (const resource of RESOURCES) stock[resource] += rates[resource] * minutes
     current = { ...state, stock, asOf: at }
@@ -445,6 +563,62 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
         stock: addTo(current.stock, event.data.cost, -1),
         training: [...current.training, { unit, count, readyAt }],
         equipping,
+      }
+    }
+
+    case 'VillageCustomized':
+      return { ...state, style: event.data.style }
+
+    case 'ExpeditionSent': {
+      const current = accrue(state, event.data.at)
+      const { data } = event
+      return {
+        ...current,
+        army: addUnits(current.army, data.units, -1),
+        expeditions: { ...current.expeditions, [data.expeditionId]: { ...data } },
+      }
+    }
+
+    case 'TileUpdated': {
+      // La production change à cet instant : celle d'avant est d'abord acquise.
+      const current = accrue(state, event.data.at)
+      const { tileId, seq, held } = event.data
+      return {
+        ...current,
+        territory: { ...current.territory, [tileId]: { seq, held, yield: event.data.yield } },
+      }
+    }
+
+    case 'TerritoryReported': {
+      const current = accrue(state, event.data.at)
+      const { data } = event
+      const expeditions = { ...current.expeditions }
+      if (data.expeditionId) delete expeditions[data.expeditionId]
+      return {
+        ...current,
+        expeditions,
+        settled: { ...current.settled, [data.reportId]: true },
+        reports: withReport(current.reports, {
+          raidId: data.reportId,
+          role: data.role,
+          opponentId: data.opponentId,
+          opponentName: data.opponentName,
+          outcome: data.outcome,
+          losses: data.losses,
+          enemyLosses: data.enemyLosses,
+          loot: {},
+          at: data.at,
+          tileId: data.tileId,
+        }),
+      }
+    }
+
+    case 'UnitsReturned': {
+      const current = accrue(state, event.data.at)
+      return {
+        ...current,
+        army: addUnits(current.army, event.data.units),
+        settled: { ...current.settled, [event.data.returnId]: true },
       }
     }
 
@@ -693,6 +867,85 @@ export function decide(state: VillageState, command: VillageCommand, now: number
       }
     }
 
+    case 'CustomizeVillage': {
+      if (!state.founded) return { ok: false, error: { code: 'NOT_FOUNDED' } }
+      const { style } = command
+      const valid =
+        style.banner in BANNER_COLORS &&
+        style.roof in ROOF_COLORS &&
+        style.emblem in EMBLEMS &&
+        SEASONS.includes(style.season) &&
+        style.motto.length <= MOTTO_MAX
+      if (!valid) return { ok: false, error: { code: 'INVALID_STYLE' } }
+      return {
+        ok: true,
+        events: [
+          {
+            type: 'VillageCustomized',
+            data: { style: { ...style, motto: style.motto.trim() }, at: now },
+          },
+        ],
+      }
+    }
+
+    case 'SendExpedition': {
+      if (!state.founded) return { ok: false, error: { code: 'NOT_FOUNDED' } }
+      const tile = hexOf(command.tileId)
+      if (!tile || !isClaimable(tile)) return { ok: false, error: { code: 'TILE_NOT_CLAIMABLE' } }
+      const home = coordinatesOf(command.playerId)
+      if (hexDistance(home, tile) > EXPEDITION_RANGE) {
+        return { ok: false, error: { code: 'TILE_OUT_OF_RANGE', range: EXPEDITION_RANGE } }
+      }
+      const units = Object.fromEntries(
+        Object.entries(command.units).filter(([, count]) => (count ?? 0) > 0),
+      ) as Partial<Army>
+      if (headcount(units) === 0) return { ok: false, error: { code: 'EMPTY_ARMY' } }
+      const current = accrue(state, now)
+      const missing = missingUnits(current.army, units)
+      if (Object.keys(missing).length > 0) {
+        return { ok: false, error: { code: 'NOT_ENOUGH_UNITS', missing } }
+      }
+      return {
+        ok: true,
+        events: [
+          {
+            type: 'ExpeditionSent',
+            data: {
+              expeditionId: command.expeditionId,
+              tileId: command.tileId,
+              units,
+              at: now,
+              arrivesAt: now + travelBetweenMs(units, home, tile),
+            },
+          },
+        ],
+      }
+    }
+
+    case 'UpdateTile': {
+      // Une annonce plus ancienne que celle déjà reçue pour la case est ignorée.
+      if (command.seq <= (state.territory[command.tileId]?.seq ?? 0)) {
+        return { ok: true, events: [] }
+      }
+      if (!state.founded) return { ok: false, error: { code: 'NOT_FOUNDED' } }
+      const { type: _type, ...data } = command
+      return { ok: true, events: [{ type: 'TileUpdated', data: { ...data, at: now } }] }
+    }
+
+    case 'RecordTerritoryReport': {
+      if (command.reportId in state.settled) return { ok: true, events: [] }
+      if (!state.founded) return { ok: false, error: { code: 'NOT_FOUNDED' } }
+      const { type: _type, ...data } = command
+      return { ok: true, events: [{ type: 'TerritoryReported', data: { ...data, at: now } }] }
+    }
+
+    case 'ReturnUnits': {
+      if (command.returnId in state.settled) return { ok: true, events: [] }
+      if (!state.founded) return { ok: false, error: { code: 'NOT_FOUNDED' } }
+      const { returnId, units } = command
+      return { ok: true, events: [{ type: 'UnitsReturned', data: { returnId, units, at: now } }] }
+    }
+
     case 'RecordEquipment': {
       // Une réponse déjà enregistrée, ou étrangère au village, ne produit rien.
       const order = state.equipping[command.batchId]
@@ -835,6 +1088,11 @@ export interface VillageView {
   /** Lots d'élite qui attendent leurs objets forgés, du plus ancien au plus récent. */
   equipping: EquipmentOrder[]
   refusals: EquipmentRefusal[]
+  style: VillageStyle
+  /** Expéditions en route vers une case, de la plus ancienne à la plus récente. */
+  expeditions: Expedition[]
+  /** Cases tenues par le village, avec leur production. */
+  tiles: { tileId: string; yield: Partial<Stock> }[]
   /** Instant auquel la vue a été calculée. */
   asOf: number
 }
@@ -850,7 +1108,7 @@ export function toView(state: VillageState, now: number): VillageView {
     name: current.name,
     stock: current.stock,
     levels: current.levels,
-    ratesPerMinute: productionPerMinute(current.levels),
+    ratesPerMinute: ratesOf(current),
     nextCosts,
     army: current.army,
     training: current.training,
@@ -861,6 +1119,11 @@ export function toView(state: VillageState, now: number): VillageView {
     reports: current.reports,
     equipping: Object.values(current.equipping).sort((a, b) => a.at - b.at),
     refusals: current.refusals,
+    style: current.style,
+    expeditions: Object.values(current.expeditions).sort((a, b) => a.at - b.at),
+    tiles: Object.entries(current.territory)
+      .filter(([, tile]) => tile.held)
+      .map(([tileId, tile]) => ({ tileId, yield: tile.yield })),
     asOf: now,
   }
 }

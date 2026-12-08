@@ -12,6 +12,9 @@ export const villages = map.table('villages', {
   name: text('name').notNull(),
   /** Somme des niveaux des bâtiments. */
   levels: integer('levels').notNull().default(0),
+  /** Couleur de la bannière et blason du village, choisis par le joueur. */
+  banner: text('banner').notNull().default('gold'),
+  emblem: text('emblem').notNull().default('castle'),
 })
 
 /**

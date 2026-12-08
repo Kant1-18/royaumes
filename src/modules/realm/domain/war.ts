@@ -21,6 +21,7 @@ import {
   WARLORD_AURA,
   WARLORD_MAX,
 } from './catalog'
+import { type Hex, hexDistance } from './world'
 
 /** Armée vide. */
 export const NO_ARMY = Object.fromEntries(UNITS.map((unit) => [unit, 0])) as Army
@@ -55,20 +56,24 @@ export function coordinatesOf(playerId: string): { x: number; y: number } {
 }
 
 /** Distance entre deux villages, en cases. */
-export function distanceBetween(a: string, b: string) {
-  const from = coordinatesOf(a)
-  const to = coordinatesOf(b)
-  return Math.hypot(from.x - to.x, from.y - to.y)
-}
+export const distanceBetween = (a: string, b: string) =>
+  hexDistance(coordinatesOf(a), coordinatesOf(b))
 
-/** Durée d'un trajet : l'armée avance au pas de sa sorte d'unités la plus lente. */
-export function travelMs(units: Partial<Army>, from: string, to: string) {
+/**
+ * Durée d'un trajet entre deux cases : l'armée avance au pas de sa sorte d'unités la plus
+ * lente, sans descendre sous la durée minimale.
+ */
+export function travelBetweenMs(units: Partial<Army>, from: Hex, to: Hex) {
   const slowest = Math.max(
     ...UNITS.filter((unit) => (units[unit] ?? 0) > 0).map((unit) => UNIT_CATALOG[unit].msPerTile),
     0,
   )
-  return Math.max(MIN_TRAVEL_MS, Math.round(distanceBetween(from, to) * slowest))
+  return Math.max(MIN_TRAVEL_MS, Math.round(hexDistance(from, to) * slowest))
 }
+
+/** Durée d'un trajet d'un village à un autre. */
+export const travelMs = (units: Partial<Army>, from: string, to: string) =>
+  travelBetweenMs(units, coordinatesOf(from), coordinatesOf(to))
 
 /** Bonus des seigneurs de guerre d'une armée : une part, ajoutée à 1. */
 export const auraOf = (army: Partial<Army>) =>

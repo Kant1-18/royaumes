@@ -250,3 +250,69 @@ export const MAP_SIZE = 40
 
 /** Nombre de rapports de bataille conservés dans la vue d'un village. */
 export const REPORTS_KEPT = 12
+
+// ---------------------------------------------------------------------------
+// Apparence du village
+// ---------------------------------------------------------------------------
+
+/** Couleurs de bannière : elles marquent aussi le village et ses cases sur la carte. */
+export const BANNER_COLORS = {
+  crimson: '#c8323c',
+  azure: '#3d7cf0',
+  emerald: '#2f9e5a',
+  gold: '#e2a94f',
+  violet: '#8e5bd8',
+  ember: '#ef7a54',
+  ivory: '#e9e1cc',
+  night: '#2b3550',
+} as const
+export type BannerColor = keyof typeof BANNER_COLORS
+
+/** Couleurs des toits du village. */
+export const ROOF_COLORS = {
+  red: '#ec5b4d',
+  blue: '#4d8ff0',
+  slate: '#6b7489',
+  green: '#4fa96a',
+  purple: '#9b6bd8',
+  ochre: '#d99a3d',
+} as const
+export type RoofColor = keyof typeof ROOF_COLORS
+
+/** Blasons, affichés sur la bannière du donjon et sur la carte. */
+export const EMBLEMS = {
+  castle: '🏰',
+  lion: '🦁',
+  eagle: '🦅',
+  dragon: '🐉',
+  wolf: '🐺',
+  tree: '🌳',
+  sun: '☀️',
+  moon: '🌙',
+} as const
+export type Emblem = keyof typeof EMBLEMS
+
+/** Saison de l'île du village : elle change la couleur de l'herbe et des arbres. */
+export const SEASONS = ['spring', 'summer', 'autumn', 'winter'] as const
+export type Season = (typeof SEASONS)[number]
+
+/** Longueur maximale de la devise du village. */
+export const MOTTO_MAX = 40
+
+/** Apparence choisie par le joueur pour son village. */
+export interface VillageStyle {
+  banner: BannerColor
+  roof: RoofColor
+  emblem: Emblem
+  season: Season
+  motto: string
+}
+
+/** Apparence d'un village que son joueur n'a pas encore personnalisé. */
+export const DEFAULT_STYLE: VillageStyle = {
+  banner: 'gold',
+  roof: 'red',
+  emblem: 'castle',
+  season: 'spring',
+  motto: '',
+}

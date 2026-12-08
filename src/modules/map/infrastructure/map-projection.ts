@@ -10,12 +10,18 @@ import { villages } from './schema'
 interface VillageFoundedData {
   name: string
 }
+interface VillageCustomizedData {
+  style: { banner: string; emblem: string }
+}
 
-/** Projection de la carte : un village par joueur, avec la somme de ses niveaux. */
+/**
+ * Projection de la carte : un village par joueur, avec la somme de ses niveaux, la couleur
+ * de sa bannière et son blason.
+ */
 export const mapProjection: Projection = {
   name: 'map',
-  version: 1,
-  eventTypes: ['VillageFounded', 'BuildingUpgraded'],
+  version: 2,
+  eventTypes: ['VillageFounded', 'BuildingUpgraded', 'VillageCustomized'],
 
   async apply(event, tx) {
     const playerId = event.stream.slice(VILLAGE_CHANNEL_PREFIX.length)
@@ -27,6 +33,14 @@ export const mapProjection: Projection = {
           .insert(villages)
           .values({ playerId, name, levels: 2 })
           .onConflictDoUpdate({ target: villages.playerId, set: { name } })
+        return
+      }
+      case 'VillageCustomized': {
+        const { style } = event.data as unknown as VillageCustomizedData
+        await tx
+          .update(villages)
+          .set({ banner: style.banner, emblem: style.emblem })
+          .where(sql`${villages.playerId} = ${playerId}`)
         return
       }
       case 'BuildingUpgraded':

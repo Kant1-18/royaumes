@@ -1,0 +1,281 @@
+/**
+ * Une case de la carte, en TypeScript pur : qui la tient, avec quelle garnison, et ce qui
+ * arrive aux expéditions qui l'atteignent. Les règles de la bataille appartiennent au Village :
+ * elles sont reçues en paramètre (Rules), et ce domaine ne dépend d'aucun autre module.
+ */
+
+/** Effectif de chaque sorte d'unités. */
+export type Units = Record<string, number>
+
+/** Règles de la bataille, fournies par la couche application. */
+export interface Rules {
+  /** Issue d'un assaut contre la garnison d'une case, du point de vue de l'assaillant. */
+  fight(
+    attackers: Units,
+    defenders: Units,
+  ): { victory: boolean; attackerLosses: Units; defenderLosses: Units }
+}
+
+/** Joueur qui tient la case. */
+export interface Owner {
+  id: string
+  name: string
+}
+
+export interface TileState {
+  owner: Owner | null
+  garrison: Units
+  /**
+   * Numéro d'ordre des changements de propriétaire : chaque annonce faite au Village le
+   * porte, et le Village écarte une annonce plus ancienne que celle qu'il a déjà reçue.
+   */
+  seq: number
+  /** Expéditions et rappels déjà traités : ils rendent les commandes idempotentes. */
+  handled: Record<string, true>
+}
+
+export const initialState: TileState = { owner: null, garrison: {}, seq: 0, handled: {} }
+
+// ---------------------------------------------------------------------------
+// Événements
+// ---------------------------------------------------------------------------
+
+export type TileEvent =
+  | {
+      type: 'TileOccupied'
+      data: {
+        expeditionId: string
+        playerId: string
+        playerName: string
+        units: Units
+        /** Vrai si la case était libre ; faux pour le renfort d'une garnison. */
+        claimed: boolean
+        seq: number
+        at: number
+      }
+    }
+  | {
+      type: 'TileConquered'
+      data: {
+        expeditionId: string
+        playerId: string
+        playerName: string
+        previousId: string
+        previousName: string
+        attackerLosses: Units
+        defenderLosses: Units
+        /** Survivants de l'assaut, qui forment la nouvelle garnison. */
+        garrison: Units
+        seq: number
+        at: number
+      }
+    }
+  | {
+      type: 'AssaultRepelled'
+      data: {
+        expeditionId: string
+        playerId: string
+        playerName: string
+        ownerId: string
+        ownerName: string
+        attackerLosses: Units
+        defenderLosses: Units
+        at: number
+      }
+    }
+  | {
+      type: 'ExpeditionBlocked'
+      data: { expeditionId: string; playerId: string; units: Units; at: number }
+    }
+  | {
+      type: 'GarrisonRecalled'
+      data: { returnId: string; playerId: string; units: Units; seq: number; at: number }
+    }
+
+// ---------------------------------------------------------------------------
+// Commandes et erreurs
+// ---------------------------------------------------------------------------
+
+export type TileCommand =
+  | {
+      type: 'Arrive'
+      expeditionId: string
+      playerId: string
+      playerName: string
+      units: Units
+      /** Vrai si un village occupe la case : l'expédition ne peut pas s'y établir. */
+      blocked: boolean
+    }
+  | { type: 'Recall'; playerId: string; returnId: string }
+
+export type TileError = { code: 'NOT_OWNER' }
+
+export type Decision = { ok: true; events: TileEvent[] } | { ok: false; error: TileError }
+
+// ---------------------------------------------------------------------------
+// Règles
+// ---------------------------------------------------------------------------
+
+/** Ajoute (sign = 1) ou retire (sign = -1) des unités ; les effectifs nuls disparaissent. */
+export function addUnits(units: Units, other: Units, sign: 1 | -1 = 1): Units {
+  const result: Units = { ...units }
+  for (const [unit, count] of Object.entries(other)) {
+    const value = Math.max(0, (result[unit] ?? 0) + sign * count)
+    if (value > 0) result[unit] = value
+    else delete result[unit]
+  }
+  return result
+}
+
+/** Nombre total d'unités. */
+export const headcount = (units: Units) => Object.values(units).reduce((sum, n) => sum + n, 0)
+
+export function evolve(state: TileState, event: TileEvent): TileState {
+  switch (event.type) {
+    case 'TileOccupied': {
+      const { data } = event
+      return {
+        owner: { id: data.playerId, name: data.playerName },
+        garrison: addUnits(state.garrison, data.units),
+        seq: data.seq,
+        handled: { ...state.handled, [data.expeditionId]: true },
+      }
+    }
+    case 'TileConquered': {
+      const { data } = event
+      return {
+        owner: { id: data.playerId, name: data.playerName },
+        garrison: data.garrison,
+        seq: data.seq,
+        handled: { ...state.handled, [data.expeditionId]: true },
+      }
+    }
+    case 'AssaultRepelled':
+      return {
+        ...state,
+        garrison: addUnits(state.garrison, event.data.defenderLosses, -1),
+        handled: { ...state.handled, [event.data.expeditionId]: true },
+      }
+    case 'ExpeditionBlocked':
+      return { ...state, handled: { ...state.handled, [event.data.expeditionId]: true } }
+    case 'GarrisonRecalled':
+      return {
+        owner: null,
+        garrison: {},
+        seq: event.data.seq,
+        handled: { ...state.handled, [event.data.returnId]: true },
+      }
+  }
+}
+
+export const replay = (events: TileEvent[]) => events.reduce(evolve, initialState)
+
+/** Ne garde que les effectifs strictement positifs. */
+const positive = (units: Units): Units =>
+  Object.fromEntries(Object.entries(units).filter(([, count]) => count > 0))
+
+export function decide(
+  state: TileState,
+  command: TileCommand,
+  now: number,
+  rules: Rules,
+): Decision {
+  // Une expédition ou un rappel déjà traité ne produit rien.
+  const id = command.type === 'Arrive' ? command.expeditionId : command.returnId
+  if (id in state.handled) return { ok: true, events: [] }
+
+  switch (command.type) {
+    case 'Arrive': {
+      const { expeditionId, playerId, playerName } = command
+      const units = positive(command.units)
+      if (command.blocked) {
+        return {
+          ok: true,
+          events: [{ type: 'ExpeditionBlocked', data: { expeditionId, playerId, units, at: now } }],
+        }
+      }
+      // Case libre, ou tenue par le même joueur : l'expédition s'y établit sans combat.
+      if (!state.owner || state.owner.id === playerId) {
+        const claimed = !state.owner
+        return {
+          ok: true,
+          events: [
+            {
+              type: 'TileOccupied',
+              data: {
+                expeditionId,
+                playerId,
+                playerName,
+                units,
+                claimed,
+                seq: claimed ? state.seq + 1 : state.seq,
+                at: now,
+              },
+            },
+          ],
+        }
+      }
+      // Case ennemie : l'assaut contre la garnison.
+      const battle = rules.fight(units, state.garrison)
+      if (!battle.victory) {
+        return {
+          ok: true,
+          events: [
+            {
+              type: 'AssaultRepelled',
+              data: {
+                expeditionId,
+                playerId,
+                playerName,
+                ownerId: state.owner.id,
+                ownerName: state.owner.name,
+                attackerLosses: battle.attackerLosses,
+                defenderLosses: battle.defenderLosses,
+                at: now,
+              },
+            },
+          ],
+        }
+      }
+      return {
+        ok: true,
+        events: [
+          {
+            type: 'TileConquered',
+            data: {
+              expeditionId,
+              playerId,
+              playerName,
+              previousId: state.owner.id,
+              previousName: state.owner.name,
+              attackerLosses: battle.attackerLosses,
+              defenderLosses: battle.defenderLosses,
+              garrison: addUnits(units, battle.attackerLosses, -1),
+              seq: state.seq + 1,
+              at: now,
+            },
+          },
+        ],
+      }
+    }
+
+    case 'Recall': {
+      if (state.owner?.id !== command.playerId) return { ok: false, error: { code: 'NOT_OWNER' } }
+      return {
+        ok: true,
+        events: [
+          {
+            type: 'GarrisonRecalled',
+            data: {
+              returnId: command.returnId,
+              playerId: command.playerId,
+              units: state.garrison,
+              seq: state.seq + 1,
+              at: now,
+            },
+          },
+        ],
+      }
+    }
+  }
+}

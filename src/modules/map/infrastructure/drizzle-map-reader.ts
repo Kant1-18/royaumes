@@ -1,5 +1,12 @@
 import { asc, desc, eq, lt, sql } from 'drizzle-orm'
-import { coordinatesOf } from '@/modules/realm/contracts'
+import {
+  BANNER_COLORS,
+  type BannerColor,
+  coordinatesOf,
+  EMBLEMS,
+  type Emblem,
+  tileIdOf,
+} from '@/modules/realm/contracts'
 import type { Db } from '@/platform/db/client'
 import type { ProjectionRunner } from '@/platform/projection/projection'
 import type { MapReader } from '../application/map-reader'
@@ -23,6 +30,8 @@ export function createDrizzleMapReader(db: Db, projections: ProjectionRunner): M
           playerId: villages.playerId,
           name: villages.name,
           levels: villages.levels,
+          banner: villages.banner,
+          emblem: villages.emblem,
           lastSeen: presence.lastSeen,
         })
         .from(villages)
@@ -39,10 +48,19 @@ export function createDrizzleMapReader(db: Db, projections: ProjectionRunner): M
           name: row.name,
           ...coordinatesOf(row.playerId),
           levels: row.levels,
+          // Une valeur inconnue du catalogue reprend l'apparence par défaut.
+          banner: (row.banner in BANNER_COLORS ? row.banner : 'gold') as BannerColor,
+          emblem: (row.emblem in EMBLEMS ? row.emblem : 'castle') as Emblem,
           online: row.lastSeen !== null && row.lastSeen >= since,
           me: row.playerId === playerId,
         })),
       }
+    },
+
+    async isVillageTile(tileId) {
+      await projections.catchUp(mapProjection)
+      const rows = await db.select({ playerId: villages.playerId }).from(villages)
+      return rows.some(({ playerId }) => tileIdOf(coordinatesOf(playerId)) === tileId)
     },
 
     async touch(playerId, at) {

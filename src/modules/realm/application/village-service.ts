@@ -1,4 +1,5 @@
 import { FORGE_TOPICS, type ItemTransferRequest } from '@/modules/forge/contracts'
+import { type ExpeditionArrival, TERRITORY_TOPICS } from '@/modules/territory/contracts'
 import { withOptimisticRetry } from '@/platform/event-store/retry'
 import type { NewMessage } from '@/platform/outbox/outbox'
 import {
@@ -6,7 +7,10 @@ import {
   type RaidRequest,
   type RaidReturnRequest,
   REALM_TOPICS,
+  type TerritoryReportRequest,
+  type TileUpdateRequest,
   type TransferResult,
+  type UnitsReturnRequest,
 } from '../contracts'
 import type { Army, Unit } from '../domain/catalog'
 import {
@@ -241,13 +245,94 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
     })
   }
 
+  /**
+   * Envoie une expédition vers une case de la carte. Son arrivée est un message différé de
+   * la durée du trajet, adressé au Territoire, qui décidera de son sort.
+   */
+  function sendExpedition(userId: string, tileId: string, units: Partial<Army>) {
+    return withOptimisticRetry(async (): Promise<CommandResult> => {
+      const { state, version } = await repo.load(userId)
+      const now = clock()
+      const decision = decide(
+        state,
+        {
+          type: 'SendExpedition',
+          expeditionId: crypto.randomUUID(),
+          playerId: userId,
+          tileId,
+          units,
+        },
+        now,
+      )
+      if (!decision.ok) return decision
+      const messages: NewMessage[] = []
+      for (const event of decision.events) {
+        if (event.type !== 'ExpeditionSent') continue
+        const payload: ExpeditionArrival = {
+          expeditionId: event.data.expeditionId,
+          playerId: userId,
+          playerName: state.name,
+          tileId,
+          units: event.data.units,
+        }
+        messages.push({
+          topic: TERRITORY_TOPICS.arrive,
+          payload,
+          delayMs: event.data.arrivesAt - now,
+        })
+      }
+      await repo.save(userId, version, decision.events, messages)
+      const updated = await repo.load(userId)
+      return { ok: true, view: toView(updated.state, now) }
+    })
+  }
+
+  /**
+   * Enregistre un message du Territoire : une case gagnée ou perdue, un rapport de bataille,
+   * ou le retour de troupes. Une erreur métier est une anomalie : elle est levée.
+   */
+  function fromTerritory(
+    request: TileUpdateRequest | TerritoryReportRequest | UnitsReturnRequest,
+    kind: 'tile' | 'report' | 'return',
+  ) {
+    return withOptimisticRetry(async () => {
+      const { playerId, ...data } = request
+      const command: VillageCommand =
+        kind === 'tile'
+          ? { type: 'UpdateTile', ...(data as Omit<TileUpdateRequest, 'playerId'>) }
+          : kind === 'report'
+            ? {
+                type: 'RecordTerritoryReport',
+                ...(data as Omit<TerritoryReportRequest, 'playerId'>),
+              }
+            : { type: 'ReturnUnits', ...(data as Omit<UnitsReturnRequest, 'playerId'>) }
+      const { state, version } = await repo.load(playerId)
+      const decision = decide(state, command, clock())
+      if (!decision.ok) {
+        throw new Error(`Message du Territoire impossible : ${decision.error.code}`)
+      }
+      await repo.save(playerId, version, decision.events)
+    })
+  }
+
   /** Renvoie la vue du village d'un joueur, ou null s'il n'en a pas encore fondé. */
   async function getView(userId: string): Promise<VillageView | null> {
     const { state } = await repo.load(userId)
     return state.founded ? toView(state, clock()) : null
   }
 
-  return { execute, transfer, train, equip, launchRaid, defend, returnRaid, getView }
+  return {
+    execute,
+    transfer,
+    train,
+    equip,
+    launchRaid,
+    defend,
+    returnRaid,
+    sendExpedition,
+    fromTerritory,
+    getView,
+  }
 }
 
 /** Type du service, déduit de sa fabrique : utilisé par l'API du module. */

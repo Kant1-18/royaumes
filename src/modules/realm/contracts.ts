@@ -4,17 +4,46 @@
  * validation et des fonctions pures, sans aucun code propre au serveur.
  */
 import { z } from 'zod'
-import { BUILDINGS, MAX_BATCH, type Stock, UNITS, type Unit } from './domain/catalog'
+import {
+  BANNER_COLORS,
+  BUILDINGS,
+  EMBLEMS,
+  MAX_BATCH,
+  MOTTO_MAX,
+  ROOF_COLORS,
+  SEASONS,
+  type Stock,
+  UNITS,
+  type Unit,
+} from './domain/catalog'
 
-export type { Army, Building, Equipment, Resource, Stock, Unit } from './domain/catalog'
+export type {
+  Army,
+  BannerColor,
+  Building,
+  Emblem,
+  Equipment,
+  Resource,
+  RoofColor,
+  Season,
+  Stock,
+  Unit,
+  VillageStyle,
+} from './domain/catalog'
 export {
+  BANNER_COLORS,
   BUILDINGS,
   CATALOG,
+  DEFAULT_STYLE,
+  EMBLEMS,
   MAP_SIZE,
   MAX_BATCH,
   MAX_LEVEL,
+  MOTTO_MAX,
   RESOURCES,
+  ROOF_COLORS,
   SAPPER_WALL_LEVELS,
+  SEASONS,
   UNIT_CATALOG,
   UNITS,
   WARLORD_AURA,
@@ -25,6 +54,7 @@ export type {
   DomainError,
   EquipmentOrder,
   EquipmentRefusal,
+  Expedition,
   RaidOutcome,
   RaidReport,
   TrainingBatch,
@@ -37,9 +67,25 @@ export {
   coordinatesOf,
   defenseOf,
   distanceBetween,
+  fight,
   headcount,
+  NO_ARMY,
+  travelBetweenMs,
   travelMs,
 } from './domain/war'
+export type { Hex, Terrain } from './domain/world'
+export {
+  EXPEDITION_RANGE,
+  hexDistance,
+  hexOf,
+  IMPASSABLE,
+  isClaimable,
+  TERRAIN_YIELD,
+  TERRAINS,
+  terrainOf,
+  tileIdOf,
+  yieldOf,
+} from './domain/world'
 
 /** Corps attendu pour fonder un village. */
 export const FoundVillageInput = z.object({
@@ -77,6 +123,21 @@ export const LaunchRaidInput = z.object({
   units: ArmyInput,
 })
 
+/** Corps attendu pour personnaliser l'apparence du village. */
+export const CustomizeVillageInput = z.object({
+  banner: z.enum(Object.keys(BANNER_COLORS) as [keyof typeof BANNER_COLORS]),
+  roof: z.enum(Object.keys(ROOF_COLORS) as [keyof typeof ROOF_COLORS]),
+  emblem: z.enum(Object.keys(EMBLEMS) as [keyof typeof EMBLEMS]),
+  season: z.enum(SEASONS),
+  motto: z.string().trim().max(MOTTO_MAX),
+})
+
+/** Corps attendu pour envoyer une expédition : la case visée et les troupes envoyées. */
+export const SendExpeditionInput = z.object({
+  tileId: z.string().regex(/^\d{1,3}-\d{1,3}$/),
+  units: ArmyInput,
+})
+
 /** Préfixe commun aux noms des flux, et des canaux, de tous les villages. */
 export const VILLAGE_CHANNEL_PREFIX = 'village-'
 
@@ -103,6 +164,12 @@ export const REALM_TOPICS = {
   raidReturn: 'realm.raid-return',
   /** Réponse de la Forge au retrait des objets forgés qui équipent un lot d'élite. */
   equipmentResult: 'realm.equipment-result',
+  /** Case gagnée ou perdue, annoncée par le Territoire. */
+  tileUpdate: 'realm.tile-update',
+  /** Rapport d'une bataille de territoire, envoyé à chaque camp. */
+  territoryReport: 'realm.territory-report',
+  /** Retour au village de troupes rappelées d'une case, ou qui n'ont pas pu l'atteindre. */
+  unitsReturn: 'realm.units-return',
 } as const
 
 /** Préfixe des mouvements d'objets demandés à la Forge pour équiper des unités. */
@@ -204,3 +271,40 @@ export const RaidReturnRequest = z.object({
   loot: Loot,
 })
 export type RaidReturnRequest = z.infer<typeof RaidReturnRequest>
+
+// ---------------------------------------------------------------------------
+// Messages du Territoire, adressés au Village
+// ---------------------------------------------------------------------------
+
+/** Annonce d'une case gagnée (held) ou perdue, avec son numéro d'ordre. */
+export const TileUpdateRequest = z.object({
+  playerId: z.string().min(1),
+  tileId: z.string().min(1),
+  seq: z.number().int().positive(),
+  held: z.boolean(),
+  yield: Loot,
+})
+export type TileUpdateRequest = z.infer<typeof TileUpdateRequest>
+
+/** Rapport d'une bataille de territoire, pour l'un des deux camps. */
+export const TerritoryReportRequest = z.object({
+  playerId: z.string().min(1),
+  reportId: z.string().min(1),
+  expeditionId: z.string().min(1).nullable(),
+  tileId: z.string().min(1),
+  role: z.enum(['attack', 'defense']),
+  opponentId: z.string(),
+  opponentName: z.string(),
+  outcome: z.enum(['victory', 'defeat']),
+  losses: FullArmy,
+  enemyLosses: FullArmy,
+})
+export type TerritoryReportRequest = z.infer<typeof TerritoryReportRequest>
+
+/** Troupes qui rentrent au village. */
+export const UnitsReturnRequest = z.object({
+  playerId: z.string().min(1),
+  returnId: z.string().min(1),
+  units: ArmyInput,
+})
+export type UnitsReturnRequest = z.infer<typeof UnitsReturnRequest>

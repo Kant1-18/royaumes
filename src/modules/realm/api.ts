@@ -3,9 +3,11 @@ import type { AppEnv } from '@/platform/http/types'
 import { validateJson } from '@/platform/http/validate'
 import type { VillageService } from './application/village-service'
 import {
+  CustomizeVillageInput,
   type DomainError,
   FoundVillageInput,
   LaunchRaidInput,
+  SendExpeditionInput,
   TrainUnitsInput,
   UpgradeBuildingInput,
 } from './contracts'
@@ -22,6 +24,9 @@ const STATUS: Record<DomainError['code'], 404 | 409 | 422> = {
   NOT_ENOUGH_UNITS: 422,
   CANNOT_ATTACK_SELF: 422,
   TARGET_NOT_FOUND: 404,
+  INVALID_STYLE: 422,
+  TILE_NOT_CLAIMABLE: 422,
+  TILE_OUT_OF_RANGE: 422,
 }
 
 /**
@@ -68,6 +73,25 @@ export function createRealmApi(service: VillageService, dispatch?: () => Promise
         if (!dispatch) return c.json({ view: result.view })
         await dispatch()
         return c.json({ view: (await service.getView(c.var.userId)) ?? result.view })
+      })
+
+      .post('/village/style', validateJson(CustomizeVillageInput), async (c) => {
+        const result = await service.execute(c.var.userId, {
+          type: 'CustomizeVillage',
+          style: c.req.valid('json'),
+        })
+        return result.ok
+          ? c.json({ view: result.view })
+          : c.json({ error: result.error }, STATUS[result.error.code])
+      })
+
+      .post('/village/expeditions', validateJson(SendExpeditionInput), async (c) => {
+        const { tileId, units } = c.req.valid('json')
+        const result = await service.sendExpedition(c.var.userId, tileId, units)
+        if (result.ok) await dispatch?.()
+        return result.ok
+          ? c.json({ view: result.view }, 201)
+          : c.json({ error: result.error }, STATUS[result.error.code])
       })
 
       .post('/village/raids', validateJson(LaunchRaidInput), async (c) => {

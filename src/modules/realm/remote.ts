@@ -118,6 +118,10 @@ export function createRemoteRealmModule({
     [REALM_TOPICS.deposit]: relayAfter(forward),
     // Réponse de la Forge, qui reste dans l'application, à une demande d'équipement.
     [REALM_TOPICS.equipmentResult]: relayAfter(forward),
+    // Messages du Territoire, qui reste dans l'application.
+    [REALM_TOPICS.tileUpdate]: relayAfter(forward),
+    [REALM_TOPICS.territoryReport]: relayAfter(forward),
+    [REALM_TOPICS.unitsReturn]: relayAfter(forward),
   }
 
   // Canal temps réel : inchangé, il lit les copies relayées dans le journal local.

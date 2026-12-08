@@ -10,6 +10,8 @@ export interface MapReader {
    * un signal de présence depuis l'instant since.
    */
   map(playerId: string, since: number): Promise<WorldMap>
+  /** Vrai si le village d'un joueur occupe la case. */
+  isVillageTile(tileId: string): Promise<boolean>
   /** Enregistre un signal de présence du joueur, à l'instant at. */
   touch(playerId: string, at: number): Promise<void>
   /** Supprime les signaux antérieurs à l'instant before ; renvoie leur nombre. */

@@ -5,17 +5,25 @@ import { villageChannel } from './contracts'
 
 /**
  * Réécriture d'un événement du Village sans les données personnelles du joueur : le nom de
- * son village. Il figure dans l'événement de fondation, dans son propre flux, et dans les
+ * son village, et la devise qu'il lui a donnée. Il figure dans l'événement de fondation, dans son propre flux, et dans les
  * événements de guerre des villages qui l'ont attaqué ou qu'il a attaqués.
  * Elle sert au Village dans le processus, et aux copies relayées d'un Village extrait (TD11).
  */
 export function redactVillageEvent(event: StoredEvent, playerId: string) {
+  // La devise du village, choisie par le joueur, est effacée de son propre flux.
+  if (event.type === 'VillageCustomized' && event.stream === villageChannel(playerId)) {
+    const style = event.data.style as Record<string, unknown>
+    return style.motto === '' ? null : { ...event.data, style: { ...style, motto: '' } }
+  }
   // Champ du nom à effacer, selon l'événement : null si l'événement ne nomme pas ce joueur.
   const field = (() => {
     if (event.type === 'VillageFounded' && event.stream === villageChannel(playerId)) return 'name'
     if (event.type === 'RaidLaunched' && event.data.targetId === playerId) return 'targetName'
     if (event.type === 'RaidDefended' && event.data.attackerId === playerId) return 'attackerName'
     if (event.type === 'RaidReturned' && event.data.defenderId === playerId) return 'defenderName'
+    if (event.type === 'TerritoryReported' && event.data.opponentId === playerId) {
+      return 'opponentName'
+    }
     return null
   })()
   if (!field || event.data[field] === ERASED_VILLAGE) return null
@@ -40,6 +48,8 @@ export function createRealmPersonalData(service: VillageService): PersonalDataCo
             levels: view.levels,
             army: view.army,
             reports: view.reports,
+            style: view.style,
+            tiles: view.tiles,
           }
         : null
     },

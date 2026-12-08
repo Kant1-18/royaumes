@@ -6,7 +6,10 @@ import {
   RaidRequest,
   RaidReturnRequest,
   REALM_TOPICS,
+  TerritoryReportRequest,
+  TileUpdateRequest,
   TransferRequest,
+  UnitsReturnRequest,
 } from './contracts'
 import type { TransferCommand } from './domain/village'
 
@@ -33,6 +36,13 @@ export function createRealmHandlers(service: VillageService): Record<string, Mes
     [REALM_TOPICS.raid]: (message) => service.defend(RaidRequest.parse(message.payload)),
     [REALM_TOPICS.raidReturn]: (message) =>
       service.returnRaid(RaidReturnRequest.parse(message.payload)),
+    // Territoire : cases gagnées ou perdues, rapports de bataille, troupes de retour.
+    [REALM_TOPICS.tileUpdate]: (message) =>
+      service.fromTerritory(TileUpdateRequest.parse(message.payload), 'tile'),
+    [REALM_TOPICS.territoryReport]: (message) =>
+      service.fromTerritory(TerritoryReportRequest.parse(message.payload), 'report'),
+    [REALM_TOPICS.unitsReturn]: (message) =>
+      service.fromTerritory(UnitsReturnRequest.parse(message.payload), 'return'),
     // Réponse de la Forge au retrait des objets forgés qui équipent un lot d'élite.
     [REALM_TOPICS.equipmentResult]: async (message) => {
       const { transferId, outcome, missing } = EquipmentResult.parse(message.payload)
