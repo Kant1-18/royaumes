@@ -23,9 +23,18 @@ export interface MapVillage {
   me: boolean
 }
 
+/** Colonie présentée sur la carte, aux couleurs du village qui l'a fondée. */
+export interface MapColony {
+  tileId: string
+  playerId: string
+  name: string
+  me: boolean
+}
+
 /** Carte renvoyée par l'API : tous les villages du royaume, attaquables même hors ligne. */
 export interface WorldMap {
   villages: MapVillage[]
+  colonies: MapColony[]
 }
 
 /** Intervalle entre deux signaux de présence envoyés par l'interface. */

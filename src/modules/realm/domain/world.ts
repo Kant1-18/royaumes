@@ -44,6 +44,9 @@ export const IMPASSABLE: readonly Terrain[] = ['water', 'mountain']
 /** Distance maximale, en cases, entre un village et la case qu'il veut occuper. */
 export const EXPEDITION_RANGE = 6
 
+/** Distance maximale depuis une colonie, plus petite que celle du village principal. */
+export const COLONY_RANGE = 4
+
 /** Position d'une case. */
 export interface Hex {
   x: number
@@ -119,3 +122,22 @@ export const yieldOf = (hex: Hex) => TERRAIN_YIELD[terrainOf(hex)]
 /** Vrai si la case peut être occupée : elle produit, et les armées peuvent l'atteindre. */
 export const isClaimable = (hex: Hex) =>
   Object.keys(yieldOf(hex)).length > 0 && !IMPASSABLE.includes(terrainOf(hex))
+
+/** Lieu d'où partent les expéditions : le village principal ou une colonie, et sa portée. */
+export interface Settlement {
+  hex: Hex
+  range: number
+}
+
+/**
+ * Lieu d'où part une expédition vers une case : le plus proche des lieux qui l'ont à portée,
+ * ou null si aucun ne l'atteint.
+ */
+export function expeditionOrigin(settlements: Settlement[], tile: Hex): Hex | null {
+  let best: { hex: Hex; distance: number } | null = null
+  for (const { hex, range } of settlements) {
+    const distance = hexDistance(hex, tile)
+    if (distance <= range && (!best || distance < best.distance)) best = { hex, distance }
+  }
+  return best?.hex ?? null
+}

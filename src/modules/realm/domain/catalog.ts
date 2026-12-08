@@ -319,3 +319,27 @@ export const DEFAULT_STYLE: VillageStyle = {
   season: 'spring',
   motto: '',
 }
+
+/**
+ * Colonies : villages secondaires, fondés sur une case tenue. Elles bâtissent les bâtiments
+ * de production du village principal, en proportion de celui-ci : chaque bâtiment d'une
+ * colonie plafonne à la moitié du niveau du même bâtiment au village principal.
+ */
+export const COLONY_BUILDINGS = ['sawmill', 'quarry', 'mine', 'farm', 'smelter'] as const
+export type ColonyBuilding = (typeof COLONY_BUILDINGS)[number]
+
+/** Nombre maximal de colonies d'un joueur. */
+export const MAX_COLONIES = 5
+
+/** Coût de la première colonie ; chaque colonie suivante coûte COLONY_COST_GROWTH fois plus. */
+export const COLONY_BASE_COST: Partial<Stock> = {
+  wood: 3000,
+  stone: 3000,
+  food: 2000,
+  gold: 600,
+  iron: 400,
+}
+export const COLONY_COST_GROWTH = 3
+
+/** Part du niveau du village principal qu'un bâtiment de colonie peut atteindre. */
+export const COLONY_LEVEL_RATIO = 0.5

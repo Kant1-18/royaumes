@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import type { WorldMap } from '@/modules/map/contracts'
 import type { VillageView } from '@/modules/realm/contracts'
 import type { TerritoryMap } from '@/modules/territory/contracts'
 import { createTestApi } from './testing'
@@ -100,6 +101,40 @@ describe('API du territoire', () => {
     const alice = await villageOf(api)
     expect(alice.army.soldier).toBe(4)
     expect(alice.tiles).toEqual([])
+  })
+
+  it('fonde une colonie sur une case tenue, que plus aucune expédition ne peut prendre', async () => {
+    const api = await createTestApi()
+    await arm(api, 'alice', 'Valombre', 3)
+    await arm(api, 'nina', 'Brumeval', 8)
+    expect((await api.post('/api/realm/village/upgrade', { building: 'mine' })).status).toBe(200)
+
+    // Une colonie ne se fonde que sur une case tenue.
+    const early = await api.post('/api/realm/village/colonies', { tileId: TILE, name: 'Bourg' })
+    expect(early.status).toBe(422)
+    expect((await early.json()).error.code).toBe('TILE_NOT_HELD')
+
+    await api.post('/api/realm/village/expeditions', { tileId: TILE, units: { soldier: 3 } })
+    // Le temps d'accumuler les ressources de la fondation.
+    api.advance(600)
+    const res = await api.post('/api/realm/village/colonies', { tileId: TILE, name: 'Bourg' })
+    expect(res.status).toBe(201)
+    const view = ((await res.json()) as { view: VillageView }).view
+    expect(view.colonies).toMatchObject([{ name: 'Bourg', tileId: TILE }])
+
+    const map = (await (await api.get('/api/map')).json()) as WorldMap
+    expect(map.colonies).toMatchObject([{ tileId: TILE, playerId: 'alice', name: 'Bourg' }])
+
+    // L'armée de Nina, plus nombreuse, est arrêtée par la colonie.
+    await api.post(
+      '/api/realm/village/expeditions',
+      { tileId: TILE, units: { soldier: 8 } },
+      'nina',
+    )
+    api.advance(10)
+    expect((await mapOf(api)).tiles).toMatchObject([{ tileId: TILE, ownerId: 'alice' }])
+    const nina = await villageOf(api, 'nina')
+    expect(nina.reports[0]).toMatchObject({ tileId: TILE, outcome: 'defeat' })
   })
 
   it('refuse une case hors de portée (422)', async () => {

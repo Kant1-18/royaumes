@@ -17,6 +17,13 @@ export const villages = map.table('villages', {
   emblem: text('emblem').notNull().default('castle'),
 })
 
+/** Colonies fondées, tenues à jour par la projection de la carte : une par case. */
+export const colonies = map.table('colonies', {
+  tileId: text('tile_id').primaryKey(),
+  playerId: text('player_id').notNull(),
+  name: text('name').notNull(),
+})
+
 /**
  * Joueurs connectés : une ligne par joueur, mise à jour à chaque signal de présence.
  * Aucun historique des connexions n'est conservé.

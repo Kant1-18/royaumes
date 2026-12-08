@@ -17,6 +17,7 @@ export const METRICS = [
   'tradesCompleted',
   'tilesClaimed',
   'tilesConquered',
+  'coloniesFounded',
 ] as const
 export type Metric = (typeof METRICS)[number]
 
@@ -36,6 +37,7 @@ export const METRIC_MODE: Record<Metric, 'add' | 'max'> = {
   tradesCompleted: 'add',
   tilesClaimed: 'add',
   tilesConquered: 'add',
+  coloniesFounded: 'add',
 }
 
 export interface AchievementDefinition {
@@ -166,6 +168,22 @@ export const ACHIEVEMENTS: AchievementDefinition[] = [
     description: 'Conquérir 5 cases tenues par un autre joueur.',
     glyph: '🗺️',
     metric: 'tilesConquered',
+    threshold: 5,
+  },
+  {
+    id: 'settler',
+    label: 'Colon',
+    description: 'Fonder une première colonie.',
+    glyph: '🏘️',
+    metric: 'coloniesFounded',
+    threshold: 1,
+  },
+  {
+    id: 'empire',
+    label: "Bâtisseur d'empire",
+    description: 'Fonder 5 colonies.',
+    glyph: '👑',
+    metric: 'coloniesFounded',
     threshold: 5,
   },
 ]

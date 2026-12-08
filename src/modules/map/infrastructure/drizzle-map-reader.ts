@@ -11,7 +11,7 @@ import type { Db } from '@/platform/db/client'
 import type { ProjectionRunner } from '@/platform/projection/projection'
 import type { MapReader } from '../application/map-reader'
 import { mapProjection } from './map-projection'
-import { presence, villages } from './schema'
+import { colonies, presence, villages } from './schema'
 
 /**
  * Nombre maximal de villages présentés sur la carte : les joueurs connectés d'abord, puis
@@ -54,11 +54,21 @@ export function createDrizzleMapReader(db: Db, projections: ProjectionRunner): M
           online: row.lastSeen !== null && row.lastSeen >= since,
           me: row.playerId === playerId,
         })),
+        colonies: (await db.select().from(colonies)).map((colony) => ({
+          ...colony,
+          me: colony.playerId === playerId,
+        })),
       }
     },
 
     async isVillageTile(tileId) {
       await projections.catchUp(mapProjection)
+      // Une colonie occupe sa case comme un village : aucune expédition ne s'y établit.
+      const [colony] = await db
+        .select({ tileId: colonies.tileId })
+        .from(colonies)
+        .where(eq(colonies.tileId, tileId))
+      if (colony) return true
       const rows = await db.select({ playerId: villages.playerId }).from(villages)
       return rows.some(({ playerId }) => tileIdOf(coordinatesOf(playerId)) === tileId)
     },

@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm'
 import { VILLAGE_CHANNEL_PREFIX } from '@/modules/realm/contracts'
 import type { Projection } from '@/platform/projection/projection'
-import { villages } from './schema'
+import { colonies, villages } from './schema'
 
 /*
  * Données des événements du Village lus par la Carte : son langage publié.
@@ -10,18 +10,22 @@ import { villages } from './schema'
 interface VillageFoundedData {
   name: string
 }
+interface ColonyFoundedData {
+  tileId: string
+  name: string
+}
 interface VillageCustomizedData {
   style: { banner: string; emblem: string }
 }
 
 /**
  * Projection de la carte : un village par joueur, avec la somme de ses niveaux, la couleur
- * de sa bannière et son blason.
+ * de sa bannière et son blason ; et les colonies, une par case.
  */
 export const mapProjection: Projection = {
   name: 'map',
-  version: 2,
-  eventTypes: ['VillageFounded', 'BuildingUpgraded', 'VillageCustomized'],
+  version: 3,
+  eventTypes: ['VillageFounded', 'BuildingUpgraded', 'VillageCustomized', 'ColonyFounded'],
 
   async apply(event, tx) {
     const playerId = event.stream.slice(VILLAGE_CHANNEL_PREFIX.length)
@@ -43,6 +47,11 @@ export const mapProjection: Projection = {
           .where(sql`${villages.playerId} = ${playerId}`)
         return
       }
+      case 'ColonyFounded': {
+        const { tileId, name } = event.data as unknown as ColonyFoundedData
+        await tx.insert(colonies).values({ tileId, playerId, name }).onConflictDoNothing()
+        return
+      }
       case 'BuildingUpgraded':
         // Chaque amélioration ajoute un niveau à l'un des bâtiments.
         await tx
@@ -55,5 +64,6 @@ export const mapProjection: Projection = {
 
   async reset(tx) {
     await tx.delete(villages)
+    await tx.delete(colonies)
   },
 }

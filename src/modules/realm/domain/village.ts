@@ -12,13 +12,19 @@ import {
   BUILDINGS,
   type Building,
   CATALOG,
+  COLONY_BASE_COST,
+  COLONY_BUILDINGS,
+  COLONY_COST_GROWTH,
+  COLONY_LEVEL_RATIO,
   COST_EXPONENT,
   COST_GROWTH,
+  type ColonyBuilding,
   DEFAULT_STYLE,
   EMBLEMS,
   type Equipment,
   type Levels,
   MAX_BATCH,
+  MAX_COLONIES,
   MAX_LEVEL,
   MOTTO_MAX,
   REPORTS_KEPT,
@@ -44,7 +50,16 @@ import {
   travelBetweenMs,
   travelMs,
 } from './war'
-import { EXPEDITION_RANGE, hexDistance, hexOf, isClaimable } from './world'
+import {
+  COLONY_RANGE,
+  EXPEDITION_RANGE,
+  expeditionOrigin,
+  type Hex,
+  hexOf,
+  isClaimable,
+  type Settlement,
+  tileIdOf,
+} from './world'
 
 // ---------------------------------------------------------------------------
 // État
@@ -96,12 +111,25 @@ export interface VillageState {
   territory: Record<string, TileHolding>
   /** Retours de troupes et rapports du Territoire déjà enregistrés : ils sont idempotents. */
   settled: Record<string, true>
+  /** Colonies du joueur, fondées sur des cases qu'il tenait. */
+  colonies: Record<string, Colony>
+}
+
+/** Village secondaire, aux bâtiments de production plafonnés par ceux du village principal. */
+export interface Colony {
+  colonyId: string
+  name: string
+  tileId: string
+  levels: Levels
+  foundedAt: number
 }
 
 /** Expédition vers une case de la carte. */
 export interface Expedition {
   expeditionId: string
   tileId: string
+  /** Case d'où part l'expédition : celle d'une colonie, ou absente pour le village principal. */
+  from?: string
   units: Partial<Army>
   at: number
   arrivesAt: number
@@ -208,6 +236,7 @@ export const initialState: VillageState = {
   expeditions: {},
   territory: {},
   settled: {},
+  colonies: {},
 }
 
 // ---------------------------------------------------------------------------
@@ -262,6 +291,22 @@ export type VillageEvent =
     }
   | { type: 'EquipmentRefused'; data: { batchId: string; missing: number; at: number } }
   | { type: 'VillageCustomized'; data: { style: VillageStyle; at: number } }
+  // Colonies : fondées sur une case tenue, contre des ressources ; leurs bâtiments s'améliorent
+  // comme ceux du village principal.
+  | {
+      type: 'ColonyFounded'
+      data: { colonyId: string; name: string; tileId: string; cost: Partial<Stock>; at: number }
+    }
+  | {
+      type: 'ColonyUpgraded'
+      data: {
+        colonyId: string
+        building: ColonyBuilding
+        toLevel: number
+        cost: Partial<Stock>
+        at: number
+      }
+    }
   // Territoire : les troupes quittent le village pour une case de la carte ; le Territoire
   // annonce ensuite au village l'issue de l'expédition, les cases gagnées ou perdues, et le
   // retour des troupes rappelées.
@@ -270,6 +315,7 @@ export type VillageEvent =
       data: {
         expeditionId: string
         tileId: string
+        from?: string
         units: Partial<Army>
         at: number
         arrivesAt: number
@@ -357,6 +403,8 @@ export type VillageCommand =
       units: Partial<Army>
     }
   | { type: 'CustomizeVillage'; style: VillageStyle }
+  | { type: 'FoundColony'; colonyId: string; name: string; tileId: string }
+  | { type: 'UpgradeColony'; colonyId: string; building: ColonyBuilding }
   | {
       type: 'SendExpedition'
       expeditionId: string
@@ -434,12 +482,20 @@ export type DomainError =
   | { code: 'INVALID_STYLE' }
   | { code: 'TILE_NOT_CLAIMABLE' }
   | { code: 'TILE_OUT_OF_RANGE'; range: number }
+  | { code: 'TILE_NOT_HELD' }
+  | { code: 'TILE_ALREADY_SETTLED' }
+  | { code: 'COLONY_LIMIT'; max: number }
+  | { code: 'COLONY_NOT_FOUND' }
+  | { code: 'COLONY_LEVEL_CAP'; building: ColonyBuilding; max: number }
 
 export type Decision = { ok: true; events: VillageEvent[] } | { ok: false; error: DomainError }
 
 // ---------------------------------------------------------------------------
 // Production
 // ---------------------------------------------------------------------------
+
+/** Vrai si deux positions désignent la même case. */
+const sameHex = (a: Hex, b: Hex) => a.x === b.x && a.y === b.y
 
 /** Production par minute de chaque ressource, pour des niveaux donnés. */
 export function productionPerMinute(levels: Levels): Stock {
@@ -452,9 +508,13 @@ export function productionPerMinute(levels: Levels): Stock {
   return rates
 }
 
-/** Production par minute d'un village : ses bâtiments, puis les cases qu'il tient. */
+/** Production par minute d'un village : ses bâtiments, ses colonies, puis les cases qu'il tient. */
 export function ratesOf(state: VillageState): Stock {
   const rates = productionPerMinute(state.levels)
+  for (const colony of Object.values(state.colonies)) {
+    const extra = productionPerMinute(colony.levels)
+    for (const resource of RESOURCES) rates[resource] += extra[resource]
+  }
   for (const tile of Object.values(state.territory)) {
     if (!tile.held) continue
     for (const [resource, amount] of Object.entries(tile.yield)) {
@@ -568,6 +628,37 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
 
     case 'VillageCustomized':
       return { ...state, style: event.data.style }
+
+    case 'ColonyFounded': {
+      const current = accrue(state, event.data.at)
+      const { colonyId, name, tileId, at } = event.data
+      const levels = Object.fromEntries(BUILDINGS.map((b) => [b, 0])) as Levels
+      return {
+        ...current,
+        stock: addTo(current.stock, event.data.cost, -1),
+        colonies: {
+          ...current.colonies,
+          [colonyId]: { colonyId, name, tileId, levels, foundedAt: at },
+        },
+      }
+    }
+
+    case 'ColonyUpgraded': {
+      const current = accrue(state, event.data.at)
+      const colony = current.colonies[event.data.colonyId]
+      if (!colony) return current
+      return {
+        ...current,
+        stock: addTo(current.stock, event.data.cost, -1),
+        colonies: {
+          ...current.colonies,
+          [colony.colonyId]: {
+            ...colony,
+            levels: { ...colony.levels, [event.data.building]: event.data.toLevel },
+          },
+        },
+      }
+    }
 
     case 'ExpeditionSent': {
       const current = accrue(state, event.data.at)
@@ -739,6 +830,29 @@ export function upgradeCost(building: Building, level: number): Partial<Stock> {
   return cost
 }
 
+/** Coût de la fondation d'une colonie, selon le nombre de colonies déjà fondées. */
+export function colonyCost(founded: number): Partial<Stock> {
+  const factor = COLONY_COST_GROWTH ** founded
+  const cost: Partial<Stock> = {}
+  for (const [resource, amount] of Object.entries(COLONY_BASE_COST)) {
+    cost[resource as Resource] = Math.round((amount ?? 0) * factor)
+  }
+  return cost
+}
+
+/** Niveau maximal d'un bâtiment de colonie : une part du niveau du village principal. */
+export const colonyCap = (mainLevel: number) => Math.floor(mainLevel * COLONY_LEVEL_RATIO)
+
+/** Lieux d'où partent les expéditions : le village principal, puis chaque colonie. */
+export function settlementsOf(state: VillageState, playerId: string): Settlement[] {
+  const result: Settlement[] = [{ hex: coordinatesOf(playerId), range: EXPEDITION_RANGE }]
+  for (const colony of Object.values(state.colonies)) {
+    const hex = hexOf(colony.tileId)
+    if (hex) result.push({ hex, range: COLONY_RANGE })
+  }
+  return result
+}
+
 /** Coût de l'entraînement d'un lot d'unités. */
 export function trainingCost(unit: Unit, count: number): Partial<Stock> {
   const cost: Partial<Stock> = {}
@@ -888,14 +1002,76 @@ export function decide(state: VillageState, command: VillageCommand, now: number
       }
     }
 
+    case 'FoundColony': {
+      if (!state.founded) return { ok: false, error: { code: 'NOT_FOUNDED' } }
+      const colonies = Object.values(state.colonies)
+      if (colonies.length >= MAX_COLONIES) {
+        return { ok: false, error: { code: 'COLONY_LIMIT', max: MAX_COLONIES } }
+      }
+      if (colonies.some((colony) => colony.tileId === command.tileId)) {
+        return { ok: false, error: { code: 'TILE_ALREADY_SETTLED' } }
+      }
+      // Une colonie se fonde sur une case que le joueur tient, garnison en place.
+      if (!state.territory[command.tileId]?.held) {
+        return { ok: false, error: { code: 'TILE_NOT_HELD' } }
+      }
+      const current = accrue(state, now)
+      const cost = colonyCost(colonies.length)
+      const missing = missingFor(current.stock, cost)
+      if (Object.keys(missing).length > 0) {
+        return { ok: false, error: { code: 'INSUFFICIENT_RESOURCES', missing } }
+      }
+      const { colonyId, tileId } = command
+      return {
+        ok: true,
+        events: [
+          {
+            type: 'ColonyFounded',
+            data: { colonyId, name: command.name.trim(), tileId, cost, at: now },
+          },
+        ],
+      }
+    }
+
+    case 'UpgradeColony': {
+      if (!state.founded) return { ok: false, error: { code: 'NOT_FOUNDED' } }
+      const colony = state.colonies[command.colonyId]
+      if (!colony || !COLONY_BUILDINGS.includes(command.building)) {
+        return { ok: false, error: { code: 'COLONY_NOT_FOUND' } }
+      }
+      const { building } = command
+      const level = colony.levels[building]
+      // Toute proportion gardée : le bâtiment ne dépasse pas la moitié de son modèle principal.
+      const max = colonyCap(state.levels[building])
+      if (level >= max) return { ok: false, error: { code: 'COLONY_LEVEL_CAP', building, max } }
+      const current = accrue(state, now)
+      const cost = upgradeCost(building, level)
+      const missing = missingFor(current.stock, cost)
+      if (Object.keys(missing).length > 0) {
+        return { ok: false, error: { code: 'INSUFFICIENT_RESOURCES', missing } }
+      }
+      return {
+        ok: true,
+        events: [
+          {
+            type: 'ColonyUpgraded',
+            data: { colonyId: colony.colonyId, building, toLevel: level + 1, cost, at: now },
+          },
+        ],
+      }
+    }
+
     case 'SendExpedition': {
       if (!state.founded) return { ok: false, error: { code: 'NOT_FOUNDED' } }
       const tile = hexOf(command.tileId)
       if (!tile || !isClaimable(tile)) return { ok: false, error: { code: 'TILE_NOT_CLAIMABLE' } }
+      // L'expédition part du lieu le plus proche qui a la case à portée.
       const home = coordinatesOf(command.playerId)
-      if (hexDistance(home, tile) > EXPEDITION_RANGE) {
+      const origin = expeditionOrigin(settlementsOf(state, command.playerId), tile)
+      if (!origin) {
         return { ok: false, error: { code: 'TILE_OUT_OF_RANGE', range: EXPEDITION_RANGE } }
       }
+      const from = sameHex(origin, home) ? undefined : tileIdOf(origin)
       const units = Object.fromEntries(
         Object.entries(command.units).filter(([, count]) => (count ?? 0) > 0),
       ) as Partial<Army>
@@ -913,9 +1089,10 @@ export function decide(state: VillageState, command: VillageCommand, now: number
             data: {
               expeditionId: command.expeditionId,
               tileId: command.tileId,
+              ...(from ? { from } : {}),
               units,
               at: now,
-              arrivesAt: now + travelBetweenMs(units, home, tile),
+              arrivesAt: now + travelBetweenMs(units, origin, tile),
             },
           },
         ],
@@ -1093,8 +1270,48 @@ export interface VillageView {
   expeditions: Expedition[]
   /** Cases tenues par le village, avec leur production. */
   tiles: { tileId: string; yield: Partial<Stock> }[]
+  /** Colonies, de la plus ancienne à la plus récente. */
+  colonies: ColonyView[]
+  /** Coût de la prochaine colonie ; null lorsque le nombre maximal est atteint. */
+  nextColonyCost: Partial<Stock> | null
   /** Instant auquel la vue a été calculée. */
   asOf: number
+}
+
+/** Colonie présentée au joueur : niveaux, plafonds, prochains coûts et production. */
+export interface ColonyView {
+  colonyId: string
+  name: string
+  tileId: string
+  levels: Record<ColonyBuilding, number>
+  /** Niveau maximal actuel de chaque bâtiment, fixé par le village principal. */
+  caps: Record<ColonyBuilding, number>
+  /** Coût de la prochaine amélioration ; null au plafond. */
+  nextCosts: Record<ColonyBuilding, Partial<Stock> | null>
+  ratesPerMinute: Stock
+  foundedAt: number
+}
+
+function colonyView(colony: Colony, mainLevels: Levels): ColonyView {
+  const levels = {} as Record<ColonyBuilding, number>
+  const caps = {} as Record<ColonyBuilding, number>
+  const nextCosts = {} as Record<ColonyBuilding, Partial<Stock> | null>
+  for (const building of COLONY_BUILDINGS) {
+    levels[building] = colony.levels[building]
+    caps[building] = colonyCap(mainLevels[building])
+    nextCosts[building] =
+      levels[building] >= caps[building] ? null : upgradeCost(building, levels[building])
+  }
+  return {
+    colonyId: colony.colonyId,
+    name: colony.name,
+    tileId: colony.tileId,
+    levels,
+    caps,
+    nextCosts,
+    ratesPerMinute: productionPerMinute(colony.levels),
+    foundedAt: colony.foundedAt,
+  }
 }
 
 export function toView(state: VillageState, now: number): VillageView {
@@ -1124,6 +1341,13 @@ export function toView(state: VillageState, now: number): VillageView {
     tiles: Object.entries(current.territory)
       .filter(([, tile]) => tile.held)
       .map(([tileId, tile]) => ({ tileId, yield: tile.yield })),
+    colonies: Object.values(current.colonies)
+      .sort((a, b) => a.foundedAt - b.foundedAt)
+      .map((colony) => colonyView(colony, current.levels)),
+    nextColonyCost:
+      Object.keys(current.colonies).length >= MAX_COLONIES
+        ? null
+        : colonyCost(Object.keys(current.colonies).length),
     asOf: now,
   }
 }

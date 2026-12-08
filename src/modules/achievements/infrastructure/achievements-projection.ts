@@ -74,7 +74,7 @@ async function bump(
 /** Projection des succès : compteurs des joueurs et succès débloqués, à partir du journal. */
 export const achievementsProjection: Projection = {
   name: 'achievements',
-  version: 2,
+  version: 3,
   eventTypes: [
     'VillageFounded',
     'BuildingUpgraded',
@@ -89,6 +89,7 @@ export const achievementsProjection: Projection = {
     'OfferWithdrawn',
     'TileOccupied',
     'TileConquered',
+    'ColonyFounded',
   ],
 
   async apply(event, tx) {
@@ -167,6 +168,9 @@ export const achievementsProjection: Projection = {
       }
 
       // Territoire : les événements des cases nomment le joueur qui s'y établit.
+      case 'ColonyFounded':
+        await bump(tx, village(), 'coloniesFounded', 1, at)
+        return
       case 'TileOccupied': {
         const { playerId, claimed } = event.data as { playerId: string; claimed: boolean }
         if (claimed) await bump(tx, playerId, 'tilesClaimed', 1, at)

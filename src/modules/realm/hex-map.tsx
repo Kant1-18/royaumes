@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from 'react'
-import type { MapVillage } from '@/modules/map/contracts'
+import type { MapColony, MapVillage } from '@/modules/map/contracts'
 import type { OwnedTile } from '@/modules/territory/contracts'
 import { motion } from '@/ui/motion'
 import {
@@ -16,13 +16,14 @@ import {
   type Campaign,
   coordinatesOf,
   EMBLEMS,
-  EXPEDITION_RANGE,
   type Expedition,
+  expeditionOrigin,
   type Hex,
   hexDistance,
   hexOf,
   isClaimable,
   MAP_SIZE,
+  type Settlement,
   type Terrain,
   terrainOf,
   tileIdOf,
@@ -141,19 +142,20 @@ const TerrainLayer = memo(function TerrainLayer({ glyphs }: { glyphs: boolean })
 })
 
 /**
- * Portée des expéditions : les cases à portée sont éclaircies, et leur contour est tracé
+ * Portée des expéditions, depuis le village et ses colonies : les cases à portée sont éclaircies, et leur contour est tracé
  * d'un trait pointillé.
  */
-const RangeLayer = memo(function RangeLayer({ home }: { home: Hex }) {
+const RangeLayer = memo(function RangeLayer({ settlements }: { settlements: Settlement[] }) {
   const { inRange, contour } = useMemo(() => {
-    const near = HEXES.filter((hex) => hexDistance(home, hex) <= EXPEDITION_RANGE)
+    const reaches = (hex: Hex) => expeditionOrigin(settlements, hex) !== null
+    const near = HEXES.filter(reaches)
     const edges: string[] = []
     for (const hex of near) {
       for (let i = 0; i < 6; i++) {
         // Le côté i fait face à la case voisine située dans la direction 60 × i degrés.
         const angle = (Math.PI / 3) * i
         const next = hexAt(hex.cx + Math.cos(angle) * SQ3, hex.cy + Math.sin(angle) * SQ3)
-        if (next && hexDistance(home, next) <= EXPEDITION_RANGE) continue
+        if (next && reaches(next)) continue
         const a = angle - Math.PI / 6
         const b = angle + Math.PI / 6
         edges.push(
@@ -162,7 +164,7 @@ const RangeLayer = memo(function RangeLayer({ home }: { home: Hex }) {
       }
     }
     return { inRange: near.filter(isClaimable), contour: edges.join('') }
-  }, [home])
+  }, [settlements])
   return (
     <g pointerEvents="none">
       {inRange.map((hex) => (
@@ -183,9 +185,9 @@ const RangeLayer = memo(function RangeLayer({ home }: { home: Hex }) {
 /** Fenêtre visible de la carte, maintenue sur la carte : on ne fait pas défiler que de la mer. */
 function clamp(v: { x: number; y: number; w: number }, ratio: number) {
   const w = Math.max(10, Math.min(WIDTH + 2, v.w))
-  const fit = (value: number, size: number, total: number) =>
+  const keep = (value: number, size: number, total: number) =>
     size >= total + 2 ? (total - size) / 2 : Math.max(-1, Math.min(total + 1 - size, value))
-  return { w, x: fit(v.x, w, WIDTH), y: fit(v.y, w * ratio, HEIGHT) }
+  return { w, x: keep(v.x, w, WIDTH), y: keep(v.y, w * ratio, HEIGHT) }
 }
 
 /** Position d'une armée entre deux points, selon l'avancement de son trajet. */
@@ -196,6 +198,9 @@ function along(from: { x: number; y: number }, to: { x: number; y: number }, p: 
 
 export interface HexMapProps {
   villages: MapVillage[]
+  colonies: MapColony[]
+  /** Village principal et colonies du joueur, d'où partent ses expéditions. */
+  settlements: Settlement[]
   tiles: OwnedTile[]
   campaigns: Campaign[]
   expeditions: Expedition[]
@@ -212,6 +217,8 @@ export interface HexMapProps {
  */
 export function HexMap({
   villages,
+  colonies,
+  settlements,
   tiles,
   campaigns,
   expeditions,
@@ -431,7 +438,7 @@ export function HexMap({
         </defs>
         <rect x={-50} y={-50} width={WIDTH + 100} height={HEIGHT + 100} fill="#5b8fb3" />
         <TerrainLayer glyphs={view.w < 46} />
-        <RangeLayer home={home} />
+        <RangeLayer settlements={settlements} />
 
         {/* Terres tenues, aux couleurs de la bannière de leur seigneur. */}
         <g pointerEvents="none">
@@ -513,13 +520,15 @@ export function HexMap({
             const hex = hexOf(expedition.tileId)
             if (!hex) return null
             const to = hexCenter(hex)
+            const origin = expedition.from ? hexOf(expedition.from) : null
+            const start = origin ? hexCenter(origin) : homeCenter
             const p = (now - expedition.at) / (expedition.arrivesAt - expedition.at)
-            const pos = along(homeCenter, to, p)
+            const pos = along(start, to, p)
             return (
               <g key={expedition.expeditionId}>
                 <line
-                  x1={homeCenter.x}
-                  y1={homeCenter.y}
+                  x1={start.x}
+                  y1={start.y}
                   x2={to.x}
                   y2={to.y}
                   stroke="#3a2614"
@@ -538,6 +547,40 @@ export function HexMap({
                 <Token x={pos.x} y={pos.y} color="#c98a1e">
                   🚩
                 </Token>
+              </g>
+            )
+          })}
+        </g>
+
+        {/* Colonies : plus petites que les villages, aux couleurs de leur fondateur. */}
+        <g pointerEvents="none">
+          {colonies.map((colony) => {
+            const hex = hexOf(colony.tileId)
+            const owner = villages.find((v) => v.playerId === colony.playerId)
+            if (!hex) return null
+            const c = hexCenter(hex)
+            const color = owner ? BANNER_COLORS[owner.banner] : '#777'
+            return (
+              <g key={colony.tileId} transform={`translate(${c.x} ${c.y})`}>
+                <use
+                  href="#hex"
+                  fill={color}
+                  stroke={colony.me ? '#fff' : '#3a2614'}
+                  strokeWidth="0.14"
+                  transform="scale(0.82)"
+                />
+                <text fontSize="0.75" textAnchor="middle" dominantBaseline="central">
+                  🏘️
+                </text>
+                <text
+                  className="map-name"
+                  y="1.45"
+                  fontSize="0.55"
+                  textAnchor="middle"
+                  paintOrder="stroke"
+                >
+                  {colony.name}
+                </text>
               </g>
             )
           })}

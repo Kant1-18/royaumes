@@ -113,6 +113,13 @@
       "when": 1796730353279,
       "tag": "0015_territoire_apparence",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1796734790106,
+      "tag": "0016_colonies",
+      "breakpoints": true
     }
   ]
 }

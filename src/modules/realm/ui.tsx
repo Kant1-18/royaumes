@@ -1,7 +1,7 @@
 'use client'
 import { hc } from 'hono/client'
 import Link from 'next/link'
-import { type CSSProperties, useCallback, useEffect, useRef, useState } from 'react'
+import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useInventory } from '@/modules/forge/ui'
 import type { MapVillage } from '@/modules/map/contracts'
 import { useWorldMap } from '@/modules/map/ui'
@@ -21,18 +21,24 @@ import {
   BUILDINGS,
   type Building,
   type Campaign,
+  COLONY_BUILDINGS,
+  COLONY_RANGE,
+  type ColonyBuilding,
+  type ColonyView,
   carryOf,
   coordinatesOf,
   type DomainError,
   defenseOf,
   EMBLEMS,
   EXPEDITION_RANGE,
+  expeditionOrigin,
   type Hex,
   headcount,
   hexDistance,
   hexOf,
   isClaimable,
   MAX_BATCH,
+  MAX_COLONIES,
   MAX_LEVEL,
   MOTTO_MAX,
   type RaidReport,
@@ -40,6 +46,7 @@ import {
   ROOF_COLORS,
   SEASONS,
   type Season,
+  type Settlement,
   type Stock,
   stockAt,
   terrainOf,
@@ -79,7 +86,12 @@ const ERRORS: Record<ApiError['code'], string> = {
   TARGET_NOT_FOUND: "Ce village n'existe plus.",
   INVALID_STYLE: 'Apparence invalide.',
   TILE_NOT_CLAIMABLE: 'Cette case ne peut pas être occupée.',
-  TILE_OUT_OF_RANGE: 'Cette case est trop loin de votre village.',
+  TILE_OUT_OF_RANGE: 'Cette case est trop loin de votre village et de vos colonies.',
+  TILE_NOT_HELD: 'Une colonie se fonde sur une case que vous tenez.',
+  TILE_ALREADY_SETTLED: 'Une colonie occupe déjà cette case.',
+  COLONY_LIMIT: 'Vous avez atteint le nombre maximal de colonies.',
+  COLONY_NOT_FOUND: "Cette colonie n'existe pas.",
+  COLONY_LEVEL_CAP: 'Améliorez d’abord ce bâtiment au village principal.',
 }
 
 /** Indique si le stock couvre un coût ; faux si le coût est absent (niveau maximal). */
@@ -187,6 +199,13 @@ export function VillageScreen({ userId }: { userId: string }) {
   async function upgrade(building: Building) {
     const res = await client.village.upgrade.$post({ json: { building } })
     handle(await res.json())
+  }
+  async function upgradeColony(colonyId: string, building: ColonyBuilding) {
+    const res = await client.village.colonies[':colonyId'].upgrade.$post({
+      param: { colonyId },
+      json: { building },
+    })
+    handle((await res.json()) as { view: VillageView } | { error: ApiError })
   }
   async function train(unit: Unit, count: number) {
     const res = await client.village.train.$post({ json: { unit, count } })
@@ -447,6 +466,8 @@ export function VillageScreen({ userId }: { userId: string }) {
         </AnimatePresence>
       </section>
 
+      <ColoniesPanel view={view} stock={stock} onUpgrade={upgradeColony} />
+
       <Barracks userId={userId} view={view} stock={stock} now={now} onTrain={train} />
     </>
   )
@@ -664,6 +685,160 @@ function StylePanel({
         </div>
       </div>
     </section>
+  )
+}
+
+/**
+ * Colonies du joueur : chacune bâtit les bâtiments de production du village principal,
+ * jusqu'à la moitié de leur niveau là-bas. Elles se fondent depuis la carte de guerre, sur
+ * une case tenue.
+ */
+function ColoniesPanel({
+  view,
+  stock,
+  onUpgrade,
+}: {
+  view: VillageView
+  stock: Stock
+  onUpgrade: (colonyId: string, building: ColonyBuilding) => void
+}) {
+  const settled = new Set(view.colonies.map((colony) => colony.tileId))
+  const free = view.tiles.filter((tile) => !settled.has(tile.tileId))
+  return (
+    <section className="panel" aria-label="Colonies">
+      <div className="screen-head" style={{ marginBottom: 12 }}>
+        <h2 style={{ margin: 0 }}>
+          🏘️ Colonies{' '}
+          <span className="badge">
+            {view.colonies.length} / {MAX_COLONIES}
+          </span>
+        </h2>
+        {view.nextColonyCost && (
+          <span className="costs">
+            <span className="muted">Prochaine colonie :</span>
+            {Object.entries(view.nextColonyCost).map(([r, n]) => (
+              <span key={r} className="cost" data-missing={stock[r as keyof Stock] < (n ?? 0)}>
+                <Entity kind={r} /> {n}
+              </span>
+            ))}
+          </span>
+        )}
+      </div>
+      {view.colonies.length === 0 && (
+        <p className="muted">
+          Une colonie se fonde sur une case que vous tenez. Elle produit en plus du village, et ses
+          expéditions portent plus loin sur la carte.
+        </p>
+      )}
+      {view.nextColonyCost && (
+        <p className="muted">
+          {free.length > 0 ? (
+            <>
+              {free.length} case{free.length > 1 ? 's' : ''} tenue{free.length > 1 ? 's' : ''} peu
+              {free.length > 1 ? 'vent' : 't'} accueillir une colonie :{' '}
+              <Link href="/war">choisissez-la sur la carte →</Link>
+            </>
+          ) : (
+            <>
+              Revendiquez d'abord une case depuis la <Link href="/war">carte de guerre</Link>.
+            </>
+          )}
+        </p>
+      )}
+      <div className="colonies">
+        {view.colonies.map((colony) => (
+          <ColonyCard key={colony.colonyId} colony={colony} stock={stock} onUpgrade={onUpgrade} />
+        ))}
+      </div>
+    </section>
+  )
+}
+
+/** Fiche d'une colonie : production, et bâtiments plafonnés par le village principal. */
+function ColonyCard({
+  colony,
+  stock,
+  onUpgrade,
+}: {
+  colony: ColonyView
+  stock: Stock
+  onUpgrade: (colonyId: string, building: ColonyBuilding) => void
+}) {
+  const at = hexOf(colony.tileId)
+  const rates = Object.entries(colony.ratesPerMinute).filter(([, n]) => n > 0)
+  return (
+    <motion.article
+      className="colony"
+      layout
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+    >
+      <header>
+        <div>
+          <strong>{colony.name}</strong>
+          <span className="muted">
+            {' '}
+            · {at ? TERRAIN_LABELS[terrainOf(at)] : 'Case'} {colony.tileId}
+          </span>
+        </div>
+        <span className="costs">
+          {rates.length === 0 ? (
+            <span className="muted">Aucune production</span>
+          ) : (
+            rates.map(([r, n]) => (
+              <span key={r} className="cost">
+                <Entity kind={r} /> +{n}/min
+              </span>
+            ))
+          )}
+        </span>
+      </header>
+      <ul className="colony-buildings">
+        {COLONY_BUILDINGS.map((building) => {
+          const level = colony.levels[building]
+          const cap = colony.caps[building]
+          const cost = colony.nextCosts[building]
+          return (
+            <li key={building}>
+              <span className="b-icon" aria-hidden="true">
+                {look(building).glyph}
+              </span>
+              <span className="colony-b-name">
+                {look(building).label}
+                <small className="muted">
+                  Niv. {level} / {cap}
+                </small>
+              </span>
+              <span className="costs">
+                {cost ? (
+                  Object.entries(cost).map(([r, n]) => (
+                    <span
+                      key={r}
+                      className="cost"
+                      data-missing={stock[r as keyof Stock] < (n ?? 0)}
+                    >
+                      <Entity kind={r} /> {n}
+                    </span>
+                  ))
+                ) : (
+                  <span className="muted" title="Améliorez ce bâtiment au village principal">
+                    Plafond atteint
+                  </span>
+                )}
+              </span>
+              <motion.button
+                type="button"
+                disabled={!canAfford(stock, cost)}
+                whileTap={{ scale: 0.94 }}
+                onClick={() => onUpgrade(colony.colonyId, building)}
+              >
+                {level === 0 ? 'Bâtir' : 'Améliorer'}
+              </motion.button>
+            </li>
+          )
+        })}
+      </ul>
+    </motion.article>
   )
 }
 
@@ -953,6 +1128,7 @@ export function WarScreen({ userId }: { userId: string }) {
   const [selected, setSelected] = useState<string | null>(null)
   const [units, setUnits] = useState<Army>(NO_UNITS)
   const [detail, setDetail] = useState<TileDetail | null>(null)
+  const [colonyName, setColonyName] = useState('')
   const { map, refresh: refreshMap } = useWorldMap()
   const { territory, refresh: refreshTerritory } = useTerritory()
 
@@ -978,7 +1154,22 @@ export function WarScreen({ userId }: { userId: string }) {
     return () => clearTimeout(timer)
   }, [arrived, refreshTerritory])
 
+  // Lieux d'où partent les expéditions : le village, puis chaque colonie, avec leur portée.
+  const colonyTiles = (view?.colonies ?? []).map((colony) => colony.tileId).join(',')
+  const settlements = useMemo<Settlement[]>(
+    () => [
+      { hex: coordinatesOf(userId), range: EXPEDITION_RANGE },
+      ...colonyTiles
+        .split(',')
+        .map((tileId) => hexOf(tileId))
+        .filter((at): at is Hex => at !== null)
+        .map((at) => ({ hex: at, range: COLONY_RANGE })),
+    ],
+    [userId, colonyTiles],
+  )
+
   const villages = map?.villages ?? []
+  const colonies = map?.colonies ?? []
   const tiles = territory?.tiles ?? []
   const others = villages.filter((village) => !village.me)
   const online = others.filter((village) => village.online).length
@@ -987,6 +1178,7 @@ export function WarScreen({ userId }: { userId: string }) {
   const hex = selected ? hexOf(selected) : null
   const village = hex ? villages.find((v) => v.x === hex.x && v.y === hex.y) : undefined
   const owned = tiles.find((tile) => tile.tileId === selected)
+  const colonyHere = colonies.find((colony) => colony.tileId === selected)
   const ownedGarrison = owned?.ownerId === userId ? owned.garrison : null
 
   // Composition de la garnison d'une case du joueur, demandée lorsqu'il la choisit.
@@ -1028,6 +1220,15 @@ export function WarScreen({ userId }: { userId: string }) {
       json: { tileId, units: capped(units, army) },
     })
     answer((await res.json()) as { view: VillageView } | { error: ApiError })
+  }
+
+  async function foundColony(tileId: string) {
+    const res = await client.village.colonies.$post({ json: { tileId, name: colonyName } })
+    const body = (await res.json()) as { view: VillageView } | { error: ApiError }
+    if (answer(body)) {
+      setColonyName('')
+      refreshMap()
+    }
   }
 
   async function recall(tileId: string) {
@@ -1150,11 +1351,14 @@ export function WarScreen({ userId }: { userId: string }) {
   function tilePanel(tileId: string, at: Hex) {
     const terrain = terrainOf(at)
     const claimable = isClaimable(at)
-    const distance = hexDistance(home, at)
-    const inRange = distance <= EXPEDITION_RANGE
+    const origin = expeditionOrigin(settlements, at)
+    const distance = Math.min(...settlements.map((place) => hexDistance(place.hex, at)))
+    const inRange = origin !== null && !colonyHere
     const yields = Object.entries(yieldOf(at))
     const isMine = owned?.ownerId === userId
-    const travel = sent > 0 ? travelBetweenMs(sending, home, at) : null
+    const travel = sent > 0 ? travelBetweenMs(sending, origin ?? home, at) : null
+    const colonyCost = view?.nextColonyCost ?? null
+    const stock = view ? stockAt(view, now) : null
     const action = !owned
       ? '🚩 Revendiquer la case'
       : isMine
@@ -1181,9 +1385,20 @@ export function WarScreen({ userId }: { userId: string }) {
           )}
         </div>
         <p className="muted">
-          À {distance} case{distance > 1 ? 's' : ''} de votre village
-          {claimable && !inRange && ` · hors de portée (${EXPEDITION_RANGE} cases au plus)`}
+          À {distance} case{distance > 1 ? 's' : ''} de{' '}
+          {settlements.length > 1 ? 'votre village ou de vos colonies' : 'votre village'}
+          {claimable &&
+            !origin &&
+            ` · hors de portée (${EXPEDITION_RANGE} cases du village, ${COLONY_RANGE} d'une colonie)`}
         </p>
+        {colonyHere && (
+          <p className="tile-owner">
+            🏘️ Colonie {colonyHere.name}
+            {colonyHere.me
+              ? ''
+              : ` · ${villages.find((v) => v.playerId === colonyHere.playerId)?.name ?? ''}`}
+          </p>
+        )}
         {owned ? (
           <p className="tile-owner">
             <i style={{ background: bannerOf(owned.ownerId) }} />
@@ -1229,6 +1444,51 @@ export function WarScreen({ userId }: { userId: string }) {
             </motion.button>
           </>
         )}
+        {isMine && !colonyHere && (
+          <div className="found-colony">
+            <h3>🏘️ Fonder une colonie</h3>
+            <p className="muted">
+              Ses bâtiments produisent en plus du village, jusqu'à la moitié de leur niveau au
+              village principal, et ses expéditions portent à {COLONY_RANGE} cases.
+            </p>
+            {colonyCost ? (
+              <>
+                <div className="costs">
+                  {Object.entries(colonyCost).map(([r, n]) => (
+                    <span
+                      key={r}
+                      className="cost"
+                      data-missing={!!stock && stock[r as keyof Stock] < (n ?? 0)}
+                    >
+                      <Entity kind={r} /> {n}
+                    </span>
+                  ))}
+                </div>
+                <div className="row">
+                  <input
+                    aria-label="Nom de la colonie"
+                    placeholder="Nom de la colonie"
+                    value={colonyName}
+                    minLength={2}
+                    maxLength={30}
+                    onChange={(e) => setColonyName(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    disabled={
+                      colonyName.trim().length < 2 || !stock || !canAfford(stock, colonyCost)
+                    }
+                    onClick={() => foundColony(tileId)}
+                  >
+                    Fonder
+                  </button>
+                </div>
+              </>
+            ) : (
+              <p className="muted">Vous avez fondé le nombre maximal de colonies.</p>
+            )}
+          </div>
+        )}
         {isMine && (
           <button type="button" className="ghost" onClick={() => recall(tileId)}>
             ↩ Rappeler la garnison
@@ -1249,6 +1509,8 @@ export function WarScreen({ userId }: { userId: string }) {
       <div className="war">
         <HexMap
           villages={villages}
+          colonies={colonies}
+          settlements={settlements}
           tiles={tiles}
           campaigns={view.campaigns}
           expeditions={view.expeditions}
@@ -1278,8 +1540,8 @@ export function WarScreen({ userId }: { userId: string }) {
                   <span className="eyebrow">Votre village</span>
                   <h2>{village.name}</h2>
                   <p className="muted">
-                    Les cases éclaircies autour de lui sont à portée d'expédition (
-                    {EXPEDITION_RANGE} cases).
+                    Les cases éclaircies sont à portée d'expédition : {EXPEDITION_RANGE} cases
+                    autour du village, {COLONY_RANGE} autour de chaque colonie.
                   </p>
                 </>
               ) : selected && hex ? (

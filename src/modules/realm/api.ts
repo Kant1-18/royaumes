@@ -5,11 +5,13 @@ import type { VillageService } from './application/village-service'
 import {
   CustomizeVillageInput,
   type DomainError,
+  FoundColonyInput,
   FoundVillageInput,
   LaunchRaidInput,
   SendExpeditionInput,
   TrainUnitsInput,
   UpgradeBuildingInput,
+  UpgradeColonyInput,
 } from './contracts'
 
 /** Code HTTP associé à chaque erreur métier. */
@@ -27,6 +29,11 @@ const STATUS: Record<DomainError['code'], 404 | 409 | 422> = {
   INVALID_STYLE: 422,
   TILE_NOT_CLAIMABLE: 422,
   TILE_OUT_OF_RANGE: 422,
+  TILE_NOT_HELD: 422,
+  TILE_ALREADY_SETTLED: 409,
+  COLONY_LIMIT: 409,
+  COLONY_NOT_FOUND: 404,
+  COLONY_LEVEL_CAP: 409,
 }
 
 /**
@@ -79,6 +86,30 @@ export function createRealmApi(service: VillageService, dispatch?: () => Promise
         const result = await service.execute(c.var.userId, {
           type: 'CustomizeVillage',
           style: c.req.valid('json'),
+        })
+        return result.ok
+          ? c.json({ view: result.view })
+          : c.json({ error: result.error }, STATUS[result.error.code])
+      })
+
+      .post('/village/colonies', validateJson(FoundColonyInput), async (c) => {
+        const { tileId, name } = c.req.valid('json')
+        const result = await service.execute(c.var.userId, {
+          type: 'FoundColony',
+          colonyId: crypto.randomUUID(),
+          tileId,
+          name,
+        })
+        return result.ok
+          ? c.json({ view: result.view }, 201)
+          : c.json({ error: result.error }, STATUS[result.error.code])
+      })
+
+      .post('/village/colonies/:colonyId/upgrade', validateJson(UpgradeColonyInput), async (c) => {
+        const result = await service.execute(c.var.userId, {
+          type: 'UpgradeColony',
+          colonyId: c.req.param('colonyId'),
+          building: c.req.valid('json').building,
         })
         return result.ok
           ? c.json({ view: result.view })

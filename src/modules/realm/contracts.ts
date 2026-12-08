@@ -7,6 +7,7 @@ import { z } from 'zod'
 import {
   BANNER_COLORS,
   BUILDINGS,
+  COLONY_BUILDINGS,
   EMBLEMS,
   MAX_BATCH,
   MOTTO_MAX,
@@ -21,6 +22,7 @@ export type {
   Army,
   BannerColor,
   Building,
+  ColonyBuilding,
   Emblem,
   Equipment,
   Resource,
@@ -34,10 +36,13 @@ export {
   BANNER_COLORS,
   BUILDINGS,
   CATALOG,
+  COLONY_BUILDINGS,
+  COLONY_LEVEL_RATIO,
   DEFAULT_STYLE,
   EMBLEMS,
   MAP_SIZE,
   MAX_BATCH,
+  MAX_COLONIES,
   MAX_LEVEL,
   MOTTO_MAX,
   RESOURCES,
@@ -51,6 +56,7 @@ export {
 } from './domain/catalog'
 export type {
   Campaign,
+  ColonyView,
   DomainError,
   EquipmentOrder,
   EquipmentRefusal,
@@ -73,9 +79,11 @@ export {
   travelBetweenMs,
   travelMs,
 } from './domain/war'
-export type { Hex, Terrain } from './domain/world'
+export type { Hex, Settlement, Terrain } from './domain/world'
 export {
+  COLONY_RANGE,
   EXPEDITION_RANGE,
+  expeditionOrigin,
   hexDistance,
   hexOf,
   IMPASSABLE,
@@ -136,6 +144,17 @@ export const CustomizeVillageInput = z.object({
 export const SendExpeditionInput = z.object({
   tileId: z.string().regex(/^\d{1,3}-\d{1,3}$/),
   units: ArmyInput,
+})
+
+/** Corps attendu pour fonder une colonie sur une case tenue. */
+export const FoundColonyInput = z.object({
+  tileId: z.string().regex(/^\d{1,3}-\d{1,3}$/),
+  name: FoundVillageInput.shape.name,
+})
+
+/** Corps attendu pour améliorer un bâtiment de colonie. */
+export const UpgradeColonyInput = z.object({
+  building: z.enum(COLONY_BUILDINGS),
 })
 
 /** Préfixe commun aux noms des flux, et des canaux, de tous les villages. */
