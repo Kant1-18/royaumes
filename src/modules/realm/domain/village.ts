@@ -13,6 +13,7 @@ import {
   CATALOG,
   COST_EXPONENT,
   COST_GROWTH,
+  type Equipment,
   type Levels,
   MAX_BATCH,
   MAX_LEVEL,
@@ -23,6 +24,7 @@ import {
   STARTING_STOCK,
   type Stock,
   UNIT_CATALOG,
+  UNITS,
   type Unit,
 } from './catalog'
 import { addUnits, fight, headcount, missingUnits, NO_ARMY, travelMs } from './war'
@@ -58,7 +60,38 @@ export interface VillageState {
   raids: Record<string, true>
   /** Derniers rapports de bataille, du plus récent au plus ancien. */
   reports: RaidReport[]
+  /**
+   * Lots d'unités d'élite payés, en attente de leur équipement : la Forge doit d'abord
+   * retirer de l'inventaire du joueur les objets forgés qui les équipent.
+   */
+  equipping: Record<string, EquipmentOrder>
+  /** Derniers lots refusés faute d'objets forgés, du plus récent au plus ancien. */
+  refusals: EquipmentRefusal[]
 }
+
+/** Lot d'unités d'élite payé, qui attend ses objets forgés pour entrer à la caserne. */
+export interface EquipmentOrder {
+  batchId: string
+  unit: Unit
+  count: number
+  /** Ressources payées, rendues si la Forge ne peut pas fournir les objets. */
+  cost: Partial<Stock>
+  equipment: Equipment
+  at: number
+}
+
+/** Lot refusé : l'inventaire de la Forge ne contenait pas assez d'objets. */
+export interface EquipmentRefusal {
+  unit: Unit
+  count: number
+  equipment: Equipment
+  /** Nombre d'objets manquants. */
+  missing: number
+  at: number
+}
+
+/** Nombre de refus d'équipement conservés. */
+const REFUSALS_KEPT = 3
 
 /** Lot d'unités à la caserne : il rejoint l'armée à l'instant readyAt. */
 export interface TrainingBatch {
@@ -121,6 +154,8 @@ export const initialState: VillageState = {
   campaigns: {},
   raids: {},
   reports: [],
+  equipping: {},
+  refusals: [],
 }
 
 // ---------------------------------------------------------------------------
@@ -150,8 +185,30 @@ export type VillageEvent =
   // Armée : le coût est payé au lancement, les unités rejoignent l'armée à readyAt.
   | {
       type: 'UnitsTrainingStarted'
-      data: { unit: Unit; count: number; cost: Partial<Stock>; readyAt: number; at: number }
+      data: {
+        unit: Unit
+        count: number
+        cost: Partial<Stock>
+        readyAt: number
+        at: number
+        /** Lot d'unités d'élite dont l'équipement a été fourni ; absent pour une unité simple. */
+        batchId?: string
+      }
     }
+  // Unités d'élite : le coût est payé à la demande, puis la Forge retire les objets forgés
+  // de l'inventaire du joueur. Le lot entre alors à la caserne, ou le coût est rendu.
+  | {
+      type: 'EquipmentRequested'
+      data: {
+        batchId: string
+        unit: Unit
+        count: number
+        cost: Partial<Stock>
+        equipment: Equipment
+        at: number
+      }
+    }
+  | { type: 'EquipmentRefused'; data: { batchId: string; missing: number; at: number } }
   // Guerre : chaque attaque est enregistrée dans le flux de l'attaquant (départ, retour) et
   // dans celui du défenseur (bataille). Les deux villages communiquent par la boîte d'envoi.
   | {
@@ -203,7 +260,20 @@ export type VillageEvent =
 export type VillageCommand =
   | { type: 'FoundVillage'; name: string }
   | { type: 'UpgradeBuilding'; building: Building }
-  | { type: 'TrainUnits'; unit: Unit; count: number }
+  | {
+      type: 'TrainUnits'
+      unit: Unit
+      count: number
+      /** Identifiant du lot, choisi par le service : il désigne la demande d'équipement. */
+      batchId?: string
+    }
+  | {
+      type: 'RecordEquipment'
+      batchId: string
+      /** Réponse de la Forge : objets retirés de l'inventaire, ou refus. */
+      outcome: 'withdrawn' | 'refused'
+      missing?: number
+    }
   | {
       type: 'LaunchRaid'
       raidId: string
@@ -367,11 +437,45 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
 
     case 'UnitsTrainingStarted': {
       const current = accrue(state, event.data.at)
-      const { unit, count, readyAt } = event.data
+      const { unit, count, readyAt, batchId } = event.data
+      const equipping = { ...current.equipping }
+      if (batchId) delete equipping[batchId]
       return {
         ...current,
         stock: addTo(current.stock, event.data.cost, -1),
         training: [...current.training, { unit, count, readyAt }],
+        equipping,
+      }
+    }
+
+    case 'EquipmentRequested': {
+      const current = accrue(state, event.data.at)
+      const { data } = event
+      return {
+        ...current,
+        stock: addTo(current.stock, data.cost, -1),
+        equipping: { ...current.equipping, [data.batchId]: { ...data } },
+      }
+    }
+
+    case 'EquipmentRefused': {
+      const current = accrue(state, event.data.at)
+      const { [event.data.batchId]: order, ...equipping } = current.equipping
+      if (!order) return current
+      return {
+        ...current,
+        stock: addTo(current.stock, order.cost, 1),
+        equipping,
+        refusals: [
+          {
+            unit: order.unit,
+            count: order.count,
+            equipment: order.equipment,
+            missing: event.data.missing,
+            at: event.data.at,
+          },
+          ...current.refusals,
+        ].slice(0, REFUSALS_KEPT),
       }
     }
 
@@ -475,6 +579,15 @@ export function unitTrainingMs(unit: Unit, barracks: number) {
   return Math.round(UNIT_CATALOG[unit].trainMs / (1 + BARRACKS_SPEEDUP * Math.max(0, barracks - 1)))
 }
 
+/**
+ * Fin d'entraînement d'un nouveau lot : la caserne entraîne un lot après l'autre, le
+ * nouveau commence donc à la fin de la file.
+ */
+function readyAtFor(state: VillageState, unit: Unit, count: number, now: number) {
+  const start = Math.max(now, state.training.at(-1)?.readyAt ?? now)
+  return start + count * unitTrainingMs(unit, state.levels.barracks)
+}
+
 /** Quantités manquantes pour payer un coût ; objet vide si le stock suffit. */
 function missingFor(stock: Stock, cost: Partial<Stock>): Partial<Stock> {
   const missing: Partial<Stock> = {}
@@ -558,12 +671,59 @@ export function decide(state: VillageState, command: VillageCommand, now: number
       if (Object.keys(missing).length > 0) {
         return { ok: false, error: { code: 'INSUFFICIENT_RESOURCES', missing } }
       }
-      // La caserne entraîne un lot après l'autre : le nouveau lot commence à la fin de la file.
-      const start = Math.max(now, current.training.at(-1)?.readyAt ?? now)
-      const readyAt = start + count * unitTrainingMs(unit, state.levels.barracks)
+      // Une unité d'élite attend d'abord ses objets forgés : la Forge les retirera de
+      // l'inventaire du joueur, et le lot n'entrera à la caserne qu'à sa réponse.
+      const { equipment } = UNIT_CATALOG[unit]
+      if (equipment) {
+        const batchId = command.batchId ?? `batch-${now}`
+        return {
+          ok: true,
+          events: [
+            {
+              type: 'EquipmentRequested',
+              data: { batchId, unit, count, cost, equipment, at: now },
+            },
+          ],
+        }
+      }
+      const readyAt = readyAtFor(current, unit, count, now)
       return {
         ok: true,
         events: [{ type: 'UnitsTrainingStarted', data: { unit, count, cost, readyAt, at: now } }],
+      }
+    }
+
+    case 'RecordEquipment': {
+      // Une réponse déjà enregistrée, ou étrangère au village, ne produit rien.
+      const order = state.equipping[command.batchId]
+      if (!order) return { ok: true, events: [] }
+      if (command.outcome === 'refused') {
+        const missing = command.missing ?? order.count
+        return {
+          ok: true,
+          events: [
+            { type: 'EquipmentRefused', data: { batchId: order.batchId, missing, at: now } },
+          ],
+        }
+      }
+      // Équipé, le lot entre dans la file de la caserne ; son coût a déjà été payé.
+      const current = accrue(state, now)
+      const readyAt = readyAtFor(current, order.unit, order.count, now)
+      return {
+        ok: true,
+        events: [
+          {
+            type: 'UnitsTrainingStarted',
+            data: {
+              unit: order.unit,
+              count: order.count,
+              cost: {},
+              readyAt,
+              at: now,
+              batchId: order.batchId,
+            },
+          },
+        ],
       }
     }
 
@@ -672,6 +832,9 @@ export interface VillageView {
   /** Attaques en cours, de la plus ancienne à la plus récente. */
   campaigns: Campaign[]
   reports: RaidReport[]
+  /** Lots d'élite qui attendent leurs objets forgés, du plus ancien au plus récent. */
+  equipping: EquipmentOrder[]
+  refusals: EquipmentRefusal[]
   /** Instant auquel la vue a été calculée. */
   asOf: number
 }
@@ -691,13 +854,13 @@ export function toView(state: VillageState, now: number): VillageView {
     nextCosts,
     army: current.army,
     training: current.training,
-    trainingMs: {
-      soldier: unitTrainingMs('soldier', current.levels.barracks),
-      archer: unitTrainingMs('archer', current.levels.barracks),
-      knight: unitTrainingMs('knight', current.levels.barracks),
-    },
+    trainingMs: Object.fromEntries(
+      UNITS.map((unit) => [unit, unitTrainingMs(unit, current.levels.barracks)]),
+    ) as Record<Unit, number>,
     campaigns: Object.values(current.campaigns).sort((a, b) => a.at - b.at),
     reports: current.reports,
+    equipping: Object.values(current.equipping).sort((a, b) => a.at - b.at),
+    refusals: current.refusals,
     asOf: now,
   }
 }

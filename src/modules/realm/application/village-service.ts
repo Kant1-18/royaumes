@@ -1,12 +1,14 @@
+import { FORGE_TOPICS, type ItemTransferRequest } from '@/modules/forge/contracts'
 import { withOptimisticRetry } from '@/platform/event-store/retry'
 import type { NewMessage } from '@/platform/outbox/outbox'
 import {
+  equipmentTransferId,
   type RaidRequest,
   type RaidReturnRequest,
   REALM_TOPICS,
   type TransferResult,
 } from '../contracts'
-import type { Army } from '../domain/catalog'
+import type { Army, Unit } from '../domain/catalog'
 import {
   type DomainError,
   decide,
@@ -189,13 +191,63 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
     })
   }
 
+  /**
+   * Entraîne un lot d'unités. Pour une unité d'élite, le retrait de ses objets forgés est
+   * demandé à la Forge par un message, enregistré avec le paiement du lot : la Forge répond
+   * au sujet equipmentResult, et le lot entre alors à la caserne, ou son coût est rendu.
+   */
+  function train(userId: string, unit: Unit, count: number) {
+    return withOptimisticRetry(async (): Promise<CommandResult> => {
+      const { state, version } = await repo.load(userId)
+      const now = clock()
+      const command = { type: 'TrainUnits', unit, count, batchId: crypto.randomUUID() } as const
+      const decision = decide(state, command, now)
+      if (!decision.ok) return decision
+      const messages: NewMessage[] = []
+      for (const event of decision.events) {
+        if (event.type !== 'EquipmentRequested') continue
+        const payload: ItemTransferRequest = {
+          transferId: equipmentTransferId(userId, event.data.batchId),
+          playerId: userId,
+          items: { [event.data.equipment]: event.data.count },
+          replyTo: REALM_TOPICS.equipmentResult,
+        }
+        messages.push({ topic: FORGE_TOPICS.withdrawItems, payload })
+      }
+      await repo.save(userId, version, decision.events, messages)
+      const updated = await repo.load(userId)
+      return { ok: true, view: toView(updated.state, now) }
+    })
+  }
+
+  /** Enregistre la réponse de la Forge à la demande d'équipement d'un lot. */
+  function equip(
+    userId: string,
+    batchId: string,
+    outcome: 'withdrawn' | 'refused',
+    missing?: number,
+  ) {
+    return withOptimisticRetry(async () => {
+      const { state, version } = await repo.load(userId)
+      const decision = decide(
+        state,
+        { type: 'RecordEquipment', batchId, outcome, missing },
+        clock(),
+      )
+      if (!decision.ok) {
+        throw new Error(`Équipement ${batchId} impossible : ${decision.error.code}`)
+      }
+      await repo.save(userId, version, decision.events)
+    })
+  }
+
   /** Renvoie la vue du village d'un joueur, ou null s'il n'en a pas encore fondé. */
   async function getView(userId: string): Promise<VillageView | null> {
     const { state } = await repo.load(userId)
     return state.founded ? toView(state, clock()) : null
   }
 
-  return { execute, transfer, launchRaid, defend, returnRaid, getView }
+  return { execute, transfer, train, equip, launchRaid, defend, returnRaid, getView }
 }
 
 /** Type du service, déduit de sa fabrique : utilisé par l'API du module. */

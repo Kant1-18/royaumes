@@ -61,10 +61,13 @@ export function createRealmApi(service: VillageService, dispatch?: () => Promise
 
       .post('/village/train', validateJson(TrainUnitsInput), async (c) => {
         const { unit, count } = c.req.valid('json')
-        const result = await service.execute(c.var.userId, { type: 'TrainUnits', unit, count })
-        return result.ok
-          ? c.json({ view: result.view })
-          : c.json({ error: result.error }, STATUS[result.error.code])
+        const result = await service.train(c.var.userId, unit, count)
+        if (!result.ok) return c.json({ error: result.error }, STATUS[result.error.code])
+        // Un lot d'élite attend ses objets forgés : la distribution des messages porte la
+        // demande à la Forge, puis sa réponse au Village, et la vue renvoyée en tient compte.
+        if (!dispatch) return c.json({ view: result.view })
+        await dispatch()
+        return c.json({ view: (await service.getView(c.var.userId)) ?? result.view })
       })
 
       .post('/village/raids', validateJson(LaunchRaidInput), async (c) => {

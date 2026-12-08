@@ -11,16 +11,19 @@ import {
   MIN_TRAVEL_MS,
   RESOURCES,
   type Resource,
+  SAPPER_WALL_LEVELS,
   type Stock,
   UNIT_CATALOG,
   UNITS,
   type Unit,
   WALL_BONUS,
   WALL_DEFENSE,
+  WARLORD_AURA,
+  WARLORD_MAX,
 } from './catalog'
 
 /** Armée vide. */
-export const NO_ARMY: Army = { soldier: 0, archer: 0, knight: 0 }
+export const NO_ARMY = Object.fromEntries(UNITS.map((unit) => [unit, 0])) as Army
 
 /** Nombre total d'unités d'une armée. */
 export const headcount = (army: Partial<Army>) =>
@@ -29,7 +32,9 @@ export const headcount = (army: Partial<Army>) =>
 /** Ajoute (sign = 1) ou retire (sign = -1) des unités ; renvoie une nouvelle armée. */
 export function addUnits(army: Army, units: Partial<Army>, sign: 1 | -1 = 1): Army {
   const result = { ...army }
-  for (const unit of UNITS) result[unit] = Math.max(0, result[unit] + sign * (units[unit] ?? 0))
+  for (const unit of UNITS) {
+    result[unit] = Math.max(0, (result[unit] ?? 0) + sign * (units[unit] ?? 0))
+  }
   return result
 }
 
@@ -65,16 +70,28 @@ export function travelMs(units: Partial<Army>, from: string, to: string) {
   return Math.max(MIN_TRAVEL_MS, Math.round(distanceBetween(from, to) * slowest))
 }
 
-/** Puissance d'attaque d'une armée. */
-export const attackOf = (army: Partial<Army>) =>
-  UNITS.reduce((total, unit) => total + (army[unit] ?? 0) * UNIT_CATALOG[unit].attack, 0)
+/** Bonus des seigneurs de guerre d'une armée : une part, ajoutée à 1. */
+export const auraOf = (army: Partial<Army>) =>
+  WARLORD_AURA * Math.min(WARLORD_MAX, army.warlord ?? 0)
 
-/** Puissance de défense d'un village : ses unités, renforcées par le rempart, et la milice. */
+/** Puissance d'attaque d'une armée, renforcée par ses seigneurs de guerre. */
+export const attackOf = (army: Partial<Army>) =>
+  UNITS.reduce((total, unit) => total + (army[unit] ?? 0) * UNIT_CATALOG[unit].attack, 0) *
+  (1 + auraOf(army))
+
+/**
+ * Puissance de défense d'un village : ses unités, renforcées par le rempart et par ses
+ * seigneurs de guerre, puis la milice et le rempart lui-même.
+ */
 export const defenseOf = (army: Partial<Army>, wall: number) =>
   UNITS.reduce((total, unit) => total + (army[unit] ?? 0) * UNIT_CATALOG[unit].defense, 0) *
-    (1 + WALL_BONUS * wall) +
+    (1 + WALL_BONUS * wall + auraOf(army)) +
   MILITIA_DEFENSE +
   WALL_DEFENSE * wall
+
+/** Niveau du rempart qui résiste à une armée : ses sapeurs en annulent une partie. */
+export const effectiveWall = (attackers: Partial<Army>, wall: number) =>
+  Math.max(0, wall - SAPPER_WALL_LEVELS * (attackers.sapper ?? 0))
 
 /** Charge totale qu'une armée peut emporter. */
 export const carryOf = (army: Partial<Army>) =>
@@ -109,7 +126,7 @@ export function fight(
   stock: Stock,
 ): BattleOutcome {
   const attack = attackOf(attackers)
-  const defense = defenseOf(defenders, wall)
+  const defense = defenseOf(defenders, effectiveWall(attackers, wall))
   const victory = attack > defense
   const ratio = victory ? defense / attack : attack / defense
   // Le vaincu perd toutes ses unités ; le vainqueur une part d'autant plus grande que la
@@ -142,7 +159,7 @@ export function fight(
 export function missingUnits(available: Army, wanted: Partial<Army>): Partial<Army> {
   const missing: Partial<Army> = {}
   for (const unit of UNITS) {
-    const lack = (wanted[unit] ?? 0) - available[unit]
+    const lack = (wanted[unit] ?? 0) - (available[unit] ?? 0)
     if (lack > 0) missing[unit as Unit] = lack
   }
   return missing

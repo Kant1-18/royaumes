@@ -82,17 +82,35 @@ export const STARTING_LEVELS: Levels = {
 // Armée
 // ---------------------------------------------------------------------------
 
-/** Unités que la caserne sait entraîner. */
-export const UNITS = ['soldier', 'archer', 'knight'] as const
+/** Unités que la caserne sait entraîner, de la plus modeste à la plus prestigieuse. */
+export const UNITS = [
+  'soldier',
+  'spearman',
+  'archer',
+  'berserker',
+  'knight',
+  'guardian',
+  'sapper',
+  'champion',
+  'warlord',
+] as const
 export type Unit = (typeof UNITS)[number]
 
 /** Nombre d'unités de chaque sorte. */
 export type Army = Record<Unit, number>
 
 /**
+ * Objets forgés qui équipent les unités d'élite. Ce sont les recettes de la Forge : le
+ * Village ne connaît que leur nom, et en demande le retrait à la Forge par un message.
+ */
+export const EQUIPMENT = ['axe', 'pickaxe', 'shield', 'sword', 'crown'] as const
+export type Equipment = (typeof EQUIPMENT)[number]
+
+/**
  * Caractéristiques de chaque unité : coût, durée d'entraînement d'une unité à la caserne
  * de niveau 1, attaque, défense, charge emportée au pillage, durée de marche par case de la
- * carte, et niveau de caserne requis.
+ * carte, niveau de caserne requis et, pour une unité d'élite, l'objet forgé qui l'équipe
+ * (un objet par unité, consommé à l'entraînement).
  */
 export const UNIT_CATALOG: Record<
   Unit,
@@ -104,6 +122,7 @@ export const UNIT_CATALOG: Record<
     carry: number
     msPerTile: number
     barracks: number
+    equipment: Equipment | null
   }
 > = {
   soldier: {
@@ -114,6 +133,17 @@ export const UNIT_CATALOG: Record<
     carry: 15,
     msPerTile: 6_000,
     barracks: 1,
+    equipment: null,
+  },
+  spearman: {
+    cost: { food: 15, wood: 25 },
+    trainMs: 18_000,
+    attack: 5,
+    defense: 18,
+    carry: 5,
+    msPerTile: 6_500,
+    barracks: 2,
+    equipment: null,
   },
   archer: {
     cost: { food: 25, wood: 25, iron: 5 },
@@ -123,6 +153,17 @@ export const UNIT_CATALOG: Record<
     carry: 10,
     msPerTile: 6_000,
     barracks: 3,
+    equipment: null,
+  },
+  berserker: {
+    cost: { food: 30, iron: 10 },
+    trainMs: 30_000,
+    attack: 24,
+    defense: 4,
+    carry: 10,
+    msPerTile: 5_000,
+    barracks: 4,
+    equipment: 'axe',
   },
   knight: {
     cost: { food: 40, iron: 25, gold: 15 },
@@ -132,8 +173,59 @@ export const UNIT_CATALOG: Record<
     carry: 40,
     msPerTile: 3_000,
     barracks: 6,
+    equipment: null,
+  },
+  guardian: {
+    cost: { food: 35, iron: 20 },
+    trainMs: 45_000,
+    attack: 8,
+    defense: 45,
+    carry: 5,
+    msPerTile: 7_000,
+    barracks: 5,
+    equipment: 'shield',
+  },
+  sapper: {
+    cost: { food: 25, wood: 20, iron: 10 },
+    trainMs: 40_000,
+    attack: 6,
+    defense: 6,
+    carry: 30,
+    msPerTile: 7_000,
+    barracks: 5,
+    equipment: 'pickaxe',
+  },
+  champion: {
+    cost: { food: 50, iron: 30, gold: 20 },
+    trainMs: 75_000,
+    attack: 55,
+    defense: 35,
+    carry: 30,
+    msPerTile: 4_000,
+    barracks: 8,
+    equipment: 'sword',
+  },
+  warlord: {
+    cost: { food: 200, iron: 100, gold: 200 },
+    trainMs: 300_000,
+    attack: 40,
+    defense: 40,
+    carry: 0,
+    msPerTile: 4_000,
+    barracks: 10,
+    equipment: 'crown',
   },
 }
+
+/**
+ * Seigneur de guerre : chacun renforce de WARLORD_AURA l'attaque de l'armée qu'il mène, et la
+ * défense du village où il se trouve ; au plus WARLORD_MAX d'entre eux comptent.
+ */
+export const WARLORD_AURA = 0.1
+export const WARLORD_MAX = 3
+
+/** Sapeur : chacun annule un niveau du rempart du village attaqué. */
+export const SAPPER_WALL_LEVELS = 1
 
 /** Nombre maximal d'unités entraînées par une même commande. */
 export const MAX_BATCH = 500

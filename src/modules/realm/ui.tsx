@@ -2,6 +2,7 @@
 import { hc } from 'hono/client'
 import Link from 'next/link'
 import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useInventory } from '@/modules/forge/ui'
 import type { MapVillage } from '@/modules/map/contracts'
 import { useWorldMap } from '@/modules/map/ui'
 import { useChannel } from '@/platform/realtime/use-channel'
@@ -35,6 +36,8 @@ import {
   type Unit,
   type VillageView,
   villageChannel,
+  WARLORD_AURA,
+  WARLORD_MAX,
 } from './contracts'
 
 /** Client HTTP typé, déduit de la sous-application Hono du module. */
@@ -78,9 +81,18 @@ const DESCRIPTIONS: Record<Building, string> = {
 /** Rôle de chaque unité, rappelé sur sa fiche. */
 const UNIT_DESCRIPTIONS: Record<Unit, string> = {
   soldier: 'Robuste en défense, bon marché',
+  spearman: 'Mur de piques : la défense la moins chère',
   archer: "Puissant à l'attaque, fragile",
+  berserker: 'Frappe très fort, ne pare rien',
   knight: 'Rapide, fort et grand pilleur',
+  guardian: 'Inébranlable derrière son bouclier',
+  sapper: 'Chaque sapeur abat un niveau du rempart adverse',
+  champion: "L'élite de l'armée, en attaque comme en défense",
+  warlord: `+${Math.round(WARLORD_AURA * 100)} % à son armée (${WARLORD_MAX} au plus)`,
 }
+
+/** Quantité nulle de chaque sorte d'unités. */
+const unitsOf = (n: number) => Object.fromEntries(UNITS.map((unit) => [unit, n])) as Army
 
 /** Village vierge, montré avant la fondation. */
 const EMPTY_LEVELS = Object.fromEntries(BUILDINGS.map((b) => [b, 0])) as Record<Building, number>
@@ -377,7 +389,7 @@ export function VillageScreen({ userId }: { userId: string }) {
         </AnimatePresence>
       </section>
 
-      <Barracks view={view} stock={stock} now={now} onTrain={train} />
+      <Barracks userId={userId} view={view} stock={stock} now={now} onTrain={train} />
     </>
   )
 }
@@ -407,11 +419,13 @@ function useCampaignRefresh(
 
 /** Caserne : armée du village, file d'entraînement et recrutement. */
 function Barracks({
+  userId,
   view,
   stock,
   now,
   onTrain,
 }: {
+  userId: string
   view: VillageView
   stock: Stock
   now: number
@@ -420,7 +434,14 @@ function Barracks({
   const army = armyAt(view, now)
   const queue = view.training.filter((batch) => batch.readyAt > now)
   const barracks = view.levels.barracks
-  const [counts, setCounts] = useState<Record<Unit, number>>({ soldier: 5, archer: 5, knight: 2 })
+  const [counts, setCounts] = useState<Record<Unit, number>>(() => ({
+    ...unitsOf(5),
+    knight: 2,
+    champion: 2,
+    warlord: 1,
+  }))
+  // Objets forgés de l'atelier : ils équipent les unités d'élite.
+  const { inventory } = useInventory(userId)
 
   return (
     <section className="panel" aria-label="Caserne">
@@ -429,7 +450,7 @@ function Barracks({
           <Entity kind="barracks" /> Caserne
         </h2>
         <span className="row">
-          {UNITS.map((unit) => (
+          {UNITS.filter((unit) => army[unit] > 0).map((unit) => (
             <span key={unit} className="cost">
               <Entity kind={unit} /> <AnimatedNumber value={army[unit]} />
             </span>
@@ -446,8 +467,17 @@ function Barracks({
           const locked = barracks < spec.barracks
           const count = counts[unit]
           const cost = trainingCost(unit, count)
+          const item = spec.equipment
+          const owned = item ? (inventory[item] ?? 0) : 0
+          const lacksItems = item !== null && owned < count
           return (
-            <motion.article key={unit} className="unit" data-locked={locked} variants={rise}>
+            <motion.article
+              key={unit}
+              className="unit"
+              data-locked={locked}
+              data-elite={item !== null}
+              variants={rise}
+            >
               <header>
                 <span className="b-icon" aria-hidden="true">
                   {look(unit).glyph}
@@ -457,6 +487,12 @@ function Barracks({
                   <p className="b-desc">{UNIT_DESCRIPTIONS[unit]}</p>
                 </span>
               </header>
+              {item && (
+                <p className="equipment">
+                  <Entity kind={item} /> Équipé à la forge : 1 {look(item).label.toLowerCase()} par
+                  unité · <b>{owned}</b> en stock
+                </p>
+              )}
               <dl className="stats">
                 <div>
                   <dt>Attaque</dt>
@@ -491,6 +527,11 @@ function Barracks({
                         <Entity kind={r} /> {n}
                       </span>
                     ))}
+                    {item && (
+                      <span className="cost" data-missing={lacksItems}>
+                        <Entity kind={item} /> {count}
+                      </span>
+                    )}
                   </div>
                   <div className="row">
                     <input
@@ -509,7 +550,7 @@ function Barracks({
                     />
                     <motion.button
                       type="button"
-                      disabled={!canAfford(stock, cost)}
+                      disabled={!canAfford(stock, cost) || lacksItems}
                       whileTap={{ scale: 0.94 }}
                       onClick={() => onTrain(unit, count)}
                     >
@@ -522,8 +563,25 @@ function Barracks({
           )
         })}
       </motion.div>
-      {queue.length > 0 && (
+      {view.refusals.map((refusal) => (
+        <p key={refusal.at} className="error" role="status">
+          {refusal.count} × {look(refusal.unit).label} refusé{refusal.count > 1 ? 's' : ''} : il
+          manquait {refusal.missing} {look(refusal.equipment).label.toLowerCase()}
+          {refusal.missing > 1 ? 's' : ''} à la forge. Les ressources ont été rendues.
+        </p>
+      ))}
+      {(queue.length > 0 || view.equipping.length > 0) && (
         <ul className="offers queue">
+          {view.equipping.map((order) => (
+            <li key={order.batchId}>
+              <span>
+                <Entity kind={order.unit} /> {order.count} × {look(order.unit).label}
+              </span>
+              <span className="muted">
+                <Entity kind={order.equipment} /> Équipement en cours à la forge…
+              </span>
+            </li>
+          ))}
           <AnimatePresence initial={false}>
             {queue.map((batch) => (
               <motion.li
@@ -552,7 +610,7 @@ function Barracks({
 // ---------------------------------------------------------------------------
 
 /** Armée vide, point de départ du formulaire d'attaque. */
-const NO_UNITS: Army = { soldier: 0, archer: 0, knight: 0 }
+const NO_UNITS: Army = unitsOf(0)
 
 /** Position d'une armée en marche sur la carte, entre son village et sa cible. */
 function marchOf(campaign: Campaign, from: { x: number; y: number }, now: number) {
@@ -694,7 +752,7 @@ export function WarScreen({ userId }: { userId: string }) {
                   lieues
                 </p>
                 <div className="dispatch">
-                  {UNITS.map((unit) => (
+                  {UNITS.filter((unit) => army[unit] > 0).map((unit) => (
                     <label key={unit} className="dispatch-row">
                       <span>
                         <Entity kind={unit} /> {look(unit).label}
@@ -757,7 +815,7 @@ export function WarScreen({ userId }: { userId: string }) {
               <motion.div key="none" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
                 <span className="eyebrow">Votre armée</span>
                 <div className="costs" style={{ margin: '10px 0 14px' }}>
-                  {UNITS.map((unit) => (
+                  {UNITS.filter((unit) => army[unit] > 0).map((unit) => (
                     <span key={unit} className="cost">
                       <Entity kind={unit} /> {army[unit]}
                     </span>

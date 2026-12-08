@@ -4,9 +4,9 @@
  * validation et des fonctions pures, sans aucun code propre au serveur.
  */
 import { z } from 'zod'
-import { BUILDINGS, MAX_BATCH, type Stock, UNITS } from './domain/catalog'
+import { BUILDINGS, MAX_BATCH, type Stock, UNITS, type Unit } from './domain/catalog'
 
-export type { Army, Building, Resource, Stock, Unit } from './domain/catalog'
+export type { Army, Building, Equipment, Resource, Stock, Unit } from './domain/catalog'
 export {
   BUILDINGS,
   CATALOG,
@@ -14,12 +14,17 @@ export {
   MAX_BATCH,
   MAX_LEVEL,
   RESOURCES,
+  SAPPER_WALL_LEVELS,
   UNIT_CATALOG,
   UNITS,
+  WARLORD_AURA,
+  WARLORD_MAX,
 } from './domain/catalog'
 export type {
   Campaign,
   DomainError,
+  EquipmentOrder,
+  EquipmentRefusal,
   RaidOutcome,
   RaidReport,
   TrainingBatch,
@@ -59,14 +64,12 @@ export const TrainUnitsInput = z.object({
 /** Effectif d'une sorte d'unités : un entier positif ou nul. */
 const Headcount = z.number().int().min(0)
 
+/** Schéma qui associe le même champ à chaque sorte d'unités. */
+const perUnit = <T extends z.ZodType>(field: T) =>
+  Object.fromEntries(UNITS.map((unit) => [unit, field])) as Record<Unit, T>
+
 /** Armée : un effectif par sorte d'unités, aucune autre clé. */
-export const ArmyInput = z
-  .object({
-    soldier: Headcount.optional(),
-    archer: Headcount.optional(),
-    knight: Headcount.optional(),
-  })
-  .strict()
+export const ArmyInput = z.object(perUnit(Headcount.optional())).strict()
 
 /** Corps attendu pour attaquer un village : le joueur visé et l'armée envoyée. */
 export const LaunchRaidInput = z.object({
@@ -98,7 +101,31 @@ export const REALM_TOPICS = {
   raid: 'realm.raid',
   /** Retour d'une armée à son village, avec ses survivants et son butin. */
   raidReturn: 'realm.raid-return',
+  /** Réponse de la Forge au retrait des objets forgés qui équipent un lot d'élite. */
+  equipmentResult: 'realm.equipment-result',
 } as const
+
+/** Préfixe des mouvements d'objets demandés à la Forge pour équiper des unités. */
+const EQUIPMENT_TRANSFER_PREFIX = 'realm-equip'
+
+/** Identifiant du retrait d'objets qui équipe un lot : il désigne le joueur et le lot. */
+export const equipmentTransferId = (playerId: string, batchId: string) =>
+  `${EQUIPMENT_TRANSFER_PREFIX}:${batchId}:${playerId}`
+
+/** Joueur et lot désignés par un identifiant de retrait d'objets ; null s'il est étranger. */
+export function parseEquipmentTransferId(transferId: string) {
+  const [prefix, batchId, ...rest] = transferId.split(':')
+  const playerId = rest.join(':')
+  if (prefix !== EQUIPMENT_TRANSFER_PREFIX || !batchId || !playerId) return null
+  return { playerId, batchId }
+}
+
+/** Réponse de la Forge à un retrait d'objets : la même forme que celle du Village. */
+export const EquipmentResult = z.object({
+  transferId: z.string().min(1),
+  outcome: z.enum(['withdrawn', 'refused', 'deposited']),
+  missing: z.record(z.string(), z.number()).optional(),
+})
 
 /** Quantité d'une ressource dans un mouvement : un entier strictement positif. */
 const Amount = z.number().int().positive()
@@ -139,8 +166,11 @@ export interface TransferResult {
 // Messages de guerre, échangés de village à village
 // ---------------------------------------------------------------------------
 
-/** Effectif complet de chaque sorte d'unités, pour les pertes d'une bataille. */
-const FullArmy = z.object({ soldier: Headcount, archer: Headcount, knight: Headcount })
+/**
+ * Effectif complet de chaque sorte d'unités, pour les pertes d'une bataille. Une sorte
+ * absente vaut zéro : un message envoyé avant l'ajout d'une unité reste ainsi valide.
+ */
+const FullArmy = z.object(perUnit(Headcount.default(0)))
 
 /** Quantités de ressources pillées : chaque ressource est facultative, et peut manquer. */
 const Loot = z.object({

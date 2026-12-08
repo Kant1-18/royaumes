@@ -195,8 +195,14 @@ export function createApi({
   )
 
   // Boîte de réception des messages du Village extrait : réservée au service, qui
-  // s'authentifie par le secret partagé.
-  if (realmService) app.route('/internal', createInboxApi(dispatcher, realmService.secret))
+  // s'authentifie par le secret partagé. Les réponses qu'un message produit, comme celle
+  // de la Forge à une demande d'équipement, sont distribuées aussitôt.
+  if (realmService) {
+    app.route(
+      '/internal',
+      createInboxApi(dispatcher, realmService.secret, () => dispatcher.dispatch()),
+    )
+  }
 
   // 6. Routes réservées aux joueurs connectés : toute requête anonyme est refusée (401).
   //    Chaque nouveau module dont les routes sont réservées aux joueurs est ajouté ici.

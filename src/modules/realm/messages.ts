@@ -1,6 +1,13 @@
 import type { MessageHandler } from '@/platform/outbox/outbox'
 import type { VillageService } from './application/village-service'
-import { RaidRequest, RaidReturnRequest, REALM_TOPICS, TransferRequest } from './contracts'
+import {
+  EquipmentResult,
+  parseEquipmentTransferId,
+  RaidRequest,
+  RaidReturnRequest,
+  REALM_TOPICS,
+  TransferRequest,
+} from './contracts'
 import type { TransferCommand } from './domain/village'
 
 /**
@@ -26,5 +33,16 @@ export function createRealmHandlers(service: VillageService): Record<string, Mes
     [REALM_TOPICS.raid]: (message) => service.defend(RaidRequest.parse(message.payload)),
     [REALM_TOPICS.raidReturn]: (message) =>
       service.returnRaid(RaidReturnRequest.parse(message.payload)),
+    // Réponse de la Forge au retrait des objets forgés qui équipent un lot d'élite.
+    [REALM_TOPICS.equipmentResult]: async (message) => {
+      const { transferId, outcome, missing } = EquipmentResult.parse(message.payload)
+      const target = parseEquipmentTransferId(transferId)
+      // Un identifiant étranger est une anomalie : le message finira en lettre morte.
+      if (!target || outcome === 'deposited') {
+        throw new Error(`Réponse d'équipement inattendue : ${transferId}`)
+      }
+      const lacking = Object.values(missing ?? {}).reduce((sum, n) => sum + n, 0)
+      await service.equip(target.playerId, target.batchId, outcome, lacking || undefined)
+    },
   }
 }

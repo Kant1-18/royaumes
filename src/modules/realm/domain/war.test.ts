@@ -9,7 +9,7 @@ import {
   type VillageEvent,
   type VillageState,
 } from './village'
-import { coordinatesOf, defenseOf, fight, NO_ARMY, travelMs } from './war'
+import { attackOf, coordinatesOf, defenseOf, effectiveWall, fight, NO_ARMY, travelMs } from './war'
 
 const T0 = Date.UTC(2026, 0, 1)
 const MINUTE = 60_000
@@ -136,7 +136,7 @@ describe('Guerre - bataille', () => {
     const outcome = fight({ soldier: 3 }, NO_ARMY, 0, { ...emptyStock, wood: 1000 })
     expect(outcome).toEqual({
       victory: false,
-      attackerLosses: { soldier: 3, archer: 0, knight: 0 },
+      attackerLosses: { ...NO_ARMY, soldier: 3 },
       defenderLosses: NO_ARMY,
       loot: {},
     })
@@ -256,5 +256,79 @@ describe('Guerre - attaque de village à village', () => {
     expect(Math.round(home.stock.wood - toView(marching, arrival + travel).stock.wood)).toBe(60)
     // Le retour, lui aussi, n'est enregistré qu'une fois.
     expect(decide(home, back, arrival + travel)).toEqual({ ok: true, events: [] })
+  })
+})
+
+describe('Guerre - unités spéciales', () => {
+  it('renforce une armée de ses seigneurs de guerre, dans la limite de trois', () => {
+    expect(attackOf({ soldier: 10, warlord: 1 })).toBeCloseTo((100 + 40) * 1.1)
+    expect(attackOf({ warlord: 5 })).toBeCloseTo(200 * 1.3)
+    expect(defenseOf({ ...NO_ARMY, warlord: 1 }, 0)).toBeCloseTo(40 * 1.1 + MILITIA_DEFENSE)
+  })
+
+  it('abat un niveau de rempart par sapeur', () => {
+    expect(effectiveWall({ sapper: 3 }, 10)).toBe(7)
+    expect(effectiveWall({ sapper: 30 }, 10)).toBe(0)
+    // Un rempart de niveau 10 défend 40 + 150 = 190 : 5 berserkers (120) échouent, mais
+    // 10 sapeurs l'abattent, et la milice seule (40) ne résiste plus.
+    const stock = { ...emptyStock, wood: 1000 }
+    expect(fight({ berserker: 5 }, NO_ARMY, 10, stock).victory).toBe(false)
+    expect(fight({ berserker: 5, sapper: 10 }, NO_ARMY, 10, stock).victory).toBe(true)
+  })
+})
+
+describe("Village - équipement des unités d'élite", () => {
+  const start = replay([founded('Valombre'), built('barracks', 4), built('farm', 10)])
+  const state = { ...start, stock: { ...start.stock, iron: 100 } }
+  const now = T0 + 10 * MINUTE
+  const train: VillageCommand = { type: 'TrainUnits', unit: 'berserker', count: 2, batchId: 'b1' }
+
+  it("fait payer le lot, puis attend les objets forgés avant de l'entraîner", () => {
+    const events = eventsOf(state, train, now)
+    expect(events).toEqual([
+      {
+        type: 'EquipmentRequested',
+        data: {
+          batchId: 'b1',
+          unit: 'berserker',
+          count: 2,
+          cost: { food: 60, iron: 20 },
+          equipment: 'axe',
+          at: now,
+        },
+      },
+    ])
+    const waiting = events.reduce(evolve, state)
+    expect(toView(waiting, now).equipping).toMatchObject([{ batchId: 'b1', unit: 'berserker' }])
+    expect(waiting.training).toEqual([])
+
+    // Les haches retirées de l'atelier, le lot entre à la caserne sans être payé une seconde fois.
+    const equip: VillageCommand = { type: 'RecordEquipment', batchId: 'b1', outcome: 'withdrawn' }
+    const equipped = eventsOf(waiting, equip, now + 1000)
+    expect(equipped).toMatchObject([
+      {
+        type: 'UnitsTrainingStarted',
+        data: { unit: 'berserker', count: 2, cost: {}, batchId: 'b1' },
+      },
+    ])
+    const training = equipped.reduce(evolve, waiting)
+    expect(training.equipping).toEqual({})
+    expect(training.training).toHaveLength(1)
+    expect(toView(training, now).stock.iron).toBe(80)
+    // Une réponse répétée n'entraîne pas un second lot.
+    expect(decide(training, equip, now + 2000)).toEqual({ ok: true, events: [] })
+  })
+
+  it("rend les ressources quand l'atelier manque d'objets", () => {
+    const waiting = eventsOf(state, train, now).reduce(evolve, state)
+    const refused = eventsOf(
+      waiting,
+      { type: 'RecordEquipment', batchId: 'b1', outcome: 'refused', missing: 1 },
+      now,
+    ).reduce(evolve, waiting)
+    expect(refused.equipping).toEqual({})
+    expect(refused.training).toEqual([])
+    expect(toView(refused, now).stock.iron).toBe(100)
+    expect(refused.refusals).toMatchObject([{ unit: 'berserker', equipment: 'axe', missing: 1 }])
   })
 })

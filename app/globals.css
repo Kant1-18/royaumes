@@ -544,3 +544,9 @@ button.attack:hover:not(:disabled) { box-shadow: 0 10px 26px -8px rgb(239 122 84
 /* Village d'un joueur absent : attaquable, mais estompé sur la carte. */
 .map-village[data-online='false'][data-me='false'][data-selected='false'] { opacity: 0.62; }
 .map-village[data-online='false'][data-me='false']:hover { opacity: 1; }
+/* Unités d'élite, équipées d'un objet forgé. */
+.unit[data-elite='true'] { border-color: rgb(176 108 255 / 0.3); background: linear-gradient(180deg, rgb(176 108 255 / 0.09), rgb(255 255 255 / 0.01)); }
+.unit .equipment { margin: 0; font-size: 0.78rem; color: var(--muted); }
+.unit .equipment b { color: var(--accent-2); }
+.unit .costs { flex: none; }
+.unit > .row, .unit > .badge { margin-top: auto; }
