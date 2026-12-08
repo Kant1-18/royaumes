@@ -12,6 +12,7 @@ import {
   type Building,
   CATALOG,
   COST_EXPONENT,
+  COST_GROWTH,
   type Levels,
   MAX_BATCH,
   MAX_LEVEL,
@@ -452,7 +453,7 @@ export function replay(events: VillageEvent[]): VillageState {
 
 /** Coût pour faire passer un bâtiment du niveau level au niveau level + 1. */
 export function upgradeCost(building: Building, level: number): Partial<Stock> {
-  const factor = (level + 1) ** COST_EXPONENT
+  const factor = (level + 1) ** COST_EXPONENT * COST_GROWTH ** level
   const cost: Partial<Stock> = {}
   for (const [resource, amount] of Object.entries(CATALOG[building].baseCost)) {
     cost[resource as Resource] = Math.round((amount ?? 0) * factor)

@@ -52,8 +52,14 @@ export const CATALOG: Record<
   wall: { produces: null, perMinute: 0, baseCost: { wood: 40, stone: 150 } },
 }
 
-/** Exposant de la règle de coût : coût de base × (niveau + 1) ^ COST_EXPONENT. */
-export const COST_EXPONENT = 1.3
+/**
+ * Règle de coût : coût de base × (niveau + 1) ^ COST_EXPONENT × COST_GROWTH ^ niveau.
+ * Le terme exponentiel l'emporte peu à peu sur la production, linéaire : les premiers
+ * niveaux s'enchaînent en quelques minutes, le niveau 50 se gagne en plusieurs heures,
+ * et le niveau 100 reste un objectif de longue haleine.
+ */
+export const COST_EXPONENT = 1.5
+export const COST_GROWTH = 1.05
 
 /**
  * Stock et niveaux d'un village au moment de sa fondation. Les bâtiments ajoutés après les
