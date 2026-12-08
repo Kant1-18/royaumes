@@ -22,7 +22,7 @@ import { Stage } from './stage'
 export interface VillageSceneProps {
   /** Nom du village, affiché sur la bannière du donjon central ; vide avant la fondation. */
   name?: string
-  /** Niveau de chaque bâtiment, par identifiant (sawmill, quarry, mine, forge). */
+  /** Niveau de chaque bâtiment, par identifiant (sawmill, quarry, farm, barracks...). */
   levels: Record<string, number>
   /** Libellé affiché au-dessus de chaque bâtiment. */
   labels?: Record<string, string>
@@ -41,15 +41,27 @@ const SLOTS: Record<string, { position: [number, number, number]; rotation: numb
   quarry: { position: [3.2, 0, 1.7], rotation: -0.5 },
   mine: { position: [2.6, 0, -2.6], rotation: -2.4 },
   forge: { position: [-2.7, 0, -2.3], rotation: 2.3 },
+  farm: { position: [2.1, 0, 3.8], rotation: -0.4 },
+  wall: { position: [-2.1, 0, 3.8], rotation: 0.4 },
+  smelter: { position: [4.2, 0, -0.6], rotation: -1.6 },
+  barracks: { position: [0, 0, -4], rotation: Math.PI },
 }
 
 /** Couleur de la bannière selon le palier du bâtiment. */
 function tierColor(level: number) {
-  if (level >= 10) return '#b06cff'
-  if (level >= 7) return PALETTE.gold
-  if (level >= 4) return '#d7dde8'
+  if (level >= 75) return '#4fe3ff'
+  if (level >= 50) return '#b06cff'
+  if (level >= 25) return PALETTE.gold
+  if (level >= 10) return '#d7dde8'
   return '#c27a44'
 }
+
+/**
+ * Taille d'un bâtiment selon son niveau : elle croît vite au début puis plafonne, pour qu'un
+ * bâtiment de niveau 100 tienne encore sur l'île.
+ */
+const scaleOf = (level: number) =>
+  level === 0 ? 0.85 : 0.78 + Math.min(0.42, Math.log2(level + 1) * 0.085)
 
 export function VillageScene(props: VillageSceneProps) {
   return (
@@ -471,7 +483,7 @@ function BuildingSlot({
   useFrame(({ clock }, delta) => {
     const g = group.current
     if (!g) return
-    const target = level === 0 ? 0.85 : 0.78 + Math.min(level, 10) * 0.045
+    const target = scaleOf(level)
     bounce.current = Math.max(0, bounce.current - delta * 1.6)
     const pop = Math.sin(bounce.current * Math.PI) * 0.25
     const s = MathUtils.damp(g.scale.x, target + pop, 6, delta)
@@ -554,7 +566,7 @@ function Banner({ level }: { level: number }) {
       </mesh>
       <group ref={cloth} position={[0, 1.6, 0]}>
         <RBox args={[0.36, 0.26, 0.015]} position={[0.18, 0, 0]}>
-          <Mat color={color} emissive={color} emissiveIntensity={level >= 10 ? 0.8 : 0.2} />
+          <Mat color={color} emissive={color} emissiveIntensity={level >= 50 ? 0.8 : 0.2} />
         </RBox>
       </group>
     </group>
@@ -605,6 +617,10 @@ function Model({ id, level }: { id: string; level: number }) {
   if (id === 'quarry') return <Quarry level={level} />
   if (id === 'mine') return <Mine level={level} />
   if (id === 'forge') return <Forge level={level} />
+  if (id === 'farm') return <Farm level={level} />
+  if (id === 'smelter') return <Smelter level={level} />
+  if (id === 'barracks') return <Barracks level={level} />
+  if (id === 'wall') return <Wall level={level} />
   return null
 }
 
@@ -845,6 +861,199 @@ function Forge({ level }: { level: number }) {
           <Mat color={PALETTE.iron} metalness={0.7} roughness={0.35} />
         </RBox>
       </group>
+    </group>
+  )
+}
+
+/** Ferme : grange rouge, champ de blé qui ondule et meules de foin. */
+function Farm({ level }: { level: number }) {
+  const field = useRef<Group>(null)
+  useFrame(({ clock }) => {
+    field.current?.children.forEach((stalk, i) => {
+      stalk.rotation.z = Math.sin(clock.elapsedTime * 2 + i * 0.7) * 0.12
+    })
+  })
+  const rows = Math.min(4, 1 + Math.floor(level / 8))
+  const stalks = useMemo(() => {
+    const result: [number, number][] = []
+    for (let r = 0; r < rows; r++)
+      for (let c = 0; c < 5; c++) result.push([-0.6 + c * 0.3, 0.35 + r * 0.22])
+    return result
+  }, [rows])
+  const bales = Math.min(4, 1 + Math.floor(level / 10))
+  return (
+    <group>
+      <RBox args={[1, 0.8, 0.8]} castShadow receiveShadow position={[0, 0.4, -0.35]}>
+        <Mat color="#d2523f" />
+        <Ink />
+      </RBox>
+      <GableRoof width={1.15} depth={0.95} height={0.5} color={PALETTE.stone} y={0.8} />
+      <RBox args={[0.36, 0.5, 0.04]} position={[0, 0.27, 0.06]}>
+        <Mat color={PALETTE.stoneLight} />
+      </RBox>
+      {/* Champ : un carré de terre et des épis qui se balancent au vent. */}
+      <mesh
+        receiveShadow
+        position={[0, 0.02, 0.55 + (rows - 1) * 0.11]}
+        rotation={[-Math.PI / 2, 0, 0]}
+      >
+        <planeGeometry args={[1.6, 0.3 + rows * 0.22]} />
+        <Mat color={PALETTE.dirt} />
+      </mesh>
+      <group ref={field}>
+        {stalks.map(([x, z]) => (
+          <mesh key={`${x}:${z}`} castShadow position={[x, 0.2, z]}>
+            <coneGeometry args={[0.07, 0.4, 8]} />
+            <Mat color={PALETTE.gold} />
+          </mesh>
+        ))}
+      </group>
+      {Array.from({ length: bales }, (_, i) => (
+        <mesh
+          key={`bale-${i.toString()}`}
+          castShadow
+          position={[0.75, 0.13, -0.6 + i * 0.3]}
+          rotation={[0, 0, Math.PI / 2]}
+        >
+          <cylinderGeometry args={[0.13, 0.13, 0.22, 16]} />
+          <Mat color="#e8c35a" />
+        </mesh>
+      ))}
+    </group>
+  )
+}
+
+/** Fonderie : haut fourneau de pierre, coulée incandescente et lingots de fer. */
+function Smelter({ level }: { level: number }) {
+  const ingots = Math.min(6, 1 + Math.floor(level / 6))
+  return (
+    <group>
+      <mesh castShadow receiveShadow position={[0, 0.65, 0]}>
+        <cylinderGeometry args={[0.45, 0.65, 1.3, 20]} />
+        <Mat color={PALETTE.rockDark} />
+        <Ink />
+      </mesh>
+      <mesh castShadow position={[0, 1.4, 0]}>
+        <cylinderGeometry args={[0.22, 0.38, 0.3, 16]} />
+        <Mat color={PALETTE.rock} />
+        <Ink />
+      </mesh>
+      <group position={[0, 1.6, 0]}>
+        <Smoke count={4 + Math.min(level, 8)} color="#6f6a66" />
+      </group>
+      {/* Bouche du fourneau et rigole de métal en fusion. */}
+      <RBox args={[0.4, 0.35, 0.05]} position={[0, 0.3, 0.6]}>
+        <meshBasicMaterial color={PALETTE.ember} toneMapped={false} />
+      </RBox>
+      <RBox args={[0.14, 0.04, 0.7]} position={[0, 0.03, 0.95]}>
+        <meshBasicMaterial color="#ffb347" toneMapped={false} />
+      </RBox>
+      <group position={[0, 0.2, 0.7]}>
+        <Flame
+          scale={0.45}
+          intensity={1.5 + Math.min(level, 20) * 0.15}
+          distance={3}
+          seed={level + 7}
+        />
+      </group>
+      {Array.from({ length: ingots }, (_, i) => (
+        <RBox
+          key={`ingot-${i.toString()}`}
+          args={[0.24, 0.09, 0.12]}
+          castShadow
+          position={[-0.75 + (i % 2) * 0.27, 0.05 + Math.floor(i / 2) * 0.1, 0.4]}
+        >
+          <Mat color={PALETTE.iron} metalness={0.7} roughness={0.35} />
+        </RBox>
+      ))}
+    </group>
+  )
+}
+
+/** Caserne : tente de commandement, râtelier d'armes et étendard qui claque au vent. */
+function Barracks({ level }: { level: number }) {
+  const flag = useRef<Mesh>(null)
+  useFrame(({ clock }) => {
+    if (flag.current) flag.current.rotation.y = Math.sin(clock.elapsedTime * 4) * 0.35
+  })
+  const tents = Math.min(3, 1 + Math.floor(level / 15))
+  const spears = Math.min(6, 2 + Math.floor(level / 5))
+  return (
+    <group>
+      <RBox args={[1.3, 0.7, 0.9]} castShadow receiveShadow position={[0, 0.35, -0.2]}>
+        <Mat color={PALETTE.stone} />
+        <Ink />
+      </RBox>
+      <GableRoof width={1.45} depth={1.05} height={0.45} color={PALETTE.roofBlue} y={0.7} />
+      {Array.from({ length: tents }, (_, i) => (
+        <mesh key={`tent-${i.toString()}`} castShadow position={[-0.55 + i * 0.55, 0.28, 0.55]}>
+          <coneGeometry args={[0.24, 0.56, 4]} />
+          <Mat color={i % 2 ? '#f2e2bf' : PALETTE.roof} />
+          <Ink thickness={0.03} />
+        </mesh>
+      ))}
+      {/* Râtelier de lances. */}
+      <group position={[0.8, 0, -0.2]}>
+        {Array.from({ length: spears }, (_, i) => (
+          <mesh key={`spear-${i.toString()}`} castShadow position={[0, 0.45, -0.3 + i * 0.12]}>
+            <cylinderGeometry args={[0.02, 0.02, 0.9, 8]} />
+            <Mat color={PALETTE.woodDark} />
+          </mesh>
+        ))}
+      </group>
+      <group position={[-0.7, 0, -0.55]}>
+        <mesh position={[0, 0.9, 0]}>
+          <cylinderGeometry args={[0.03, 0.03, 1.8, 12]} />
+          <Mat color={PALETTE.woodDark} />
+        </mesh>
+        <mesh ref={flag} position={[0.22, 1.6, 0]}>
+          <boxGeometry args={[0.42, 0.28, 0.02]} />
+          <Mat color={PALETTE.roof} />
+        </mesh>
+      </group>
+    </group>
+  )
+}
+
+/** Rempart : pan de muraille crénelé entre deux tours, qui s'allonge avec le niveau. */
+function Wall({ level }: { level: number }) {
+  const span = Math.min(1.8, 1 + level * 0.04)
+  const merlons = Math.round(span / 0.3)
+  const towerHeight = 1 + Math.min(level, 40) * 0.01
+  return (
+    <group>
+      <RBox args={[span, 0.6, 0.35]} castShadow receiveShadow position={[0, 0.3, 0]}>
+        <Mat color={PALETTE.stone} />
+        <Ink />
+      </RBox>
+      {Array.from({ length: merlons }, (_, i) => (
+        <RBox
+          key={`merlon-${i.toString()}`}
+          args={[0.16, 0.16, 0.37]}
+          castShadow
+          position={[-span / 2 + 0.15 + (i * (span - 0.3)) / Math.max(1, merlons - 1), 0.68, 0]}
+        >
+          <Mat color={PALETTE.stoneLight} />
+        </RBox>
+      ))}
+      {[-1, 1].map((side) => (
+        <group key={side} position={[(side * span) / 2, 0, 0]}>
+          <mesh castShadow receiveShadow position={[0, towerHeight / 2, 0]}>
+            <cylinderGeometry args={[0.28, 0.32, towerHeight, 16]} />
+            <Mat color={PALETTE.stone} />
+            <Ink />
+          </mesh>
+          <mesh castShadow position={[0, towerHeight + 0.22, 0]}>
+            <coneGeometry args={[0.36, 0.45, 16]} />
+            <Mat color={PALETTE.roof} />
+            <Ink />
+          </mesh>
+        </group>
+      ))}
+      {/* Porte. */}
+      <RBox args={[0.32, 0.4, 0.05]} position={[0, 0.2, 0.18]}>
+        <Mat color={PALETTE.woodDark} />
+      </RBox>
     </group>
   )
 }

@@ -1,0 +1,260 @@
+import { describe, expect, it } from 'vitest'
+import { MAP_SIZE, MILITIA_DEFENSE } from './catalog'
+import {
+  decide,
+  evolve,
+  replay,
+  toView,
+  type VillageCommand,
+  type VillageEvent,
+  type VillageState,
+} from './village'
+import { coordinatesOf, defenseOf, fight, NO_ARMY, travelMs } from './war'
+
+const T0 = Date.UTC(2026, 0, 1)
+const MINUTE = 60_000
+
+const founded = (name: string, at = T0): VillageEvent => ({
+  type: 'VillageFounded',
+  data: { name, at },
+})
+
+/** Bâtiment porté à un niveau, sans coût : prépare l'état d'un test. */
+const built = (building: 'barracks' | 'wall' | 'farm', toLevel: number): VillageEvent => ({
+  type: 'BuildingUpgraded',
+  data: { building, toLevel, cost: {}, at: T0 },
+})
+
+/** Unités déjà entraînées à T0, sans coût : prépare l'armée d'un test. */
+const trained = (unit: 'soldier' | 'archer' | 'knight', count: number): VillageEvent => ({
+  type: 'UnitsTrainingStarted',
+  data: { unit, count, cost: {}, readyAt: T0, at: T0 },
+})
+
+/** Applique une commande acceptée, et renvoie ses événements. */
+function eventsOf(state: VillageState, command: VillageCommand, now: number) {
+  const decision = decide(state, command, now)
+  if (!decision.ok) throw new Error(decision.error.code)
+  return decision.events
+}
+
+describe('Village - entraînement des unités', () => {
+  it('exige une caserne du niveau requis', () => {
+    const state = replay([founded('Valombre')])
+    expect(decide(state, { type: 'TrainUnits', unit: 'soldier', count: 1 }, T0)).toEqual({
+      ok: false,
+      error: { code: 'BARRACKS_REQUIRED', unit: 'soldier', level: 1 },
+    })
+    const withBarracks = replay([founded('Valombre'), built('barracks', 1)])
+    expect(decide(withBarracks, { type: 'TrainUnits', unit: 'knight', count: 1 }, T0)).toEqual({
+      ok: false,
+      error: { code: 'BARRACKS_REQUIRED', unit: 'knight', level: 6 },
+    })
+  })
+
+  it("fait payer l'entraînement, puis ajoute les unités à l'armée à leur échéance", () => {
+    // Une ferme au niveau 5 produit 40 nourriture par minute : 400 en dix minutes.
+    const start = replay([founded('Valombre'), built('barracks', 1), built('farm', 5)])
+    const state = { ...start, stock: { ...start.stock, iron: 100 } }
+    const now = T0 + 10 * MINUTE
+    const events = eventsOf(state, { type: 'TrainUnits', unit: 'soldier', count: 3 }, now)
+    expect(events).toEqual([
+      {
+        type: 'UnitsTrainingStarted',
+        data: {
+          unit: 'soldier',
+          count: 3,
+          cost: { food: 60, wood: 30, iron: 15 },
+          readyAt: now + 60_000,
+          at: now,
+        },
+      },
+    ])
+    const after = events.reduce(evolve, state)
+    expect(toView(after, now).army.soldier).toBe(0)
+    expect(toView(after, now + 59_999).army.soldier).toBe(0)
+    expect(toView(after, now + 60_000).army.soldier).toBe(3)
+    expect(toView(after, now).stock.food).toBe(400 - 60)
+  })
+
+  it('entraîne les lots les uns après les autres', () => {
+    const start = replay([founded('Valombre'), built('barracks', 3), built('farm', 10)])
+    let state = { ...start, stock: { ...start.stock, iron: 100, wood: 1000 } }
+    const now = T0 + 10 * MINUTE
+    for (const command of [
+      { type: 'TrainUnits', unit: 'soldier', count: 1 },
+      { type: 'TrainUnits', unit: 'archer', count: 1 },
+    ] as const) {
+      state = eventsOf(state, command, now).reduce(evolve, state)
+    }
+    // Caserne niveau 3 : durées divisées par 1,16. L'archer commence à la fin du soldat.
+    const soldier = Math.round(20_000 / 1.16)
+    const archer = Math.round(30_000 / 1.16)
+    expect(state.training.map((batch) => batch.readyAt)).toEqual([
+      now + soldier,
+      now + soldier + archer,
+    ])
+  })
+
+  it('refuse un nombre invalide, et indique les ressources manquantes', () => {
+    const state = replay([founded('Valombre'), built('barracks', 1)])
+    expect(decide(state, { type: 'TrainUnits', unit: 'soldier', count: 0 }, T0)).toEqual({
+      ok: false,
+      error: { code: 'INVALID_COUNT', max: 500 },
+    })
+    expect(decide(state, { type: 'TrainUnits', unit: 'soldier', count: 2 }, T0)).toEqual({
+      ok: false,
+      error: { code: 'INSUFFICIENT_RESOURCES', missing: { food: 40, iron: 10 } },
+    })
+  })
+})
+
+describe('Guerre - carte et trajets', () => {
+  it("place chaque village à une position fixe, à l'intérieur de la carte", () => {
+    for (const id of ['alice', 'bob', 'carol', 'f3b1c0e2-7d4a-4c1b-9a0e-1234567890ab']) {
+      const { x, y } = coordinatesOf(id)
+      expect(coordinatesOf(id)).toEqual({ x, y })
+      expect(x).toBeGreaterThanOrEqual(1)
+      expect(y).toBeGreaterThanOrEqual(1)
+      expect(x).toBeLessThan(MAP_SIZE - 1)
+      expect(y).toBeLessThan(MAP_SIZE - 1)
+    }
+  })
+
+  it("avance au pas de l'unité la plus lente, sans descendre sous la durée minimale", () => {
+    const knights = travelMs({ knight: 5 }, 'alice', 'bob')
+    const mixed = travelMs({ knight: 5, soldier: 1 }, 'alice', 'bob')
+    expect(mixed).toBeGreaterThanOrEqual(knights)
+    expect(travelMs({ soldier: 1 }, 'alice', 'alice')).toBe(20_000)
+  })
+})
+
+describe('Guerre - bataille', () => {
+  it('défend un village sans armée par sa milice', () => {
+    expect(defenseOf(NO_ARMY, 0)).toBe(MILITIA_DEFENSE)
+    // Trois soldats (30 d'attaque) ne viennent pas à bout de la milice (40).
+    const outcome = fight({ soldier: 3 }, NO_ARMY, 0, { ...emptyStock, wood: 1000 })
+    expect(outcome).toEqual({
+      victory: false,
+      attackerLosses: { soldier: 3, archer: 0, knight: 0 },
+      defenderLosses: NO_ARMY,
+      loot: {},
+    })
+  })
+
+  it('pille le stock du vaincu, dans la limite de la charge des survivants', () => {
+    // 10 chevaliers : 280 d'attaque contre 40 ; pertes : (40/280)^1,5 = 5 % soit 1 chevalier.
+    const outcome = fight({ knight: 10 }, NO_ARMY, 0, { ...emptyStock, wood: 1000, stone: 3000 })
+    expect(outcome.victory).toBe(true)
+    expect(outcome.attackerLosses.knight).toBe(1)
+    // 9 survivants portent 360 ; pillable : 300 bois et 900 pierre, soit 1200, réduit à 360.
+    expect(outcome.loot).toEqual({ wood: 90, stone: 270 })
+  })
+
+  it('renforce la défense par le rempart', () => {
+    expect(defenseOf({ ...NO_ARMY, soldier: 10 }, 4)).toBeCloseTo(120 * 1.2 + 40 + 60)
+  })
+})
+
+const emptyStock = { wood: 0, stone: 0, gold: 0, food: 0, iron: 0 }
+
+describe('Guerre - attaque de village à village', () => {
+  const alice = replay([founded('Valombre'), trained('knight', 10)])
+  const bob = replay([founded('Rochebrune'), trained('soldier', 2)])
+  const launch: VillageCommand = {
+    type: 'LaunchRaid',
+    raidId: 'r1',
+    attackerId: 'alice',
+    targetId: 'bob',
+    targetName: 'Rochebrune',
+    units: { knight: 6 },
+  }
+
+  it("refuse d'attaquer son propre village, un village inconnu, ou sans unités", () => {
+    expect(decide(alice, { ...launch, targetId: 'alice' }, T0)).toEqual({
+      ok: false,
+      error: { code: 'CANNOT_ATTACK_SELF' },
+    })
+    expect(decide(alice, { ...launch, targetName: null }, T0)).toEqual({
+      ok: false,
+      error: { code: 'TARGET_NOT_FOUND' },
+    })
+    expect(decide(alice, { ...launch, units: { knight: 0 } }, T0)).toEqual({
+      ok: false,
+      error: { code: 'EMPTY_ARMY' },
+    })
+    expect(decide(alice, { ...launch, units: { knight: 12, soldier: 1 } }, T0)).toEqual({
+      ok: false,
+      error: { code: 'NOT_ENOUGH_UNITS', missing: { soldier: 1, knight: 2 } },
+    })
+  })
+
+  it("fait partir l'armée, livre la bataille chez le défenseur, puis la ramène avec son butin", () => {
+    // Départ : les chevaliers quittent le village d'Alice.
+    const departure = eventsOf(alice, launch, T0)
+    const travel = travelMs({ knight: 6 }, 'alice', 'bob')
+    expect(departure[0]).toMatchObject({
+      type: 'RaidLaunched',
+      data: { arrivesAt: T0 + travel, returnsAt: T0 + 2 * travel },
+    })
+    const marching = departure.reduce(evolve, alice)
+    expect(marching.army.knight).toBe(4)
+    expect(toView(marching, T0).campaigns).toHaveLength(1)
+
+    // Arrivée : Bob a produit 100 + 10 x 10 bois et 50 + 6 x 10 pierre en dix minutes.
+    const arrival = T0 + 10 * MINUTE
+    const battle = eventsOf(
+      bob,
+      {
+        type: 'DefendRaid',
+        raidId: 'r1',
+        attackerId: 'alice',
+        attackerName: 'Valombre',
+        units: { knight: 6 },
+      },
+      arrival,
+    )
+    expect(battle).toHaveLength(1)
+    const defended = battle.reduce(evolve, bob)
+    expect(defended.army.soldier).toBe(0)
+    expect(defended.reports[0]).toMatchObject({ role: 'defense', outcome: 'defeat' })
+    expect(defended.stock.wood).toBe(200 - 60)
+
+    // Une seconde remise du même message ne livre pas une seconde bataille.
+    expect(
+      decide(
+        defended,
+        {
+          type: 'DefendRaid',
+          raidId: 'r1',
+          attackerId: 'alice',
+          attackerName: 'Valombre',
+          units: { knight: 6 },
+        },
+        arrival,
+      ),
+    ).toEqual({ ok: true, events: [] })
+
+    // Retour : les survivants et le butin rejoignent le village d'Alice.
+    const fought = battle[0]
+    if (fought.type !== 'RaidDefended') throw new Error('bataille attendue')
+    const back: VillageCommand = {
+      type: 'ReturnRaid',
+      raidId: 'r1',
+      defenderId: 'bob',
+      defenderName: 'Rochebrune',
+      outcome: 'victory',
+      survivors: { knight: 6 - fought.data.attackerLosses.knight },
+      attackerLosses: fought.data.attackerLosses,
+      defenderLosses: fought.data.defenderLosses,
+      loot: fought.data.loot,
+    }
+    const home = eventsOf(marching, back, arrival + travel).reduce(evolve, marching)
+    expect(home.army.knight).toBe(10 - fought.data.attackerLosses.knight)
+    expect(home.campaigns).toEqual({})
+    expect(home.reports[0]).toMatchObject({ role: 'attack', outcome: 'victory' })
+    expect(Math.round(home.stock.wood - toView(marching, arrival + travel).stock.wood)).toBe(60)
+    // Le retour, lui aussi, n'est enregistré qu'une fois.
+    expect(decide(home, back, arrival + travel)).toEqual({ ok: true, events: [] })
+  })
+})

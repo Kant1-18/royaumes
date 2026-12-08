@@ -1,0 +1,24 @@
+import { bigint, integer, pgSchema, text } from 'drizzle-orm/pg-core'
+
+/**
+ * Schéma PostgreSQL du module Carte : un modèle de lecture des villages, dérivé du journal,
+ * et la présence des joueurs, qui est sa propre source de vérité.
+ */
+export const map = pgSchema('map')
+
+/** Villages fondés, tenus à jour par la projection de la carte. */
+export const villages = map.table('villages', {
+  playerId: text('player_id').primaryKey(),
+  name: text('name').notNull(),
+  /** Somme des niveaux des bâtiments. */
+  levels: integer('levels').notNull().default(0),
+})
+
+/**
+ * Joueurs connectés : une ligne par joueur, mise à jour à chaque signal de présence.
+ * Aucun historique des connexions n'est conservé.
+ */
+export const presence = map.table('presence', {
+  playerId: text('player_id').primaryKey(),
+  lastSeen: bigint('last_seen', { mode: 'number' }).notNull(),
+})

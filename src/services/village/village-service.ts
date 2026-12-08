@@ -29,11 +29,11 @@ export interface VillageServiceDeps {
  */
 export function createVillageServiceApp({ db, secret, appUrl, clock, fetch }: VillageServiceDeps) {
   const store = createEventStore(db)
-  const realm = createRealmModule({ store, clock })
-
   // Boîte d'envoi du service : les messages du Village sont traités ici ; tous les autres,
-  // c'est-à-dire les réponses adressées au Marché, sont transmis à l'application.
+  // c'est-à-dire les réponses adressées au Marché, sont transmis à l'application. Les
+  // consultations du village la distribuent, pour livrer les batailles et les retours d'armées.
   const dispatcher = createDispatcher(db)
+  const realm = createRealmModule({ store, clock, dispatch: () => dispatcher.dispatch() })
   dispatcher.register(realm.handlers)
   dispatcher.registerFallback(forwardTo(`${appUrl}/api/internal`, secret, fetch))
 

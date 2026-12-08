@@ -2,7 +2,13 @@ import { Hono } from 'hono'
 import type { AppEnv } from '@/platform/http/types'
 import { validateJson } from '@/platform/http/validate'
 import type { VillageService } from './application/village-service'
-import { type DomainError, FoundVillageInput, UpgradeBuildingInput } from './contracts'
+import {
+  type DomainError,
+  FoundVillageInput,
+  LaunchRaidInput,
+  TrainUnitsInput,
+  UpgradeBuildingInput,
+} from './contracts'
 
 /** Code HTTP associé à chaque erreur métier. */
 const STATUS: Record<DomainError['code'], 404 | 409 | 422> = {
@@ -10,6 +16,12 @@ const STATUS: Record<DomainError['code'], 404 | 409 | 422> = {
   ALREADY_FOUNDED: 409,
   MAX_LEVEL_REACHED: 409,
   INSUFFICIENT_RESOURCES: 422,
+  BARRACKS_REQUIRED: 409,
+  INVALID_COUNT: 422,
+  EMPTY_ARMY: 422,
+  NOT_ENOUGH_UNITS: 422,
+  CANNOT_ATTACK_SELF: 422,
+  TARGET_NOT_FOUND: 404,
 }
 
 /**
@@ -17,29 +29,53 @@ const STATUS: Record<DomainError['code'], 404 | 409 | 422> = {
  * Chaque route traduit une requête HTTP en appel au service, puis le résultat
  * en réponse HTTP. Aucune règle métier n'est écrite ici.
  */
-export function createRealmApi(service: VillageService) {
-  return new Hono<AppEnv>()
-    .get('/village', async (c) => c.json({ view: await service.getView(c.var.userId) }))
-
-    .post('/village', validateJson(FoundVillageInput), async (c) => {
-      const result = await service.execute(c.var.userId, {
-        type: 'FoundVillage',
-        name: c.req.valid('json').name,
+export function createRealmApi(service: VillageService, dispatch?: () => Promise<unknown>) {
+  return (
+    new Hono<AppEnv>()
+      // La consultation distribue d'abord la boîte d'envoi : les armées arrivées à destination
+      // livrent bataille, et celles qui sont rentrées rejoignent leur village.
+      .get('/village', async (c) => {
+        await dispatch?.()
+        return c.json({ view: await service.getView(c.var.userId) })
       })
-      return result.ok
-        ? c.json({ view: result.view }, 201)
-        : c.json({ error: result.error }, STATUS[result.error.code])
-    })
 
-    .post('/village/upgrade', validateJson(UpgradeBuildingInput), async (c) => {
-      const result = await service.execute(c.var.userId, {
-        type: 'UpgradeBuilding',
-        building: c.req.valid('json').building,
+      .post('/village', validateJson(FoundVillageInput), async (c) => {
+        const result = await service.execute(c.var.userId, {
+          type: 'FoundVillage',
+          name: c.req.valid('json').name,
+        })
+        return result.ok
+          ? c.json({ view: result.view }, 201)
+          : c.json({ error: result.error }, STATUS[result.error.code])
       })
-      return result.ok
-        ? c.json({ view: result.view })
-        : c.json({ error: result.error }, STATUS[result.error.code])
-    })
+
+      .post('/village/upgrade', validateJson(UpgradeBuildingInput), async (c) => {
+        const result = await service.execute(c.var.userId, {
+          type: 'UpgradeBuilding',
+          building: c.req.valid('json').building,
+        })
+        return result.ok
+          ? c.json({ view: result.view })
+          : c.json({ error: result.error }, STATUS[result.error.code])
+      })
+
+      .post('/village/train', validateJson(TrainUnitsInput), async (c) => {
+        const { unit, count } = c.req.valid('json')
+        const result = await service.execute(c.var.userId, { type: 'TrainUnits', unit, count })
+        return result.ok
+          ? c.json({ view: result.view })
+          : c.json({ error: result.error }, STATUS[result.error.code])
+      })
+
+      .post('/village/raids', validateJson(LaunchRaidInput), async (c) => {
+        const { targetId, units } = c.req.valid('json')
+        const result = await service.launchRaid(c.var.userId, targetId, units)
+        if (result.ok) await dispatch?.()
+        return result.ok
+          ? c.json({ view: result.view }, 201)
+          : c.json({ error: result.error }, STATUS[result.error.code])
+      })
+  )
 }
 
 /** Type de la sous-application, utilisé par le client typé de l'interface. */

@@ -4,14 +4,22 @@ import type { VillageService } from './application/village-service'
 import { villageChannel } from './contracts'
 
 /**
- * Réécriture d'un événement du Village sans les données personnelles du joueur : seul
- * l'événement de fondation contient le nom du village, et il est dans le flux du joueur.
+ * Réécriture d'un événement du Village sans les données personnelles du joueur : le nom de
+ * son village. Il figure dans l'événement de fondation, dans son propre flux, et dans les
+ * événements de guerre des villages qui l'ont attaqué ou qu'il a attaqués.
  * Elle sert au Village dans le processus, et aux copies relayées d'un Village extrait (TD11).
  */
 export function redactVillageEvent(event: StoredEvent, playerId: string) {
-  if (event.stream !== villageChannel(playerId) || event.type !== 'VillageFounded') return null
-  if (event.data.name === ERASED_VILLAGE) return null
-  return { ...event.data, name: ERASED_VILLAGE }
+  // Champ du nom à effacer, selon l'événement : null si l'événement ne nomme pas ce joueur.
+  const field = (() => {
+    if (event.type === 'VillageFounded' && event.stream === villageChannel(playerId)) return 'name'
+    if (event.type === 'RaidLaunched' && event.data.targetId === playerId) return 'targetName'
+    if (event.type === 'RaidDefended' && event.data.attackerId === playerId) return 'attackerName'
+    if (event.type === 'RaidReturned' && event.data.defenderId === playerId) return 'defenderName'
+    return null
+  })()
+  if (!field || event.data[field] === ERASED_VILLAGE) return null
+  return { ...event.data, [field]: ERASED_VILLAGE }
 }
 
 /**
@@ -25,7 +33,15 @@ export function createRealmPersonalData(service: VillageService): PersonalDataCo
 
     async export(playerId) {
       const view = await service.getView(playerId)
-      return view ? { village: view.name, stock: view.stock, levels: view.levels } : null
+      return view
+        ? {
+            village: view.name,
+            stock: view.stock,
+            levels: view.levels,
+            army: view.army,
+            reports: view.reports,
+          }
+        : null
     },
 
     redact: redactVillageEvent,

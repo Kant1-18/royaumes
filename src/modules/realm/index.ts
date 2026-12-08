@@ -17,13 +17,18 @@ export interface RealmModuleDeps {
   store: EventStore
   /** Horloge de référence ; l'heure réelle par défaut. */
   clock?: () => number
+  /**
+   * Distribution de la boîte d'envoi, déclenchée par les consultations du village : elle livre
+   * les batailles et les retours d'armées dont le trajet est terminé.
+   */
+  dispatch?: () => Promise<unknown>
 }
 
 /**
  * Fabrique du module : assemble l'adaptateur, le service, l'API, la règle du canal et les
  * gestionnaires de messages, que la racine de composition confie au distributeur.
  */
-export function createRealmModule({ store, clock }: RealmModuleDeps) {
+export function createRealmModule({ store, clock, dispatch }: RealmModuleDeps) {
   const repo = createEventStoreVillageRepository(store)
   const service = createVillageService(repo, clock)
 
@@ -34,7 +39,7 @@ export function createRealmModule({ store, clock }: RealmModuleDeps) {
   }
 
   return {
-    api: createRealmApi(service),
+    api: createRealmApi(service, dispatch),
     channelPolicy,
     handlers: createRealmHandlers(service),
     personalData: createRealmPersonalData(service),

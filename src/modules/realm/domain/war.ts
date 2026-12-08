@@ -1,0 +1,149 @@
+/**
+ * Règles de la guerre, en TypeScript pur : position des villages sur la carte, durée des
+ * trajets et issue d'une bataille. Aucune de ces fonctions ne dépend du hasard : rejouer
+ * les mêmes données donne toujours le même résultat.
+ */
+import {
+  type Army,
+  LOOT_SHARE,
+  MAP_SIZE,
+  MILITIA_DEFENSE,
+  MIN_TRAVEL_MS,
+  RESOURCES,
+  type Resource,
+  type Stock,
+  UNIT_CATALOG,
+  UNITS,
+  type Unit,
+  WALL_BONUS,
+  WALL_DEFENSE,
+} from './catalog'
+
+/** Armée vide. */
+export const NO_ARMY: Army = { soldier: 0, archer: 0, knight: 0 }
+
+/** Nombre total d'unités d'une armée. */
+export const headcount = (army: Partial<Army>) =>
+  UNITS.reduce((total, unit) => total + (army[unit] ?? 0), 0)
+
+/** Ajoute (sign = 1) ou retire (sign = -1) des unités ; renvoie une nouvelle armée. */
+export function addUnits(army: Army, units: Partial<Army>, sign: 1 | -1 = 1): Army {
+  const result = { ...army }
+  for (const unit of UNITS) result[unit] = Math.max(0, result[unit] + sign * (units[unit] ?? 0))
+  return result
+}
+
+/**
+ * Position d'un village sur la carte, déduite de l'identifiant de son joueur : elle ne
+ * change jamais, et n'a besoin d'être enregistrée nulle part. Le hachage FNV-1a répartit
+ * les villages sur toute la carte.
+ */
+export function coordinatesOf(playerId: string): { x: number; y: number } {
+  let hash = 0x811c9dc5
+  for (let i = 0; i < playerId.length; i++) {
+    hash ^= playerId.charCodeAt(i)
+    hash = Math.imul(hash, 0x01000193) >>> 0
+  }
+  // Une marge d'une case garde les villages à l'intérieur du cadre de la carte.
+  const span = MAP_SIZE - 2
+  return { x: 1 + (hash % span), y: 1 + ((hash >>> 16) % span) }
+}
+
+/** Distance entre deux villages, en cases. */
+export function distanceBetween(a: string, b: string) {
+  const from = coordinatesOf(a)
+  const to = coordinatesOf(b)
+  return Math.hypot(from.x - to.x, from.y - to.y)
+}
+
+/** Durée d'un trajet : l'armée avance au pas de sa sorte d'unités la plus lente. */
+export function travelMs(units: Partial<Army>, from: string, to: string) {
+  const slowest = Math.max(
+    ...UNITS.filter((unit) => (units[unit] ?? 0) > 0).map((unit) => UNIT_CATALOG[unit].msPerTile),
+    0,
+  )
+  return Math.max(MIN_TRAVEL_MS, Math.round(distanceBetween(from, to) * slowest))
+}
+
+/** Puissance d'attaque d'une armée. */
+export const attackOf = (army: Partial<Army>) =>
+  UNITS.reduce((total, unit) => total + (army[unit] ?? 0) * UNIT_CATALOG[unit].attack, 0)
+
+/** Puissance de défense d'un village : ses unités, renforcées par le rempart, et la milice. */
+export const defenseOf = (army: Partial<Army>, wall: number) =>
+  UNITS.reduce((total, unit) => total + (army[unit] ?? 0) * UNIT_CATALOG[unit].defense, 0) *
+    (1 + WALL_BONUS * wall) +
+  MILITIA_DEFENSE +
+  WALL_DEFENSE * wall
+
+/** Charge totale qu'une armée peut emporter. */
+export const carryOf = (army: Partial<Army>) =>
+  UNITS.reduce((total, unit) => total + (army[unit] ?? 0) * UNIT_CATALOG[unit].carry, 0)
+
+/** Pertes d'une armée, pour une part de ses unités : arrondies à l'unité. */
+function lossesOf(army: Partial<Army>, share: number): Army {
+  const losses = { ...NO_ARMY }
+  for (const unit of UNITS) losses[unit] = Math.round((army[unit] ?? 0) * Math.min(1, share))
+  return losses
+}
+
+/** Issue d'une bataille, du point de vue de l'attaquant. */
+export interface BattleOutcome {
+  /** Vrai si l'attaquant l'emporte. */
+  victory: boolean
+  attackerLosses: Army
+  defenderLosses: Army
+  /** Ressources emportées par les survivants de l'attaquant. */
+  loot: Partial<Stock>
+}
+
+/**
+ * Bataille entre une armée d'attaque et un village. Le camp le plus fort l'emporte ; ses
+ * pertes croissent avec la force de l'adversaire. Le vainqueur de l'attaque pille une part
+ * du stock du défenseur, dans la limite de ce que ses survivants peuvent porter.
+ */
+export function fight(
+  attackers: Partial<Army>,
+  defenders: Army,
+  wall: number,
+  stock: Stock,
+): BattleOutcome {
+  const attack = attackOf(attackers)
+  const defense = defenseOf(defenders, wall)
+  const victory = attack > defense
+  const ratio = victory ? defense / attack : attack / defense
+  // Le vaincu perd toutes ses unités ; le vainqueur une part d'autant plus grande que la
+  // bataille était serrée.
+  const winnerShare = ratio ** 1.5
+  const attackerLosses = victory ? lossesOf(attackers, winnerShare) : lossesOf(attackers, 1)
+  const defenderLosses = victory ? lossesOf(defenders, 1) : lossesOf(defenders, winnerShare)
+
+  const loot: Partial<Stock> = {}
+  if (victory) {
+    const survivors = addUnits({ ...NO_ARMY, ...attackers }, attackerLosses, -1)
+    const capacity = carryOf(survivors)
+    const lootable = RESOURCES.map((resource) => ({
+      resource,
+      amount: Math.max(0, Math.floor(stock[resource] * LOOT_SHARE)),
+    }))
+    const total = lootable.reduce((sum, { amount }) => sum + amount, 0)
+    // Les survivants emportent tout ce qui est pillable s'ils le peuvent ; sinon, chaque
+    // ressource dans la même proportion.
+    const scale = total > capacity ? capacity / total : 1
+    for (const { resource, amount } of lootable) {
+      const taken = Math.floor(amount * scale)
+      if (taken > 0) loot[resource as Resource] = taken
+    }
+  }
+  return { victory, attackerLosses, defenderLosses, loot }
+}
+
+/** Unités manquantes pour former une armée ; objet vide si l'armée disponible suffit. */
+export function missingUnits(available: Army, wanted: Partial<Army>): Partial<Army> {
+  const missing: Partial<Army> = {}
+  for (const unit of UNITS) {
+    const lack = (wanted[unit] ?? 0) - available[unit]
+    if (lack > 0) missing[unit as Unit] = lack
+  }
+  return missing
+}

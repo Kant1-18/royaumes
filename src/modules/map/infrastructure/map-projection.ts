@@ -1,0 +1,45 @@
+import { sql } from 'drizzle-orm'
+import { VILLAGE_CHANNEL_PREFIX } from '@/modules/realm/contracts'
+import type { Projection } from '@/platform/projection/projection'
+import { villages } from './schema'
+
+/*
+ * Données des événements du Village lus par la Carte : son langage publié.
+ * Seuls les champs utiles sont décrits.
+ */
+interface VillageFoundedData {
+  name: string
+}
+
+/** Projection de la carte : un village par joueur, avec la somme de ses niveaux. */
+export const mapProjection: Projection = {
+  name: 'map',
+  version: 1,
+  eventTypes: ['VillageFounded', 'BuildingUpgraded'],
+
+  async apply(event, tx) {
+    const playerId = event.stream.slice(VILLAGE_CHANNEL_PREFIX.length)
+    switch (event.type) {
+      case 'VillageFounded': {
+        // Les niveaux de départ (scierie et carrière au niveau 1) comptent pour deux.
+        const { name } = event.data as unknown as VillageFoundedData
+        await tx
+          .insert(villages)
+          .values({ playerId, name, levels: 2 })
+          .onConflictDoUpdate({ target: villages.playerId, set: { name } })
+        return
+      }
+      case 'BuildingUpgraded':
+        // Chaque amélioration ajoute un niveau à l'un des bâtiments.
+        await tx
+          .update(villages)
+          .set({ levels: sql`${villages.levels} + 1` })
+          .where(sql`${villages.playerId} = ${playerId}`)
+        return
+    }
+  },
+
+  async reset(tx) {
+    await tx.delete(villages)
+  },
+}

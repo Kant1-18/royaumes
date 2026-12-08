@@ -1,6 +1,12 @@
 import { withOptimisticRetry } from '@/platform/event-store/retry'
 import type { NewMessage } from '@/platform/outbox/outbox'
-import type { TransferResult } from '../contracts'
+import {
+  type RaidRequest,
+  type RaidReturnRequest,
+  REALM_TOPICS,
+  type TransferResult,
+} from '../contracts'
+import type { Army } from '../domain/catalog'
 import {
   type DomainError,
   decide,
@@ -10,6 +16,7 @@ import {
   type VillageEvent,
   type VillageView,
 } from '../domain/village'
+import { addUnits, NO_ARMY, travelMs } from '../domain/war'
 import type { VillageRepository } from './village-repository'
 
 /** Résultat d'une commande : la vue mise à jour, ou l'erreur métier. */
@@ -84,13 +91,111 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
     })
   }
 
+  /**
+   * Lance une attaque. La cible est lue avant la décision : son existence et son nom sont
+   * transmis au domaine. L'arrivée de l'armée est un message différé de la durée du trajet,
+   * enregistré avec l'événement du départ : il sera remis au village visé, qui livrera la
+   * bataille.
+   */
+  function launchRaid(userId: string, targetId: string, units: Partial<Army>) {
+    return withOptimisticRetry(async (): Promise<CommandResult> => {
+      const target = await repo.load(targetId)
+      const { state, version } = await repo.load(userId)
+      const now = clock()
+      const decision = decide(
+        state,
+        {
+          type: 'LaunchRaid',
+          raidId: crypto.randomUUID(),
+          attackerId: userId,
+          targetId,
+          targetName: target.state.founded ? target.state.name : null,
+          units,
+        },
+        now,
+      )
+      if (!decision.ok) return decision
+      const messages: NewMessage[] = []
+      for (const event of decision.events) {
+        if (event.type !== 'RaidLaunched') continue
+        const payload: RaidRequest = {
+          raidId: event.data.raidId,
+          attackerId: userId,
+          attackerName: state.name,
+          defenderId: targetId,
+          units: event.data.units,
+        }
+        messages.push({ topic: REALM_TOPICS.raid, payload, delayMs: event.data.arrivesAt - now })
+      }
+      await repo.save(userId, version, decision.events, messages)
+      const updated = await repo.load(userId)
+      return { ok: true, view: toView(updated.state, now) }
+    })
+  }
+
+  /**
+   * Livre la bataille d'une armée arrivée au village visé. Le retour des survivants est un
+   * message différé de la durée du trajet, enregistré avec l'événement de la bataille.
+   */
+  function defend(request: RaidRequest) {
+    return withOptimisticRetry(async () => {
+      const { state, version } = await repo.load(request.defenderId)
+      const decision = decide(
+        state,
+        {
+          type: 'DefendRaid',
+          raidId: request.raidId,
+          attackerId: request.attackerId,
+          attackerName: request.attackerName,
+          units: request.units,
+        },
+        clock(),
+      )
+      if (!decision.ok) {
+        throw new Error(`Attaque ${request.raidId} impossible : ${decision.error.code}`)
+      }
+      const messages: NewMessage[] = []
+      for (const event of decision.events) {
+        if (event.type !== 'RaidDefended') continue
+        const { data } = event
+        const payload: RaidReturnRequest = {
+          raidId: data.raidId,
+          attackerId: data.attackerId,
+          defenderId: request.defenderId,
+          defenderName: state.name,
+          outcome: data.victory ? 'victory' : 'defeat',
+          survivors: addUnits({ ...NO_ARMY, ...data.attackers }, data.attackerLosses, -1),
+          attackerLosses: data.attackerLosses,
+          defenderLosses: data.defenderLosses,
+          loot: data.loot,
+        }
+        const back = travelMs(data.attackers, data.attackerId, request.defenderId)
+        messages.push({ topic: REALM_TOPICS.raidReturn, payload, delayMs: back })
+      }
+      await repo.save(request.defenderId, version, decision.events, messages)
+    })
+  }
+
+  /** Enregistre le retour d'une armée à son village, avec ses survivants et son butin. */
+  function returnRaid(request: RaidReturnRequest) {
+    return withOptimisticRetry(async () => {
+      const { state, version } = await repo.load(request.attackerId)
+      const { attackerId: _attacker, ...data } = request
+      const decision = decide(state, { type: 'ReturnRaid', ...data }, clock())
+      if (!decision.ok) {
+        throw new Error(`Retour ${request.raidId} impossible : ${decision.error.code}`)
+      }
+      await repo.save(request.attackerId, version, decision.events)
+    })
+  }
+
   /** Renvoie la vue du village d'un joueur, ou null s'il n'en a pas encore fondé. */
   async function getView(userId: string): Promise<VillageView | null> {
     const { state } = await repo.load(userId)
     return state.founded ? toView(state, clock()) : null
   }
 
-  return { execute, transfer, getView }
+  return { execute, transfer, launchRaid, defend, returnRaid, getView }
 }
 
 /** Type du service, déduit de sa fabrique : utilisé par l'API du module. */

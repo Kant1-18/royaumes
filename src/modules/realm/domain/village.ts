@@ -2,21 +2,29 @@
  * Domaine du Village, selon le modèle decider :
  *   decide(état, commande, maintenant) -> événements ou erreur métier
  *   evolve(état, événement)            -> nouvel état
- * Ce fichier est écrit en TypeScript pur : il n'importe que le catalogue du domaine.
+ * Ce fichier est écrit en TypeScript pur : il n'importe que le catalogue et les règles de
+ * guerre du domaine.
  */
 import {
+  type Army,
+  BARRACKS_SPEEDUP,
   BUILDINGS,
   type Building,
   CATALOG,
   COST_EXPONENT,
   type Levels,
+  MAX_BATCH,
   MAX_LEVEL,
+  REPORTS_KEPT,
   RESOURCES,
   type Resource,
   STARTING_LEVELS,
   STARTING_STOCK,
   type Stock,
+  UNIT_CATALOG,
+  type Unit,
 } from './catalog'
+import { addUnits, fight, headcount, missingUnits, NO_ARMY, travelMs } from './war'
 
 // ---------------------------------------------------------------------------
 // État
@@ -36,6 +44,55 @@ export interface VillageState {
    * Ils rendent les commandes de mouvement idempotentes : un identifiant connu est ignoré.
    */
   transfers: Record<string, TransferOutcome>
+  /** Unités présentes au village, entraînement terminé, à l'instant asOf. */
+  army: Army
+  /** Lots d'unités en cours d'entraînement, dans l'ordre de la file de la caserne. */
+  training: TrainingBatch[]
+  /** Attaques lancées par le village, dont l'armée n'est pas encore rentrée. */
+  campaigns: Record<string, Campaign>
+  /**
+   * Attaques reçues et déjà livrées, par identifiant : elles rendent la défense idempotente,
+   * comme les mouvements de ressources.
+   */
+  raids: Record<string, true>
+  /** Derniers rapports de bataille, du plus récent au plus ancien. */
+  reports: RaidReport[]
+}
+
+/** Lot d'unités à la caserne : il rejoint l'armée à l'instant readyAt. */
+export interface TrainingBatch {
+  unit: Unit
+  count: number
+  readyAt: number
+}
+
+/** Attaque en cours : l'armée marche vers sa cible, ou en revient. */
+export interface Campaign {
+  raidId: string
+  targetId: string
+  targetName: string
+  units: Partial<Army>
+  at: number
+  arrivesAt: number
+  returnsAt: number
+}
+
+/** Issue d'une bataille, du point de vue du village qui en garde le rapport. */
+export type RaidOutcome = 'victory' | 'defeat'
+
+/** Rapport de bataille, conservé par l'attaquant comme par le défenseur. */
+export interface RaidReport {
+  raidId: string
+  role: 'attack' | 'defense'
+  opponentId: string
+  opponentName: string
+  outcome: RaidOutcome
+  /** Pertes du village, et pertes de son adversaire. */
+  losses: Army
+  enemyLosses: Army
+  /** Ressources gagnées, à l'attaque, ou perdues, en défense. */
+  loot: Partial<Stock>
+  at: number
 }
 
 /** Issue d'un mouvement de ressources. */
@@ -45,10 +102,24 @@ export type TransferOutcome = 'withdrawn' | 'refused' | 'deposited'
 export const initialState: VillageState = {
   founded: false,
   name: '',
-  stock: { wood: 0, stone: 0, gold: 0 },
-  levels: { sawmill: 0, quarry: 0, mine: 0, forge: 0 },
+  stock: { wood: 0, stone: 0, gold: 0, food: 0, iron: 0 },
+  levels: {
+    sawmill: 0,
+    quarry: 0,
+    mine: 0,
+    forge: 0,
+    farm: 0,
+    smelter: 0,
+    barracks: 0,
+    wall: 0,
+  },
   asOf: 0,
   transfers: {},
+  army: NO_ARMY,
+  training: [],
+  campaigns: {},
+  raids: {},
+  reports: [],
 }
 
 // ---------------------------------------------------------------------------
@@ -75,6 +146,54 @@ export type VillageEvent =
       type: 'ResourcesDeposited'
       data: { transferId: string; resources: Partial<Stock>; at: number }
     }
+  // Armée : le coût est payé au lancement, les unités rejoignent l'armée à readyAt.
+  | {
+      type: 'UnitsTrainingStarted'
+      data: { unit: Unit; count: number; cost: Partial<Stock>; readyAt: number; at: number }
+    }
+  // Guerre : chaque attaque est enregistrée dans le flux de l'attaquant (départ, retour) et
+  // dans celui du défenseur (bataille). Les deux villages communiquent par la boîte d'envoi.
+  | {
+      type: 'RaidLaunched'
+      data: {
+        raidId: string
+        targetId: string
+        targetName: string
+        units: Partial<Army>
+        at: number
+        arrivesAt: number
+        returnsAt: number
+      }
+    }
+  | {
+      type: 'RaidDefended'
+      data: {
+        raidId: string
+        attackerId: string
+        attackerName: string
+        attackers: Partial<Army>
+        /** Vrai si l'attaquant l'emporte. */
+        victory: boolean
+        attackerLosses: Army
+        defenderLosses: Army
+        loot: Partial<Stock>
+        at: number
+      }
+    }
+  | {
+      type: 'RaidReturned'
+      data: {
+        raidId: string
+        defenderId: string
+        defenderName: string
+        outcome: RaidOutcome
+        survivors: Partial<Army>
+        attackerLosses: Army
+        defenderLosses: Army
+        loot: Partial<Stock>
+        at: number
+      }
+    }
 
 // ---------------------------------------------------------------------------
 // Commandes : des intentions, nommées à l'impératif
@@ -83,7 +202,40 @@ export type VillageEvent =
 export type VillageCommand =
   | { type: 'FoundVillage'; name: string }
   | { type: 'UpgradeBuilding'; building: Building }
+  | { type: 'TrainUnits'; unit: Unit; count: number }
+  | {
+      type: 'LaunchRaid'
+      raidId: string
+      /** Joueur qui attaque : celui dont le village reçoit la commande. */
+      attackerId: string
+      targetId: string
+      /** Nom du village visé, lu par le service ; null si ce village n'existe pas. */
+      targetName: string | null
+      units: Partial<Army>
+    }
   | TransferCommand
+  | RaidCommand
+
+/** Commandes de guerre reçues d'un autre village, par la boîte d'envoi. */
+export type RaidCommand =
+  | {
+      type: 'DefendRaid'
+      raidId: string
+      attackerId: string
+      attackerName: string
+      units: Partial<Army>
+    }
+  | {
+      type: 'ReturnRaid'
+      raidId: string
+      defenderId: string
+      defenderName: string
+      outcome: RaidOutcome
+      survivors: Partial<Army>
+      attackerLosses: Army
+      defenderLosses: Army
+      loot: Partial<Stock>
+    }
 
 /** Commandes de mouvement de ressources, émises par un autre module et non par le joueur. */
 export type TransferCommand =
@@ -99,6 +251,12 @@ export type DomainError =
   | { code: 'NOT_FOUNDED' }
   | { code: 'MAX_LEVEL_REACHED'; building: Building }
   | { code: 'INSUFFICIENT_RESOURCES'; missing: Partial<Stock> }
+  | { code: 'BARRACKS_REQUIRED'; unit: Unit; level: number }
+  | { code: 'INVALID_COUNT'; max: number }
+  | { code: 'EMPTY_ARMY' }
+  | { code: 'NOT_ENOUGH_UNITS'; missing: Partial<Army> }
+  | { code: 'CANNOT_ATTACK_SELF' }
+  | { code: 'TARGET_NOT_FOUND' }
 
 export type Decision = { ok: true; events: VillageEvent[] } | { ok: false; error: DomainError }
 
@@ -108,7 +266,7 @@ export type Decision = { ok: true; events: VillageEvent[] } | { ok: false; error
 
 /** Production par minute de chaque ressource, pour des niveaux donnés. */
 export function productionPerMinute(levels: Levels): Stock {
-  const rates: Stock = { wood: 0, stone: 0, gold: 0 }
+  const rates: Stock = { wood: 0, stone: 0, gold: 0, food: 0, iron: 0 }
   for (const building of BUILDINGS) {
     const { produces, perMinute } = CATALOG[building]
     // Un bâtiment qui ne produit rien, comme la forge, n'entre pas dans la production.
@@ -123,13 +281,27 @@ export function productionPerMinute(levels: Levels): Stock {
  * Un nouvel objet est renvoyé : l'état reçu n'est jamais modifié.
  */
 export function accrue(state: VillageState, at: number): VillageState {
-  if (!state.founded || at <= state.asOf) return state
-  const minutes = (at - state.asOf) / 60_000
-  const rates = productionPerMinute(state.levels)
-  const stock = { ...state.stock }
-  for (const resource of RESOURCES) stock[resource] += rates[resource] * minutes
-  return { ...state, stock, asOf: at }
+  if (!state.founded) return state
+  let current = state
+  if (at > state.asOf) {
+    const minutes = (at - state.asOf) / 60_000
+    const rates = productionPerMinute(state.levels)
+    const stock = { ...state.stock }
+    for (const resource of RESOURCES) stock[resource] += rates[resource] * minutes
+    current = { ...state, stock, asOf: at }
+  }
+  // Les lots dont l'entraînement est terminé rejoignent l'armée, comme la production
+  // rejoint le stock : sans événement, au moment où l'état est calculé.
+  const done = current.training.filter((batch) => batch.readyAt <= at)
+  if (done.length === 0) return current
+  let army = current.army
+  for (const batch of done) army = addUnits(army, { [batch.unit]: batch.count })
+  return { ...current, army, training: current.training.filter((batch) => batch.readyAt > at) }
 }
+
+/** Ajoute un rapport en tête de la liste, et ne conserve que les plus récents. */
+const withReport = (reports: RaidReport[], report: RaidReport) =>
+  [report, ...reports].slice(0, REPORTS_KEPT)
 
 // ---------------------------------------------------------------------------
 // evolve : applique un événement, sans aucune vérification
@@ -149,6 +321,7 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
         levels: { ...STARTING_LEVELS },
         asOf: event.data.at,
         transfers: state.transfers,
+        raids: state.raids,
       }
 
     case 'BuildingUpgraded': {
@@ -190,6 +363,72 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
         transfers: { ...current.transfers, [event.data.transferId]: 'deposited' },
       }
     }
+
+    case 'UnitsTrainingStarted': {
+      const current = accrue(state, event.data.at)
+      const { unit, count, readyAt } = event.data
+      return {
+        ...current,
+        stock: addTo(current.stock, event.data.cost, -1),
+        training: [...current.training, { unit, count, readyAt }],
+      }
+    }
+
+    case 'RaidLaunched': {
+      // Les unités quittent l'armée au départ ; elles sont rendues, ou perdues, au retour.
+      const current = accrue(state, event.data.at)
+      const { raidId } = event.data
+      return {
+        ...current,
+        army: addUnits(current.army, event.data.units, -1),
+        campaigns: { ...current.campaigns, [raidId]: { ...event.data } },
+      }
+    }
+
+    case 'RaidDefended': {
+      const current = accrue(state, event.data.at)
+      const { data } = event
+      return {
+        ...current,
+        army: addUnits(current.army, data.defenderLosses, -1),
+        stock: addTo(current.stock, data.loot, -1),
+        raids: { ...current.raids, [data.raidId]: true },
+        reports: withReport(current.reports, {
+          raidId: data.raidId,
+          role: 'defense',
+          opponentId: data.attackerId,
+          opponentName: data.attackerName,
+          outcome: data.victory ? 'defeat' : 'victory',
+          losses: data.defenderLosses,
+          enemyLosses: data.attackerLosses,
+          loot: data.loot,
+          at: data.at,
+        }),
+      }
+    }
+
+    case 'RaidReturned': {
+      const current = accrue(state, event.data.at)
+      const { data } = event
+      const { [data.raidId]: _returned, ...campaigns } = current.campaigns
+      return {
+        ...current,
+        army: addUnits(current.army, data.survivors),
+        stock: addTo(current.stock, data.loot, 1),
+        campaigns,
+        reports: withReport(current.reports, {
+          raidId: data.raidId,
+          role: 'attack',
+          opponentId: data.defenderId,
+          opponentName: data.defenderName,
+          outcome: data.outcome,
+          losses: data.attackerLosses,
+          enemyLosses: data.defenderLosses,
+          loot: data.loot,
+          at: data.at,
+        }),
+      }
+    }
   }
 }
 
@@ -219,6 +458,20 @@ export function upgradeCost(building: Building, level: number): Partial<Stock> {
     cost[resource as Resource] = Math.round((amount ?? 0) * factor)
   }
   return cost
+}
+
+/** Coût de l'entraînement d'un lot d'unités. */
+export function trainingCost(unit: Unit, count: number): Partial<Stock> {
+  const cost: Partial<Stock> = {}
+  for (const [resource, amount] of Object.entries(UNIT_CATALOG[unit].cost)) {
+    cost[resource as Resource] = (amount ?? 0) * count
+  }
+  return cost
+}
+
+/** Durée d'entraînement d'une unité, réduite par chaque niveau de caserne au-delà du premier. */
+export function unitTrainingMs(unit: Unit, barracks: number) {
+  return Math.round(UNIT_CATALOG[unit].trainMs / (1 + BARRACKS_SPEEDUP * Math.max(0, barracks - 1)))
 }
 
 /** Quantités manquantes pour payer un coût ; objet vide si le stock suffit. */
@@ -288,6 +541,98 @@ export function decide(state: VillageState, command: VillageCommand, now: number
       }
     }
 
+    case 'TrainUnits': {
+      if (!state.founded) return { ok: false, error: { code: 'NOT_FOUNDED' } }
+      const { unit, count } = command
+      const required = UNIT_CATALOG[unit].barracks
+      if (state.levels.barracks < required) {
+        return { ok: false, error: { code: 'BARRACKS_REQUIRED', unit, level: required } }
+      }
+      if (!Number.isInteger(count) || count < 1 || count > MAX_BATCH) {
+        return { ok: false, error: { code: 'INVALID_COUNT', max: MAX_BATCH } }
+      }
+      const current = accrue(state, now)
+      const cost = trainingCost(unit, count)
+      const missing = missingFor(current.stock, cost)
+      if (Object.keys(missing).length > 0) {
+        return { ok: false, error: { code: 'INSUFFICIENT_RESOURCES', missing } }
+      }
+      // La caserne entraîne un lot après l'autre : le nouveau lot commence à la fin de la file.
+      const start = Math.max(now, current.training.at(-1)?.readyAt ?? now)
+      const readyAt = start + count * unitTrainingMs(unit, state.levels.barracks)
+      return {
+        ok: true,
+        events: [{ type: 'UnitsTrainingStarted', data: { unit, count, cost, readyAt, at: now } }],
+      }
+    }
+
+    case 'LaunchRaid': {
+      if (!state.founded) return { ok: false, error: { code: 'NOT_FOUNDED' } }
+      if (command.targetId === command.attackerId) {
+        return { ok: false, error: { code: 'CANNOT_ATTACK_SELF' } }
+      }
+      if (command.targetName === null) return { ok: false, error: { code: 'TARGET_NOT_FOUND' } }
+      const units = Object.fromEntries(
+        Object.entries(command.units).filter(([, count]) => (count ?? 0) > 0),
+      ) as Partial<Army>
+      if (headcount(units) === 0) return { ok: false, error: { code: 'EMPTY_ARMY' } }
+      const current = accrue(state, now)
+      const missing = missingUnits(current.army, units)
+      if (Object.keys(missing).length > 0) {
+        return { ok: false, error: { code: 'NOT_ENOUGH_UNITS', missing } }
+      }
+      const travel = travelMs(units, command.attackerId, command.targetId)
+      return {
+        ok: true,
+        events: [
+          {
+            type: 'RaidLaunched',
+            data: {
+              raidId: command.raidId,
+              targetId: command.targetId,
+              targetName: command.targetName,
+              units,
+              at: now,
+              arrivesAt: now + travel,
+              returnsAt: now + 2 * travel,
+            },
+          },
+        ],
+      }
+    }
+
+    case 'DefendRaid': {
+      // Une attaque déjà livrée ne produit rien. La cible a été vérifiée au départ de l'armée,
+      // et un village n'est jamais supprimé : une cible inconnue révèle donc une anomalie.
+      if (command.raidId in state.raids) return { ok: true, events: [] }
+      if (!state.founded) return { ok: false, error: { code: 'NOT_FOUNDED' } }
+      const current = accrue(state, now)
+      const outcome = fight(command.units, current.army, state.levels.wall, current.stock)
+      return {
+        ok: true,
+        events: [
+          {
+            type: 'RaidDefended',
+            data: {
+              raidId: command.raidId,
+              attackerId: command.attackerId,
+              attackerName: command.attackerName,
+              attackers: command.units,
+              ...outcome,
+              at: now,
+            },
+          },
+        ],
+      }
+    }
+
+    case 'ReturnRaid': {
+      // Un retour déjà enregistré ne produit rien.
+      if (!(command.raidId in state.campaigns)) return { ok: true, events: [] }
+      const { type: _type, ...data } = command
+      return { ok: true, events: [{ type: 'RaidReturned', data: { ...data, at: now } }] }
+    }
+
     case 'DepositResources': {
       if (command.transferId in state.transfers) return { ok: true, events: [] }
       // Un versement ne peut être refusé que si le village n'existe pas : le demandeur ne verse
@@ -317,6 +662,15 @@ export interface VillageView {
   ratesPerMinute: Stock
   /** Coût de la prochaine amélioration de chaque bâtiment ; null au niveau maximal. */
   nextCosts: Record<Building, Partial<Stock> | null>
+  /** Unités présentes au village. */
+  army: Army
+  /** Lots en cours d'entraînement, avec l'instant où chacun rejoint l'armée. */
+  training: TrainingBatch[]
+  /** Durée d'entraînement d'une unité de chaque sorte, au niveau actuel de la caserne. */
+  trainingMs: Record<Unit, number>
+  /** Attaques en cours, de la plus ancienne à la plus récente. */
+  campaigns: Campaign[]
+  reports: RaidReport[]
   /** Instant auquel la vue a été calculée. */
   asOf: number
 }
@@ -334,6 +688,15 @@ export function toView(state: VillageState, now: number): VillageView {
     levels: current.levels,
     ratesPerMinute: productionPerMinute(current.levels),
     nextCosts,
+    army: current.army,
+    training: current.training,
+    trainingMs: {
+      soldier: unitTrainingMs('soldier', current.levels.barracks),
+      archer: unitTrainingMs('archer', current.levels.barracks),
+      knight: unitTrainingMs('knight', current.levels.barracks),
+    },
+    campaigns: Object.values(current.campaigns).sort((a, b) => a.at - b.at),
+    reports: current.reports,
     asOf: now,
   }
 }
@@ -347,4 +710,16 @@ export function stockAt(view: VillageView, at: number): Stock {
   const stock = { ...view.stock }
   for (const resource of RESOURCES) stock[resource] += view.ratesPerMinute[resource] * minutes
   return stock
+}
+
+/**
+ * Armée extrapolée à partir d'une vue, à un instant ultérieur : les lots dont l'entraînement
+ * est terminé y sont ajoutés. Utilisé par l'interface, comme stockAt.
+ */
+export function armyAt(view: VillageView, at: number): Army {
+  let army = view.army
+  for (const batch of view.training) {
+    if (batch.readyAt <= at) army = addUnits(army, { [batch.unit]: batch.count })
+  }
+  return army
 }

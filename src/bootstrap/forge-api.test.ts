@@ -62,7 +62,7 @@ describe('API du module Forge', () => {
     const res = await order(api, 'axe')
     expect(res.status).toBe(409)
     expect((await res.json()).error.code).toBe('FORGE_NOT_BUILT')
-    expect(await stockOf(api)).toEqual({ wood: 100, stone: 50, gold: 0 })
+    expect(await stockOf(api)).toEqual({ wood: 100, stone: 50, gold: 0, food: 0, iron: 0 })
   })
 
   it("fait payer la commande au village, puis forge l'objet à son échéance", async () => {
@@ -73,7 +73,7 @@ describe('API du module Forge', () => {
     const { view } = (await res.json()) as { view: WorkshopView }
     expect(view).toMatchObject({ capacity: 1, busy: 1 })
     expect(view.orders[0]).toMatchObject({ recipe: 'axe', status: 'forging' })
-    expect(await stockOf(api)).toEqual({ wood: 270, stone: 40, gold: 0 })
+    expect(await stockOf(api)).toEqual({ wood: 270, stone: 40, gold: 0, food: 0, iron: 0 })
 
     // Deux minutes plus tard, la hache est forgée et l'atelier est libre.
     api.advance(2)
@@ -88,7 +88,7 @@ describe('API du module Forge', () => {
 
     const { view } = (await (await order(api, 'crown')).json()) as { view: WorkshopView }
     expect(view.orders[0]).toMatchObject({ status: 'failed', missing: { gold: 100 } })
-    expect(await stockOf(api)).toEqual({ wood: 330, stone: 60, gold: 0 })
+    expect(await stockOf(api)).toEqual({ wood: 330, stone: 60, gold: 0, food: 0, iron: 0 })
   })
 
   it("refuse une commande au-delà de la capacité de l'atelier (409)", async () => {
@@ -113,26 +113,26 @@ describe('API du module Forge', () => {
 
     const { view } = (await (await order(api, 'axe')).json()) as { view: WorkshopView }
     expect(view.orders[0]).toMatchObject({ recipe: 'axe', status: 'forging' })
-    expect(await stockOf(api)).toEqual({ wood: 270, stone: 40, gold: 0 })
+    expect(await stockOf(api)).toEqual({ wood: 270, stone: 40, gold: 0, food: 0, iron: 0 })
   })
 
   it('annule une fabrication en cours, et restitue au village la moitié de son coût', async () => {
     const api = await forgeBuilt()
     const { orderId } = (await (await order(api, 'axe')).json()) as { orderId: string }
-    expect(await stockOf(api)).toEqual({ wood: 270, stone: 40, gold: 0 })
+    expect(await stockOf(api)).toEqual({ wood: 270, stone: 40, gold: 0, food: 0, iron: 0 })
 
     const res = await api.post(`/api/forge/orders/${orderId}/cancel`, {})
     expect(res.status).toBe(200)
     const { view } = (await res.json()) as { view: WorkshopView }
     expect(view).toMatchObject({ busy: 0, orders: [{ status: 'cancelled' }] })
     // 60 bois et 20 pierres prélevés, 30 bois et 10 pierres restitués.
-    expect(await stockOf(api)).toEqual({ wood: 300, stone: 50, gold: 0 })
+    expect(await stockOf(api)).toEqual({ wood: 300, stone: 50, gold: 0, food: 0, iron: 0 })
 
     // Une seconde annulation est refusée, et ne restitue rien.
     const again = await api.post(`/api/forge/orders/${orderId}/cancel`, {})
     expect(again.status).toBe(409)
     expect((await again.json()).error.code).toBe('NOT_CANCELLABLE')
-    expect(await stockOf(api)).toEqual({ wood: 300, stone: 50, gold: 0 })
+    expect(await stockOf(api)).toEqual({ wood: 300, stone: 50, gold: 0, food: 0, iron: 0 })
   })
 
   it("refuse d'annuler la commande d'un autre joueur, ou une commande inconnue (404)", async () => {

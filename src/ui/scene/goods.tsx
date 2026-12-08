@@ -2,7 +2,7 @@
 import { Ink, Mat, PALETTE, RBox } from './kit'
 
 /**
- * Modèles des biens du jeu : ressources du Village (bois, pierre, or) et objets de la Forge.
+ * Modèles des biens du jeu : ressources du Village (bois, pierre, or, nourriture, fer) et objets de la Forge.
  * Ils sont partagés par les scènes de la Forge et du Marché.
  */
 
@@ -14,6 +14,8 @@ export function GoodModel({ kind, amount = 1 }: { kind: string; amount?: number 
   if (kind === 'wood') return <Logs count={piecesFor(amount)} />
   if (kind === 'stone') return <Blocks count={piecesFor(amount)} />
   if (kind === 'gold') return <Coins count={piecesFor(amount)} />
+  if (kind === 'food') return <Sacks count={piecesFor(amount)} />
+  if (kind === 'iron') return <Ingots count={piecesFor(amount)} />
   return <ItemModel kind={kind} />
 }
 
@@ -87,6 +89,58 @@ function Coins({ count }: { count: number }) {
             <cylinderGeometry args={[0.07, 0.07, 0.045, 20]} />
             <Mat color={PALETTE.gold} emissive={PALETTE.gold} emissiveIntensity={0.25} />
           </mesh>
+        )
+      })}
+    </group>
+  )
+}
+
+/** Sacs de grain, ventrus et noués. */
+function Sacks({ count }: { count: number }) {
+  const slots: [number, number, number][] = [
+    [-0.1, 0, 0],
+    [0.1, 0, 0.03],
+    [0, 0, -0.12],
+    [-0.04, 1, -0.02],
+    [0.08, 1, -0.06],
+    [0.02, 2, -0.04],
+  ]
+  return (
+    <group>
+      {slots.slice(0, count).map(([x, row, z]) => (
+        <group key={`${x}-${row}-${z}`} position={[x, 0.08 + row * 0.12, z]}>
+          <mesh castShadow scale={[1, 0.85, 1]}>
+            <sphereGeometry args={[0.09, 16, 12]} />
+            <Mat color={row % 2 ? '#e3c98d' : '#d6b876'} />
+          </mesh>
+          <mesh position={[0, 0.08, 0]}>
+            <coneGeometry args={[0.035, 0.06, 10]} />
+            <Mat color={PALETTE.gold} />
+          </mesh>
+        </group>
+      ))}
+    </group>
+  )
+}
+
+/** Lingots de fer croisés en pile. */
+function Ingots({ count }: { count: number }) {
+  return (
+    <group>
+      {Array.from({ length: count }, (_, i) => {
+        const row = Math.floor(i / 2)
+        const across = row % 2 === 1
+        const offset = (i % 2 ? 1 : -1) * 0.06
+        return (
+          <RBox
+            key={`ingot-${i.toString()}`}
+            args={[0.24, 0.07, 0.1]}
+            castShadow
+            position={[across ? 0 : offset, 0.035 + row * 0.075, across ? offset : 0]}
+            rotation={[0, across ? Math.PI / 2 : 0, 0]}
+          >
+            <Mat color={PALETTE.iron} metalness={0.7} roughness={0.35} />
+          </RBox>
         )
       })}
     </group>

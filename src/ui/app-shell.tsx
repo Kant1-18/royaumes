@@ -14,6 +14,8 @@ export const NAV = [
   { href: '/market', kind: 'market', label: 'Marché' },
   { href: '/forge', kind: 'forge', label: 'Forge' },
   { href: '/tavern', kind: 'tavern', label: 'Taverne' },
+  { href: '/war', kind: 'war', label: 'Guerre' },
+  { href: '/achievements', kind: 'achievements', label: 'Succès' },
 ]
 
 /** Cadre de l'espace de jeu : navigation, nom du joueur, accès à ses données et déconnexion. */

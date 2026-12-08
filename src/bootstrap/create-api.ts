@@ -1,6 +1,8 @@
 import { Hono } from 'hono'
+import { createAchievementsModule } from '@/modules/achievements'
 import { createDungeonModule } from '@/modules/dungeon'
 import { createForgeModule } from '@/modules/forge'
+import { createMapModule } from '@/modules/map'
 import { createMarketModule } from '@/modules/market'
 import { createRankingModule } from '@/modules/ranking'
 import { createRealmModule, createRemoteRealmModule } from '@/modules/realm'
@@ -74,7 +76,8 @@ export function createApi({
   const remoteRealm = realmService
     ? createRemoteRealmModule({ ...realmService, store, projections })
     : null
-  const realm = remoteRealm ?? createRealmModule({ store, clock })
+  const realm =
+    remoteRealm ?? createRealmModule({ store, clock, dispatch: () => dispatcher.dispatch() })
   const dungeon = createDungeonModule({ store, db, projections, clock })
   const ranking = createRankingModule({ db, projections })
   // Le Marché déclenche la distribution après ses commandes et ses consultations.
@@ -87,6 +90,11 @@ export function createApi({
   })
 
   const tavern = createTavernModule({ db, clock })
+
+  // Carte du royaume (villages et joueurs connectés) et succès des joueurs : deux modèles de
+  // lecture du journal, qui ne modifient aucun autre module.
+  const worldMap = createMapModule({ db, projections, clock })
+  const achievements = createAchievementsModule({ db, projections })
 
   // La Forge déclenche elle aussi la distribution après ses commandes et ses consultations.
   const forge = createForgeModule({
@@ -108,6 +116,8 @@ export function createApi({
       forge.personalData,
       ranking.personalData,
       tavern.personalData,
+      worldMap.personalData,
+      achievements.personalData,
       createIdentityPersonalData(db),
     ],
     clock,
@@ -126,6 +136,7 @@ export function createApi({
     market.channelPolicy,
     forge.channelPolicy,
     tavern.channelPolicy,
+    achievements.channelPolicy,
   ]
 
   // 2. Application principale : toutes ses routes sont préfixées par /api.
@@ -174,6 +185,8 @@ export function createApi({
         // DETTE TECHNIQUE DT-017 (docs/qualite/dette-technique.md) : aucune tâche ne supprime
         // les sessions expirées, dont l'adresse IP et le navigateur restent conservés.
         tavern: tavern.dailyTask,
+        // Signaux de présence trop anciens.
+        map: worldMap.dailyTask,
         // Relais du flux publié par le Village extrait, s'il y en a un.
         ...(remoteRealm ? { realm: remoteRealm.dailyTask } : {}),
       },
@@ -194,6 +207,10 @@ export function createApi({
   app.use('/tavern/*', requireUser(auth))
   app.use('/forge', requireUser(auth))
   app.use('/forge/*', requireUser(auth))
+  app.use('/map', requireUser(auth))
+  app.use('/map/*', requireUser(auth))
+  app.use('/achievements', requireUser(auth))
+  app.use('/achievements/*', requireUser(auth))
   app.use('/account', requireUser(auth))
   app.use('/account/*', requireUser(auth))
   app.use('/stream/*', requireUser(auth))
@@ -208,6 +225,8 @@ export function createApi({
     .route('/market', market.api)
     .route('/tavern', tavern.api)
     .route('/forge', forge.api)
+    .route('/map', worldMap.api)
+    .route('/achievements', achievements.api)
     .route('/account', createPrivacyApi(privacy))
     .route('/stream', createRealtimeApi({ store, policies, ...realtime }))
 }

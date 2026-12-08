@@ -1,0 +1,160 @@
+/**
+ * Catalogue des succès. Chaque succès est débloqué lorsqu'un compteur du joueur atteint un
+ * seuil ; les compteurs sont tenus par la projection des succès, à partir du journal.
+ * Ce fichier ne contient que des données.
+ */
+
+/** Compteurs suivis pour chaque joueur. */
+export const METRICS = [
+  'villages',
+  'upgrades',
+  'maxLevel',
+  'unitsTrained',
+  'raidsWon',
+  'raidsRepelled',
+  'expeditionsWon',
+  'itemsForged',
+  'tradesCompleted',
+] as const
+export type Metric = (typeof METRICS)[number]
+
+/**
+ * Manière dont un événement modifie un compteur : add ajoute la valeur, max retient la plus
+ * grande valeur atteinte (un niveau, par exemple).
+ */
+export const METRIC_MODE: Record<Metric, 'add' | 'max'> = {
+  villages: 'add',
+  upgrades: 'add',
+  maxLevel: 'max',
+  unitsTrained: 'add',
+  raidsWon: 'add',
+  raidsRepelled: 'add',
+  expeditionsWon: 'add',
+  itemsForged: 'add',
+  tradesCompleted: 'add',
+}
+
+export interface AchievementDefinition {
+  id: string
+  label: string
+  description: string
+  glyph: string
+  metric: Metric
+  threshold: number
+}
+
+export const ACHIEVEMENTS: AchievementDefinition[] = [
+  {
+    id: 'founder',
+    label: 'Fondateur',
+    description: 'Fonder son village.',
+    glyph: '🏰',
+    metric: 'villages',
+    threshold: 1,
+  },
+  {
+    id: 'builder',
+    label: 'Bâtisseur',
+    description: 'Réaliser 10 améliorations de bâtiments.',
+    glyph: '🧱',
+    metric: 'upgrades',
+    threshold: 10,
+  },
+  {
+    id: 'architect',
+    label: 'Architecte',
+    description: 'Réaliser 100 améliorations de bâtiments.',
+    glyph: '📐',
+    metric: 'upgrades',
+    threshold: 100,
+  },
+  {
+    id: 'level-25',
+    label: 'Cité prospère',
+    description: 'Porter un bâtiment au niveau 25.',
+    glyph: '🏙️',
+    metric: 'maxLevel',
+    threshold: 25,
+  },
+  {
+    id: 'level-100',
+    label: 'Merveille du royaume',
+    description: 'Porter un bâtiment au niveau 100.',
+    glyph: '🌟',
+    metric: 'maxLevel',
+    threshold: 100,
+  },
+  {
+    id: 'recruit',
+    label: 'Première recrue',
+    description: 'Entraîner une première unité.',
+    glyph: '🗡️',
+    metric: 'unitsTrained',
+    threshold: 1,
+  },
+  {
+    id: 'army',
+    label: 'Grande armée',
+    description: 'Entraîner 250 unités.',
+    glyph: '🎌',
+    metric: 'unitsTrained',
+    threshold: 250,
+  },
+  {
+    id: 'first-blood',
+    label: 'Premier sang',
+    description: 'Remporter une attaque contre un autre village.',
+    glyph: '⚔️',
+    metric: 'raidsWon',
+    threshold: 1,
+  },
+  {
+    id: 'conqueror',
+    label: 'Conquérant',
+    description: 'Remporter 10 attaques.',
+    glyph: '👑',
+    metric: 'raidsWon',
+    threshold: 10,
+  },
+  {
+    id: 'bulwark',
+    label: 'Rempart vivant',
+    description: 'Repousser une attaque contre son village.',
+    glyph: '🛡️',
+    metric: 'raidsRepelled',
+    threshold: 1,
+  },
+  {
+    id: 'adventurer',
+    label: 'Aventurier',
+    description: 'Gagner une expédition au donjon.',
+    glyph: '🗝️',
+    metric: 'expeditionsWon',
+    threshold: 1,
+  },
+  {
+    id: 'smith',
+    label: 'Forgeron',
+    description: 'Mettre un premier objet en fabrication à la forge.',
+    glyph: '🔨',
+    metric: 'itemsForged',
+    threshold: 1,
+  },
+  {
+    id: 'merchant',
+    label: 'Marchand',
+    description: 'Conclure un échange au marché.',
+    glyph: '⚖️',
+    metric: 'tradesCompleted',
+    threshold: 1,
+  },
+]
+
+/** Succès débloqués par un compteur, lorsqu'il passe de before à after. */
+export const unlockedBy = (metric: Metric, before: number, after: number) =>
+  ACHIEVEMENTS.filter(
+    (achievement) =>
+      achievement.metric === metric &&
+      before < achievement.threshold &&
+      after >= achievement.threshold,
+  )

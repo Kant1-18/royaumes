@@ -1,6 +1,6 @@
 import type { MessageHandler } from '@/platform/outbox/outbox'
 import type { VillageService } from './application/village-service'
-import { REALM_TOPICS, TransferRequest } from './contracts'
+import { RaidRequest, RaidReturnRequest, REALM_TOPICS, TransferRequest } from './contracts'
 import type { TransferCommand } from './domain/village'
 
 /**
@@ -22,5 +22,9 @@ export function createRealmHandlers(service: VillageService): Record<string, Mes
   return {
     [REALM_TOPICS.withdraw]: handle('WithdrawResources'),
     [REALM_TOPICS.deposit]: handle('DepositResources'),
+    // Guerre : arrivée d'une armée chez le défenseur, puis retour chez l'attaquant.
+    [REALM_TOPICS.raid]: (message) => service.defend(RaidRequest.parse(message.payload)),
+    [REALM_TOPICS.raidReturn]: (message) =>
+      service.returnRaid(RaidReturnRequest.parse(message.payload)),
   }
 }

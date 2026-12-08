@@ -4,12 +4,37 @@
  * validation et des fonctions pures, sans aucun code propre au serveur.
  */
 import { z } from 'zod'
-import { BUILDINGS, type Stock } from './domain/catalog'
+import { BUILDINGS, MAX_BATCH, type Stock, UNITS } from './domain/catalog'
 
-export type { Building, Resource, Stock } from './domain/catalog'
-export { BUILDINGS, MAX_LEVEL, RESOURCES } from './domain/catalog'
-export type { DomainError, VillageView } from './domain/village'
-export { stockAt } from './domain/village'
+export type { Army, Building, Resource, Stock, Unit } from './domain/catalog'
+export {
+  BUILDINGS,
+  CATALOG,
+  MAP_SIZE,
+  MAX_BATCH,
+  MAX_LEVEL,
+  RESOURCES,
+  UNIT_CATALOG,
+  UNITS,
+} from './domain/catalog'
+export type {
+  Campaign,
+  DomainError,
+  RaidOutcome,
+  RaidReport,
+  TrainingBatch,
+  VillageView,
+} from './domain/village'
+export { armyAt, stockAt, trainingCost } from './domain/village'
+export {
+  attackOf,
+  carryOf,
+  coordinatesOf,
+  defenseOf,
+  distanceBetween,
+  headcount,
+  travelMs,
+} from './domain/war'
 
 /** Corps attendu pour fonder un village. */
 export const FoundVillageInput = z.object({
@@ -23,6 +48,30 @@ export const FoundVillageInput = z.object({
 /** Corps attendu pour améliorer un bâtiment : un bâtiment du catalogue. */
 export const UpgradeBuildingInput = z.object({
   building: z.enum(BUILDINGS),
+})
+
+/** Corps attendu pour entraîner des unités : une sorte d'unité et un nombre. */
+export const TrainUnitsInput = z.object({
+  unit: z.enum(UNITS),
+  count: z.number().int().min(1).max(MAX_BATCH),
+})
+
+/** Effectif d'une sorte d'unités : un entier positif ou nul. */
+const Headcount = z.number().int().min(0)
+
+/** Armée : un effectif par sorte d'unités, aucune autre clé. */
+export const ArmyInput = z
+  .object({
+    soldier: Headcount.optional(),
+    archer: Headcount.optional(),
+    knight: Headcount.optional(),
+  })
+  .strict()
+
+/** Corps attendu pour attaquer un village : le joueur visé et l'armée envoyée. */
+export const LaunchRaidInput = z.object({
+  targetId: z.string().min(1),
+  units: ArmyInput,
 })
 
 /** Préfixe commun aux noms des flux, et des canaux, de tous les villages. */
@@ -45,6 +94,10 @@ export const REALM_TOPICS = {
   withdraw: 'realm.withdraw',
   /** Verser des ressources à un village ; le versement ne peut pas être refusé. */
   deposit: 'realm.deposit',
+  /** Arrivée d'une armée au village visé : la bataille y est livrée. */
+  raid: 'realm.raid',
+  /** Retour d'une armée à son village, avec ses survivants et son butin. */
+  raidReturn: 'realm.raid-return',
 } as const
 
 /** Quantité d'une ressource dans un mouvement : un entier strictement positif. */
@@ -52,7 +105,13 @@ const Amount = z.number().int().positive()
 
 /** Quantités de ressources d'un mouvement : au moins une ressource, aucune autre clé. */
 export const ResourceAmounts = z
-  .object({ wood: Amount.optional(), stone: Amount.optional(), gold: Amount.optional() })
+  .object({
+    wood: Amount.optional(),
+    stone: Amount.optional(),
+    gold: Amount.optional(),
+    food: Amount.optional(),
+    iron: Amount.optional(),
+  })
   .strict()
   .refine((amounts) => Object.keys(amounts).length > 0, 'Au moins une ressource est attendue')
 
@@ -75,3 +134,43 @@ export interface TransferResult {
   /** Quantités manquantes, en cas de refus. */
   missing?: Partial<Stock>
 }
+
+// ---------------------------------------------------------------------------
+// Messages de guerre, échangés de village à village
+// ---------------------------------------------------------------------------
+
+/** Effectif complet de chaque sorte d'unités, pour les pertes d'une bataille. */
+const FullArmy = z.object({ soldier: Headcount, archer: Headcount, knight: Headcount })
+
+/** Quantités de ressources pillées : chaque ressource est facultative, et peut manquer. */
+const Loot = z.object({
+  wood: Headcount.optional(),
+  stone: Headcount.optional(),
+  gold: Headcount.optional(),
+  food: Headcount.optional(),
+  iron: Headcount.optional(),
+})
+
+/** Contenu du message d'arrivée d'une armée, remis au village visé. */
+export const RaidRequest = z.object({
+  raidId: z.string().min(1),
+  attackerId: z.string().min(1),
+  attackerName: z.string(),
+  defenderId: z.string().min(1),
+  units: ArmyInput,
+})
+export type RaidRequest = z.infer<typeof RaidRequest>
+
+/** Contenu du message de retour d'une armée, remis au village qui l'a envoyée. */
+export const RaidReturnRequest = z.object({
+  raidId: z.string().min(1),
+  attackerId: z.string().min(1),
+  defenderId: z.string().min(1),
+  defenderName: z.string(),
+  outcome: z.enum(['victory', 'defeat']),
+  survivors: ArmyInput,
+  attackerLosses: FullArmy,
+  defenderLosses: FullArmy,
+  loot: Loot,
+})
+export type RaidReturnRequest = z.infer<typeof RaidReturnRequest>

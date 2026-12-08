@@ -1,0 +1,33 @@
+/**
+ * Entrée publique « partagée » du module Carte : utilisable par le serveur
+ * comme par l'interface.
+ */
+
+/** Village présenté sur la carte du royaume. */
+export interface MapVillage {
+  playerId: string
+  name: string
+  /** Position sur la carte, déduite de l'identifiant du joueur par le Village. */
+  x: number
+  y: number
+  /** Somme des niveaux des bâtiments : une mesure de la taille du village. */
+  levels: number
+  /** Vrai si le joueur a envoyé un signal de présence récemment. */
+  online: boolean
+  /** Vrai pour le village du joueur qui consulte la carte. */
+  me: boolean
+}
+
+/** Carte renvoyée par l'API : le village du joueur, puis ceux des joueurs connectés. */
+export interface WorldMap {
+  villages: MapVillage[]
+}
+
+/** Intervalle entre deux signaux de présence envoyés par l'interface. */
+export const PRESENCE_HEARTBEAT_MS = 30_000
+
+/**
+ * Délai au-delà duquel un joueur sans signal n'est plus considéré comme connecté. Il laisse
+ * passer trois signaux manqués : un onglet en arrière-plan ralentit ses minuteries.
+ */
+export const ONLINE_TTL_MS = 120_000
