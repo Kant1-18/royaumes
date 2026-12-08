@@ -105,8 +105,8 @@ function center(hex: Hex) {
 }
 
 const WIDTH = SQ3 * (MAP_SIZE + 0.5)
-/** Proportions de la fenêtre de la carte, hauteur sur largeur. */
-const ratio = 0.72
+/** Proportions de la fenêtre de la carte, hauteur sur largeur, avant sa première mesure. */
+const DEFAULT_RATIO = 0.72
 const HEIGHT = 1.5 * (MAP_SIZE - 1) + 2
 
 /**
@@ -181,7 +181,7 @@ const RangeLayer = memo(function RangeLayer({ home }: { home: Hex }) {
 })
 
 /** Fenêtre visible de la carte, maintenue sur la carte : on ne fait pas défiler que de la mer. */
-function clamp(v: { x: number; y: number; w: number }) {
+function clamp(v: { x: number; y: number; w: number }, ratio: number) {
   const w = Math.max(10, Math.min(WIDTH + 2, v.w))
   const fit = (value: number, size: number, total: number) =>
     size >= total + 2 ? (total - size) / 2 : Math.max(-1, Math.min(total + 1 - size, value))
@@ -208,7 +208,7 @@ export interface HexMapProps {
 /**
  * Carte de guerre interactive : cases hexagonales du royaume, terres tenues aux couleurs de
  * leur seigneur, villages, armées et expéditions en marche. Elle se déplace en glissant, se
- * zoome à la molette ou par les boutons, et se parcourt au clavier avec les flèches.
+ * zoome à la molette, en pinçant ou par les boutons, et se parcourt au clavier avec les flèches.
  */
 export function HexMap({
   villages,
@@ -225,7 +225,27 @@ export function HexMap({
   const svg = useRef<SVGSVGElement>(null)
   // Fenêtre visible, en unités du dessin : elle s'ouvre centrée sur le village du joueur.
   const [view, setView] = useState(() =>
-    clamp({ x: homeCenter.x - 14, y: homeCenter.y - 10, w: 28 }),
+    clamp({ x: homeCenter.x - 14, y: homeCenter.y - 10, w: 28 }, DEFAULT_RATIO),
+  )
+  // Proportions réelles de la carte : plus haute que large sur un téléphone.
+  const [ratio, setRatio] = useState(DEFAULT_RATIO)
+  useEffect(() => {
+    const node = svg.current
+    if (!node) return
+    const observer = new ResizeObserver(() => {
+      const { width, height } = node.getBoundingClientRect()
+      if (width === 0) return
+      const next = height / width
+      setRatio(next)
+      setView((v) => clamp(v, next))
+    })
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [])
+  // Doigts posés sur la carte : deux doigts la zooment en pinçant.
+  const touches = useRef(new Map<number, { x: number; y: number }>())
+  const pinch = useRef<{ distance: number; w: number; anchor: { x: number; y: number } } | null>(
+    null,
   )
   const [hover, setHover] = useState<string | null>(null)
   const drag = useRef<{ x: number; y: number; vx: number; vy: number; moved: boolean } | null>(null)
@@ -246,7 +266,7 @@ export function HexMap({
       const c = around ?? { x: v.x + v.w / 2, y: v.y + (v.w * ratio) / 2 }
       const w = Math.max(10, Math.min(WIDTH + 2, v.w * factor))
       const k = w / v.w
-      return clamp({ w, x: c.x - (c.x - v.x) * k, y: c.y - (c.y - v.y) * k })
+      return clamp({ w, x: c.x - (c.x - v.x) * k, y: c.y - (c.y - v.y) * k }, ratio)
     })
   }
 
@@ -264,22 +284,67 @@ export function HexMap({
     return () => node.removeEventListener('wheel', listener)
   }, [])
 
+  /** Garde le pointeur sur la carte pendant un geste, même s'il en sort. */
+  function capture(e: PointerEvent<SVGSVGElement>) {
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId)
+    } catch {
+      // Le pointeur n'est déjà plus actif : le geste continue sans capture.
+    }
+  }
+
+  /** Milieu et écart des deux doigts posés sur la carte. */
+  function fingers() {
+    const [a, b] = [...touches.current.values()]
+    return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, distance: Math.hypot(a.x - b.x, a.y - b.y) }
+  }
+
   function onPointerDown(e: PointerEvent<SVGSVGElement>) {
+    touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    if (touches.current.size === 2) {
+      // Second doigt : le glissement devient un pincement, qui ne choisit aucune case.
+      const f = fingers()
+      const anchor = toMap(f.x, f.y)
+      if (anchor) pinch.current = { distance: Math.max(f.distance, 1), w: view.w, anchor }
+      if (drag.current) drag.current.moved = true
+      capture(e)
+      return
+    }
     drag.current = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y, moved: false }
   }
   function onPointerMove(e: PointerEvent<SVGSVGElement>) {
-    const d = drag.current
     const box = svg.current?.getBoundingClientRect()
+    if (touches.current.has(e.pointerId)) {
+      touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    }
+    const p0 = pinch.current
+    if (p0 && box && touches.current.size === 2) {
+      const f = fingers()
+      const w = Math.max(10, Math.min(WIDTH + 2, (p0.w * p0.distance) / Math.max(f.distance, 1)))
+      // Le point de la carte saisi entre les doigts reste sous les doigts.
+      setView(
+        clamp(
+          {
+            w,
+            x: p0.anchor.x - ((f.x - box.left) / box.width) * w,
+            y: p0.anchor.y - ((f.y - box.top) / box.height) * w * ratio,
+          },
+          ratio,
+        ),
+      )
+      return
+    }
+    const d = drag.current
     if (d && box && e.buttons === 1) {
       const dx = e.clientX - d.x
       const dy = e.clientY - d.y
       if (!d.moved && Math.hypot(dx, dy) > 5) {
         d.moved = true
-        e.currentTarget.setPointerCapture(e.pointerId)
+        capture(e)
       }
       if (d.moved) {
         setView((v) =>
-          clamp({ ...v, x: d.vx - (dx / box.width) * v.w, y: d.vy - (dy / box.height) * h }),
+          clamp({ ...v, x: d.vx - (dx / box.width) * v.w, y: d.vy - (dy / box.height) * h }, ratio),
         )
       }
       return
@@ -289,9 +354,17 @@ export function HexMap({
     setHover(hex ? tileIdOf(hex) : null)
   }
   function onPointerUp(e: PointerEvent<SVGSVGElement>) {
+    touches.current.delete(e.pointerId)
+    if (pinch.current) {
+      // Fin du pincement : le doigt restant ne déplace ni ne choisit rien.
+      if (touches.current.size < 2) pinch.current = null
+      drag.current = null
+      return
+    }
     const d = drag.current
     drag.current = null
-    if (d?.moved) return
+    // Sans appui enregistré (fin d'un pincement) ou après un glissement, rien n'est choisi.
+    if (!d || d.moved) return
     const p = toMap(e.clientX, e.clientY)
     const hex = p && hexAt(p.x, p.y)
     if (hex) onSelect(tileIdOf(hex))
@@ -320,7 +393,7 @@ export function HexMap({
     setView((v) => {
       const vh = v.w * ratio
       const inside = c.x > v.x + 2 && c.x < v.x + v.w - 2 && c.y > v.y + 2 && c.y < v.y + vh - 2
-      return inside ? v : clamp({ ...v, x: c.x - v.w / 2, y: c.y - vh / 2 })
+      return inside ? v : clamp({ ...v, x: c.x - v.w / 2, y: c.y - vh / 2 }, ratio)
     })
   }
 
@@ -345,6 +418,11 @@ export function HexMap({
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
+        onPointerCancel={(e) => {
+          touches.current.delete(e.pointerId)
+          pinch.current = null
+          drag.current = null
+        }}
         onPointerLeave={() => setHover(null)}
         onKeyDown={onKeyDown}
       >
@@ -538,7 +616,10 @@ export function HexMap({
           aria-label="Revenir à mon village"
           onClick={() =>
             setView((v) =>
-              clamp({ ...v, x: homeCenter.x - v.w / 2, y: homeCenter.y - (v.w * ratio) / 2 }),
+              clamp(
+                { ...v, x: homeCenter.x - v.w / 2, y: homeCenter.y - (v.w * ratio) / 2 },
+                ratio,
+              ),
             )
           }
         >

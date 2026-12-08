@@ -265,6 +265,7 @@ export const BANNER_COLORS = {
   ember: '#ef7a54',
   ivory: '#e9e1cc',
   night: '#2b3550',
+  pink: '#e86fae',
 } as const
 export type BannerColor = keyof typeof BANNER_COLORS
 
@@ -276,6 +277,7 @@ export const ROOF_COLORS = {
   green: '#4fa96a',
   purple: '#9b6bd8',
   ochre: '#d99a3d',
+  pink: '#ec7fb5',
 } as const
 export type RoofColor = keyof typeof ROOF_COLORS
 
@@ -289,6 +291,7 @@ export const EMBLEMS = {
   tree: '🌳',
   sun: '☀️',
   moon: '🌙',
+  cat: '🐱',
 } as const
 export type Emblem = keyof typeof EMBLEMS
 

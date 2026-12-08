@@ -37,6 +37,11 @@ describe('Village - apparence', () => {
     expect(view.style).toEqual({ ...style, motto: 'Toujours' })
   })
 
+  it('accepte le rose et le chat', () => {
+    const style: VillageStyle = { ...DEFAULT_STYLE, banner: 'pink', roof: 'pink', emblem: 'cat' }
+    expect(decide(village, { type: 'CustomizeVillage', style }, T0).ok).toBe(true)
+  })
+
   it('refuse une couleur inconnue', () => {
     const style = { ...DEFAULT_STYLE, banner: 'fuchsia' } as unknown as VillageStyle
     expect(decide(village, { type: 'CustomizeVillage', style }, T0)).toEqual({

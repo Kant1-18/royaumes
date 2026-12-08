@@ -150,6 +150,7 @@ export function VillageScreen({ userId }: { userId: string }) {
   const [selected, setSelected] = useState<Building | null>(null)
   // Apparence en cours de choix : la scène la montre avant qu'elle soit enregistrée.
   const [draft, setDraft] = useState<VillageStyle | null>(null)
+  const [styleError, setStyleError] = useState<string | null>(null)
   const cards = useRef<Partial<Record<Building, HTMLElement | null>>>({})
   // Un clic dans la scène 3D amène la fiche du bâtiment à l'écran.
   function select(building: Building) {
@@ -194,8 +195,13 @@ export function VillageScreen({ userId }: { userId: string }) {
   async function customize(style: VillageStyle) {
     const res = await client.village.style.$post({ json: style })
     const body = await res.json()
+    if ('error' in body) {
+      setStyleError(ERRORS[body.error.code])
+      return
+    }
+    setStyleError(null)
+    setDraft(null)
     handle(body)
-    if (!('error' in body)) setDraft(null)
   }
   function handle(body: { view: VillageView } | { error: ApiError }) {
     if ('error' in body) {
@@ -332,6 +338,7 @@ export function VillageScreen({ userId }: { userId: string }) {
         draft={draft}
         onChange={setDraft}
         onSave={customize}
+        error={styleError}
         lands={view.tiles}
       />
 
@@ -453,6 +460,37 @@ const SEASON_LOOK: Record<Season, { grass: string; leaf: string; leafLight: stri
   winter: { grass: '#e6f0f4', leaf: '#8fb3c4', leafLight: '#d8ecf4' },
 }
 
+/** Noms des couleurs de bannière et de toits. */
+const COLOR_LABELS: Record<keyof typeof BANNER_COLORS | keyof typeof ROOF_COLORS, string> = {
+  crimson: 'cramoisi',
+  azure: 'azur',
+  emerald: 'émeraude',
+  gold: 'or',
+  violet: 'violet',
+  ember: 'braise',
+  ivory: 'ivoire',
+  night: 'nuit',
+  pink: 'rose',
+  red: 'rouge',
+  blue: 'bleu',
+  slate: 'ardoise',
+  green: 'vert',
+  purple: 'pourpre',
+  ochre: 'ocre',
+}
+
+const EMBLEM_LABELS: Record<keyof typeof EMBLEMS, string> = {
+  castle: 'château',
+  lion: 'lion',
+  eagle: 'aigle',
+  dragon: 'dragon',
+  wolf: 'loup',
+  tree: 'arbre',
+  sun: 'soleil',
+  moon: 'lune',
+  cat: 'chat',
+}
+
 const SEASON_LABELS: Record<Season, string> = {
   spring: '🌸 Printemps',
   summer: '☀️ Été',
@@ -476,12 +514,14 @@ function StylePanel({
   draft,
   onChange,
   onSave,
+  error,
   lands,
 }: {
   saved: VillageStyle
   draft: VillageStyle | null
   onChange: (style: VillageStyle | null) => void
   onSave: (style: VillageStyle) => void
+  error: string | null
   lands: VillageView['tiles']
 }) {
   const style = draft ?? saved
@@ -504,7 +544,8 @@ function StylePanel({
                 key={color}
                 type="button"
                 className="swatch"
-                aria-label={`Bannière ${color}`}
+                aria-label={`Bannière ${COLOR_LABELS[color]}`}
+                title={COLOR_LABELS[color]}
                 aria-pressed={style.banner === color}
                 style={{ background: BANNER_COLORS[color] }}
                 onClick={() => set({ banner: color })}
@@ -519,7 +560,8 @@ function StylePanel({
                 type="button"
                 className="swatch"
                 data-shape="roof"
-                aria-label={`Toits ${color}`}
+                aria-label={`Toits ${COLOR_LABELS[color]}`}
+                title={COLOR_LABELS[color]}
                 aria-pressed={style.roof === color}
                 style={{ background: ROOF_COLORS[color] }}
                 onClick={() => set({ roof: color })}
@@ -533,7 +575,8 @@ function StylePanel({
                 key={emblem}
                 type="button"
                 className="swatch emblem"
-                aria-label={`Emblème ${emblem}`}
+                aria-label={`Emblème ${EMBLEM_LABELS[emblem]}`}
+                title={EMBLEM_LABELS[emblem]}
                 aria-pressed={style.emblem === emblem}
                 onClick={() => set({ emblem })}
               >
@@ -579,6 +622,11 @@ function StylePanel({
               </button>
             )}
           </div>
+          {error && (
+            <p className="error" role="status">
+              {error}
+            </p>
+          )}
         </div>
         <div className="lands">
           <h2>Terres conquises</h2>
