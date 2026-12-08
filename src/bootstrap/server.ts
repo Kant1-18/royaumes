@@ -33,11 +33,11 @@ export function getServer(): Server {
     const { db, ready } = createDatabase()
     const store = createEventStore(db)
     const auth = createBetterAuth(db)
-    // Durée maximale d'un flux temps réel : 240 s par défaut, sous la limite de 300 s de Vercel.
+    // Durée maximale d'un flux temps réel : 240 s par défaut ; le client se reconnecte ensuite.
     // La variable STREAM_MAX_SECONDS permet de la raccourcir pour observer la reconnexion.
     const maxStreamMs = Number(process.env.STREAM_MAX_SECONDS ?? 240) * 1000
     // Service Village extrait (TD11) : utilisé seulement si son adresse et le secret partagé
-    // sont définis. Sur Vercel, ils ne le sont pas : le Village s'exécute dans le processus.
+    // sont définis. En production, ils ne le sont pas : le Village s'exécute dans le processus.
     const url = process.env.REALM_SERVICE_URL
     const secret = process.env.SERVICE_SECRET
     const realmService = url && secret ? { url, secret } : undefined

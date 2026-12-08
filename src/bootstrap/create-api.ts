@@ -179,7 +179,7 @@ export function createApi({
   //    entièrement traitées par l'adaptateur d'authentification.
   app.on(['GET', 'POST'], '/auth/*', (c) => auth.handler(c.req.raw))
 
-  // Tâches quotidiennes : réservées à la tâche planifiée de Vercel, qui s'authentifie
+  // Tâches quotidiennes : réservées à la planification interne (instrumentation.ts), qui s'authentifie
   // par un secret, et non par une session de joueur.
   app.route(
     '/cron',

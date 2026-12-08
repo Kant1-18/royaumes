@@ -19,7 +19,6 @@ import {
   type Expedition,
   expeditionOrigin,
   type Hex,
-  hexDistance,
   hexOf,
   isClaimable,
   MAP_SIZE,

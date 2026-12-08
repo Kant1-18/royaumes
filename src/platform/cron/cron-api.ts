@@ -9,7 +9,7 @@ type TaskReport = { ok: true; result: unknown } | { ok: false; error: string }
 
 /**
  * Sous-application des tâches planifiées, montée sur /api/cron.
- * La tâche planifiée de Vercel appelle chaque jour la route /daily, avec l'en-tête
+ * La planification interne (instrumentation.ts) appelle chaque jour la route /daily, avec l'en-tête
  * « Authorization: Bearer <CRON_SECRET> » ; toute autre requête est refusée.
  * Les tâches sont fournies par la racine de composition : la plateforme ne connaît aucun module.
  */

@@ -4,34 +4,27 @@ import type { Db } from '../db/client'
 import type { AuthPort } from './port'
 import { account, rateLimit, session, user, verification } from './schema'
 
+/** Vrai lorsque l'application est hébergée sur Railway, qui définit cette variable. */
+const onRailway = Boolean(process.env.RAILWAY_ENVIRONMENT_ID)
+
 /**
- * Domaines attribués par Vercel au déploiement en cours : le domaine de production,
- * celui de la branche, et celui propre à ce déploiement. Vercel les fournit
- * par des variables d'environnement, sans le préfixe https://.
+ * Domaine public attribué par Railway au service, sans le préfixe https://.
+ * Il reste autorisé même lorsqu'un domaine personnalisé est déclaré dans BETTER_AUTH_URL.
  */
-function vercelOrigins(): string[] {
-  return [
-    process.env.VERCEL_PROJECT_PRODUCTION_URL,
-    process.env.VERCEL_BRANCH_URL,
-    process.env.VERCEL_URL,
-  ]
-    .filter((host): host is string => Boolean(host))
-    .map((host) => `https://${host}`)
+function railwayOrigins(): string[] {
+  const host = process.env.RAILWAY_PUBLIC_DOMAIN
+  return host ? [`https://${host}`] : []
 }
 
 /**
  * Adresse publique de l'application.
- * 1. BETTER_AUTH_URL, si elle est définie ;
- * 2. en production sur Vercel, le domaine de production du projet ;
- * 3. sur un autre déploiement Vercel (aperçu d'une branche), le domaine de ce déploiement ;
- * 4. en local, http://localhost:3000.
+ * 1. BETTER_AUTH_URL, si elle est définie (domaine personnalisé) ;
+ * 2. sur Railway, le domaine public du service ;
+ * 3. en local, http://localhost:3000.
  */
 function resolveBaseUrl(): string {
   if (process.env.BETTER_AUTH_URL) return process.env.BETTER_AUTH_URL
-  if (process.env.VERCEL_ENV === 'production' && process.env.VERCEL_PROJECT_PRODUCTION_URL) {
-    return `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
-  }
-  if (process.env.VERCEL_URL) return `https://${process.env.VERCEL_URL}`
+  if (process.env.RAILWAY_PUBLIC_DOMAIN) return `https://${process.env.RAILWAY_PUBLIC_DOMAIN}`
   return 'http://localhost:3000'
 }
 
@@ -43,7 +36,7 @@ function resolveBaseUrl(): string {
 function resolveSecret(): string {
   const secret = process.env.BETTER_AUTH_SECRET
   if (secret) return secret
-  if (process.env.NODE_ENV === 'production' && process.env.VERCEL) {
+  if (process.env.NODE_ENV === 'production' && onRailway) {
     throw new Error('BETTER_AUTH_SECRET est obligatoire en production.')
   }
   return 'dev-only-secret-not-for-production-use-0123456789'
@@ -63,12 +56,12 @@ export function createBetterAuth(db: Db): AuthPort {
     baseURL: resolveBaseUrl(),
     // Origines autorisées : seules les adresses de ce projet peuvent émettre des requêtes
     // accompagnées d'un cookie de session (protection contre la falsification de requête).
-    trustedOrigins: [resolveBaseUrl(), ...vercelOrigins()],
+    trustedOrigins: [resolveBaseUrl(), ...railwayOrigins()],
     // Limitation du nombre de tentatives (TD4). Les compteurs sont conservés dans la base
     // (TD11) : toutes les instances de l'application partagent la même limite. Chaque
     // tentative est comptée par une mise à jour conditionnelle, sûre en cas d'accès simultanés.
     rateLimit: {
-      enabled: process.env.AUTH_RATE_LIMIT !== 'off' || Boolean(process.env.VERCEL),
+      enabled: process.env.AUTH_RATE_LIMIT !== 'off' || onRailway,
       storage: 'database',
       customRules: {
         '/sign-up/email': { window: 60, max: 40 },

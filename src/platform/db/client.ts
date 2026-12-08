@@ -25,8 +25,9 @@ const MIGRATIONS = path.join(process.cwd(), 'drizzle')
 
 /**
  * Crée la connexion à la base de données.
- * - Si DATABASE_URL est définie (production, TD5) : PostgreSQL hébergé, par le pilote pg.
- *   Les migrations y sont appliquées lors du déploiement, et non au démarrage.
+ * - Si DATABASE_URL est définie (production) : PostgreSQL hébergé sur Railway, joint par le
+ *   réseau privé du projet, par le pilote pg. Les migrations y sont appliquées avant chaque
+ *   déploiement (commande de pré-déploiement), et non au démarrage.
  * - Sinon (développement) : PGlite, dont les données sont conservées dans .data/<name>,
  *   et dont les migrations sont appliquées au démarrage. Le nom distingue les bases de
  *   plusieurs processus : l'application (pglite) et le service Village extrait (TD11).
@@ -37,11 +38,11 @@ export function createDatabase(url = process.env.DATABASE_URL, name = 'pglite'):
     return { db: drizzlePg(pool) as unknown as Db, ready: Promise.resolve() }
   }
 
-  // Sur Vercel, l'absence de DATABASE_URL est une erreur de configuration :
+  // Sur Railway, l'absence de DATABASE_URL est une erreur de configuration :
   // PGlite y écrirait sur un disque éphémère, et les données seraient perdues.
-  if (process.env.VERCEL) {
+  if (process.env.RAILWAY_ENVIRONMENT_ID) {
     throw new Error(
-      'DATABASE_URL est absente : connectez une base Neon au projet Vercel, puis redéployez.',
+      'DATABASE_URL est absente : référencez la base Postgres du projet Railway, puis redéployez.',
     )
   }
 
