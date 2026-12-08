@@ -20,7 +20,8 @@
     "verify": "pnpm lint && pnpm typecheck && pnpm lint:archi && pnpm test",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx scripts/migrate.ts",
-    "railway-build": "pnpm verify && next build"
+    "railway-build": "pnpm verify && next build",
+    "railway-start": "pnpm db:migrate && next start"
   },
   "dependencies": {
     "@electric-sql/pglite": "0.5.9",

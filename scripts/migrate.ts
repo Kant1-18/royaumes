@@ -1,7 +1,7 @@
 /**
  * Applique les migrations SQL du répertoire drizzle/ à la base de production.
- * Ce script est la commande de pré-déploiement de Railway (railway.json) : il s'exécute après
- * la construction, avant la mise en ligne, avec accès au réseau privé où se trouve la base.
+ * Sur Railway, il est lancé au démarrage du service (pnpm railway-start), avant le serveur,
+ * avec accès au réseau privé où se trouve la base. Les migrations déjà appliquées sont ignorées.
  * En local, sans DATABASE_URL, il ne fait rien : PGlite applique ses migrations au démarrage.
  */
 import { drizzle } from 'drizzle-orm/node-postgres'
