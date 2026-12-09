@@ -71,6 +71,25 @@ export function AccountScreen() {
           </p>
         )}
       </section>
+
+      <section className="panel credits" aria-label="Crédits">
+        <h2>Crédits</h2>
+        <p className="muted">
+          Emblèmes héraldiques :{' '}
+          <a href="https://game-icons.net" target="_blank" rel="noreferrer">
+            game-icons.net
+          </a>{' '}
+          (Lorc, Delapouite et contributeurs), sous licence{' '}
+          <a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noreferrer">
+            CC BY 3.0
+          </a>
+          . Icônes des bâtiments et des objets :{' '}
+          <a href="https://lucide.dev" target="_blank" rel="noreferrer">
+            Lucide
+          </a>
+          , sous licence ISC.
+        </p>
+      </section>
     </>
   )
 }

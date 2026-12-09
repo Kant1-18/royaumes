@@ -583,10 +583,10 @@ const COLOR_LABELS: Record<keyof typeof BANNER_COLORS | keyof typeof ROOF_COLORS
 
 const EMBLEM_LABELS: Record<keyof typeof EMBLEMS, string> = {
   castle: 'château',
-  lion: 'couronne',
-  eagle: 'oiseau',
-  dragon: 'flamme',
-  wolf: 'cavalier',
+  lion: 'lion',
+  eagle: 'aigle',
+  dragon: 'dragon',
+  wolf: 'loup',
   tree: 'arbre',
   sun: 'soleil',
   moon: 'lune',
