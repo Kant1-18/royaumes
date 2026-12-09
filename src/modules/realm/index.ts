@@ -22,13 +22,18 @@ export interface RealmModuleDeps {
    * les batailles et les retours d'armées dont le trajet est terminé.
    */
   dispatch?: () => Promise<unknown>
+  /**
+   * Distribution en arrière-plan, quand le serveur bat lui-même (Railway) : les consultations
+   * et les départs d'armées répondent sans l'attendre.
+   */
+  kick?: () => void
 }
 
 /**
  * Fabrique du module : assemble l'adaptateur, le service, l'API, la règle du canal et les
  * gestionnaires de messages, que la racine de composition confie au distributeur.
  */
-export function createRealmModule({ store, clock, dispatch }: RealmModuleDeps) {
+export function createRealmModule({ store, clock, dispatch, kick }: RealmModuleDeps) {
   const repo = createEventStoreVillageRepository(store)
   const service = createVillageService(repo, clock)
 
@@ -39,7 +44,7 @@ export function createRealmModule({ store, clock, dispatch }: RealmModuleDeps) {
   }
 
   return {
-    api: createRealmApi(service, dispatch),
+    api: createRealmApi(service, dispatch, kick),
     channelPolicy,
     handlers: createRealmHandlers(service),
     personalData: createRealmPersonalData(service),

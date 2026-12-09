@@ -174,6 +174,20 @@ export function createDispatcher(
     return { delivered, failed }
   }
 
+  /**
+   * Lance une distribution en arrière-plan, sans l'attendre : la requête qui la déclenche
+   * répond aussitôt. Une seule à la fois ; un appel pendant qu'elle tourne ne fait rien.
+   */
+  let running: Promise<unknown> | null = null
+  function kick() {
+    if (running) return
+    running = dispatch()
+      .catch((error) => console.error('Distribution en arrière-plan en échec', error))
+      .finally(() => {
+        running = null
+      })
+  }
+
   /** Nombre de messages en attente, et de messages abandonnés après trop de tentatives. */
   async function status() {
     const [row] = await db
@@ -220,7 +234,7 @@ export function createDispatcher(
     return updated.length === 1
   }
 
-  return { register, registerFallback, handle, dispatch, status, abandoned, retry }
+  return { register, registerFallback, handle, dispatch, kick, status, abandoned, retry }
 }
 
 /** Type du distributeur, déduit de sa fabrique. */

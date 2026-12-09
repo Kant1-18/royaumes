@@ -43,13 +43,23 @@ const STATUS: Record<DomainError['code'], 404 | 409 | 422> = {
  * Chaque route traduit une requête HTTP en appel au service, puis le résultat
  * en réponse HTTP. Aucune règle métier n'est écrite ici.
  */
-export function createRealmApi(service: VillageService, dispatch?: () => Promise<unknown>) {
+export function createRealmApi(
+  service: VillageService,
+  dispatch?: () => Promise<unknown>,
+  kick?: () => void,
+) {
+  // Distribution déclenchée par une consultation ou un départ d'armée : en arrière-plan quand
+  // le serveur bat lui-même, sinon attendue avant de répondre.
+  const nudge = async () => {
+    if (kick) kick()
+    else await dispatch?.()
+  }
   return (
     new Hono<AppEnv>()
       // La consultation distribue d'abord la boîte d'envoi : les armées arrivées à destination
       // livrent bataille, et celles qui sont rentrées rejoignent leur village.
       .get('/village', async (c) => {
-        await dispatch?.()
+        await nudge()
         return c.json({ view: await service.getView(c.var.userId) })
       })
 
@@ -134,7 +144,7 @@ export function createRealmApi(service: VillageService, dispatch?: () => Promise
       .post('/village/expeditions', validateJson(SendExpeditionInput), async (c) => {
         const { tileId, units, path } = c.req.valid('json')
         const result = await service.sendExpedition(c.var.userId, tileId, units, path)
-        if (result.ok) await dispatch?.()
+        if (result.ok) await nudge()
         return result.ok
           ? c.json({ view: result.view }, 201)
           : c.json({ error: result.error }, STATUS[result.error.code])
@@ -143,7 +153,7 @@ export function createRealmApi(service: VillageService, dispatch?: () => Promise
       .post('/village/raids', validateJson(LaunchRaidInput), async (c) => {
         const { targetId, units, path } = c.req.valid('json')
         const result = await service.launchRaid(c.var.userId, targetId, units, path)
-        if (result.ok) await dispatch?.()
+        if (result.ok) await nudge()
         return result.ok
           ? c.json({ view: result.view }, 201)
           : c.json({ error: result.error }, STATUS[result.error.code])

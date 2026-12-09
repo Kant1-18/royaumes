@@ -47,6 +47,11 @@ export interface ApiDeps {
    * sur Vercel ; présent, toutes ses fonctions sont demandées au service, à cette adresse.
    */
   realmService?: { url: string; secret: string; fetch?: typeof fetch }
+  /**
+   * Vrai quand le serveur bat lui-même (/api/cron/pulse) : les consultations et les marches
+   * déclenchent la distribution en arrière-plan, sans la faire attendre aux joueurs.
+   */
+  backgroundDispatch?: boolean
 }
 
 /**
@@ -64,11 +69,15 @@ export function createApi({
   cronSecret,
   outbox,
   realmService,
+  backgroundDispatch = false,
 }: ApiDeps) {
   // 0. Briques de la plateforme partagées par plusieurs modules.
   const projections = createProjectionRunner(db)
   // Distributeur de la boîte d'envoi : les modules lui confient leurs gestionnaires de messages.
   const dispatcher = createDispatcher(db, outbox)
+  const kick = backgroundDispatch ? () => dispatcher.kick() : undefined
+  // Marches et rappels : distribution en arrière-plan si le serveur bat, attendue sinon.
+  const marchDispatch = kick ? async () => kick() : () => dispatcher.dispatch()
 
   // 1. Instanciation des modules, avec les dépendances fournies par la plateforme.
   const system = createSystemModule()
@@ -78,7 +87,7 @@ export function createApi({
     ? createRemoteRealmModule({ ...realmService, store, projections })
     : null
   const realm =
-    remoteRealm ?? createRealmModule({ store, clock, dispatch: () => dispatcher.dispatch() })
+    remoteRealm ?? createRealmModule({ store, clock, dispatch: () => dispatcher.dispatch(), kick })
   const dungeon = createDungeonModule({ store, db, projections, clock })
   const ranking = createRankingModule({ db, projections })
   // Le Marché déclenche la distribution après ses commandes et ses consultations.
@@ -103,7 +112,7 @@ export function createApi({
     db,
     projections,
     villageOwner: worldMap.villageOwner,
-    dispatch: () => dispatcher.dispatch(),
+    dispatch: marchDispatch,
     clock,
   })
 

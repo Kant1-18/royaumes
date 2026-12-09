@@ -50,6 +50,9 @@ export function getServer(): Server {
         realtime: { maxStreamMs },
         cronSecret: process.env.CRON_SECRET,
         realmService,
+        // Sur Railway, le serveur bat lui-même (instrumentation.ts) : les joueurs n'attendent
+        // plus la distribution de la boîte d'envoi.
+        backgroundDispatch: Boolean(process.env.RAILWAY_ENVIRONMENT_ID && process.env.CRON_SECRET),
       }),
       auth,
       ready,

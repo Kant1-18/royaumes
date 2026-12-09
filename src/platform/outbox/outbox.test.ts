@@ -61,6 +61,30 @@ describe("Boîte d'envoi : distribution", () => {
     expect(await dispatcher.status()).toEqual({ pending: 0, abandoned: 0 })
   })
 
+  it('distribue en arrière-plan sans être attendue, une seule distribution à la fois', async () => {
+    let release = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const received: number[] = []
+    const dispatcher = createDispatcher(db)
+    dispatcher.register({
+      'test.ping': async (message) => {
+        await gate
+        received.push(message.payload.n as number)
+      },
+    })
+    await store.append('s-1', 0, [{ type: 'A', data: {} }], [ping(1)])
+
+    // L'appel rend la main aussitôt ; un second appel pendant la distribution ne fait rien.
+    dispatcher.kick()
+    dispatcher.kick()
+    expect(received).toEqual([])
+    release()
+    await expect.poll(() => received).toEqual([1])
+    await expect.poll(async () => (await dispatcher.status()).pending).toBe(0)
+  })
+
   it('remet aussi les messages produits par les gestionnaires pendant la distribution', async () => {
     const dispatcher = createDispatcher(db)
     dispatcher.register({
