@@ -569,8 +569,36 @@ a.button {
 /* ---------------------------------------------------------------------------
  * Guerre : carte du royaume et panneau d'attaque.
  * ------------------------------------------------------------------------- */
-.war { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr); gap: 16px; align-items: start; margin-bottom: 16px; }
-@media (max-width: 900px) { .war { grid-template-columns: 1fr; } }
+/* La carte occupe toute la largeur et presque toute la hauteur de l'écran ; les actions
+   s'ouvrent dans un volet posé par-dessus, et les menus dans une barre flottante. */
+.war-stage { position: relative; height: calc(100dvh - 240px); min-height: 520px; margin-bottom: 16px; }
+/* Sur un grand écran, la carte déborde de la colonne de texte, jusqu'aux bords de la fenêtre. */
+@media (min-width: 1240px) {
+  .war-stage { left: 50%; width: min(1760px, calc(100vw - 48px)); margin-left: calc(-1 * min(880px, 50vw - 24px)); }
+}
+.war-stage .hex-map { aspect-ratio: auto; height: 100%; }
+.war-menu { position: absolute; top: 12px; left: 12px; z-index: 3; display: flex; flex-wrap: wrap; gap: 6px; max-width: calc(100% - 80px); }
+.war-menu button { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 999px; font-size: 0.9rem; background: rgb(10 12 18 / 0.78); color: var(--ink); border: 1px solid var(--panel-border); box-shadow: 0 8px 20px -10px rgb(0 0 0 / 0.7); backdrop-filter: blur(6px); }
+.war-menu button[aria-pressed='true'] { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+.menu-count { min-width: 1.6em; padding: 0 6px; border-radius: 999px; background: rgb(255 255 255 / 0.14); font-size: 0.78rem; text-align: center; font-variant-numeric: tabular-nums; }
+.war-menu button[aria-pressed='true'] .menu-count { background: rgb(0 0 0 / 0.18); }
+.war-drawer { position: absolute; top: 12px; right: 60px; max-height: calc(100% - 24px); z-index: 4; width: min(420px, calc(100% - 84px)); overflow-y: auto; overscroll-behavior: contain; padding-top: 8px; background: var(--panel-solid); }
+.drawer-close { position: sticky; top: 0; float: right; z-index: 1; width: 36px; height: 36px; padding: 0; border-radius: 50%; font-size: 1.3rem; line-height: 1; margin: 0 0 4px 8px; }
+.war-drawer h2 { margin: 4px 0; font-family: var(--font-display); }
+.war-drawer > div > button.ghost { width: 100%; margin-top: 10px; }
+.war-drawer .offers, .war-drawer .reports { margin-top: 10px; }
+@media (max-width: 700px) {
+  /* Téléphone : la carte prend l'écran ; le volet monte du bas, la barre de menus en haut. */
+  .war-stage { height: calc(100dvh - 190px); min-height: 440px; }
+  .war-menu { top: 8px; left: 8px; max-width: calc(100% - 64px); gap: 4px; }
+  .war-menu button { padding: 7px 10px; font-size: 0.82rem; }
+  .war-menu button span { display: none; }
+  .war-drawer { top: auto; left: 8px; right: 8px; bottom: 8px; width: auto; max-height: 64%; }
+  /* En-tête resserré : la carte remonte et occupe l'écran. */
+  .war-head { margin-bottom: 8px; }
+  .war-head .eyebrow, .war-head .badge { display: none; }
+  .war-head h1 { font-size: 1.5rem; margin: 0; }
+}
 /* Carte hexagonale de la guerre : elle se déplace en glissant et se zoome. */
 .hex-map { position: relative; aspect-ratio: 1 / 0.72; border-radius: var(--radius); overflow: hidden; border: 1px solid var(--panel-border); box-shadow: var(--shadow); background: #5b8fb3; touch-action: none; user-select: none; }
 .hex-map svg { display: block; width: 100%; height: 100%; cursor: grab; outline: none; }
@@ -582,11 +610,11 @@ a.button {
 .hex-legend li { display: inline-flex; align-items: center; gap: 4px; }
 .hex-legend i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
 .hex-legend i.range { background: rgb(255 255 255 / 0.5); }
-@media (max-width: 900px) { .war-side { position: static; } }
 @media (max-width: 600px) {
   .hex-legend { display: none; }
   /* Sur un téléphone, la carte est presque carrée : plus de cases visibles d'un coup. */
   .hex-map { aspect-ratio: 1 / 1.05; }
+  .war-stage .hex-map { aspect-ratio: auto; }
   .hex-controls { top: 8px; right: 8px; }
   .hex-controls button { width: 40px; height: 40px; }
   .screen-head .badge, .screen-head .status { font-size: 0.72rem; padding: 3px 8px; }
@@ -598,7 +626,6 @@ a.button {
 }
 .tile-owner { display: flex; align-items: center; gap: 8px; margin: 8px 0; font-weight: 600; }
 .tile-owner i { width: 14px; height: 14px; border-radius: 4px; border: 1px solid rgb(0 0 0 / 0.4); }
-.war-side > div > button.ghost { width: 100%; margin-top: 10px; }
 
 /* Blason, devise et atelier d'apparence du village. */
 .crest { display: inline-grid; place-items: center; width: 1.5em; height: 1.5em; border-radius: 8px 8px 50% 50%; background: var(--banner, var(--accent)); box-shadow: inset 0 -3px 0 rgb(0 0 0 / 0.2), 0 4px 12px -4px rgb(0 0 0 / 0.6); font-size: 0.8em; vertical-align: middle; }
@@ -619,8 +646,6 @@ a.button {
 .land-list { list-style: none; padding: 0; margin: 10px 0; display: grid; gap: 4px; max-height: 180px; overflow: auto; }
 .land-list li { display: flex; justify-content: space-between; padding: 6px 10px; border-radius: 8px; background: rgb(255 255 255 / 0.04); }
 .map-name { font-family: var(--font-display); font-weight: 700; fill: #3b2514; paint-order: stroke; stroke: rgb(250 240 215 / 0.85); stroke-width: 0.2; pointer-events: none; }
-.war-side { position: sticky; top: 16px; display: grid; gap: 12px; }
-.war-side h2 { margin: 4px 0; font-family: var(--font-display); }
 .dispatch { display: grid; gap: 10px; margin: 12px 0; }
 .dispatch-row { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; align-items: center; font-size: 0.9rem; }
 .dispatch-row > span { display: flex; gap: 6px; align-items: center; }

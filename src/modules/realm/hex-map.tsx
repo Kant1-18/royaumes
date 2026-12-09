@@ -335,6 +335,9 @@ export function HexMap({
   const homeCenter = hexCenter(home)
   const hexes = useMemo(() => hexesOf(seed), [seed])
   const svg = useRef<SVGSVGElement>(null)
+  // Case du village, lue par l'ajustement du premier affichage sans le relancer.
+  const homeRef = useRef(home)
+  homeRef.current = home
   // Fenêtre visible, en unités du dessin : elle s'ouvre centrée sur le village du joueur.
   const [view, setView] = useState(() =>
     clamp({ x: homeCenter.x - 14, y: homeCenter.y - 10, w: 28 }, DEFAULT_RATIO),
@@ -353,11 +356,21 @@ export function HexMap({
   useEffect(() => {
     const node = svg.current
     if (!node) return
+    // Au premier affichage, le zoom suit la taille réelle de la carte : environ 36 pixels par
+    // case, centré sur le village. Ensuite, seul le cadrage s'adapte aux nouvelles proportions.
+    let first = true
     const observer = new ResizeObserver(() => {
       const { width, height } = node.getBoundingClientRect()
       if (width === 0) return
       const next = height / width
       setRatio(next)
+      if (first) {
+        first = false
+        const w = Math.max(16, Math.min(48, width / 36))
+        const c = hexCenter(homeRef.current)
+        setView(clamp({ x: c.x - w / 2, y: c.y - (w * next) / 2, w }, next))
+        return
+      }
       setView((v) => clamp(v, next))
     })
     observer.observe(node)

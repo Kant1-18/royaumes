@@ -1523,6 +1523,8 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
   const now = useNow(250)
   const [error, setError] = useState<string | null>(null)
   const [selected, setSelected] = useState<string | null>(null)
+  // Menu ouvert dans le volet de la carte, quand aucune case n'est choisie.
+  const [menu, setMenu] = useState<'army' | 'marches' | 'reports' | null>(null)
   const [units, setUnits] = useState<Army>(NO_UNITS)
   const [detail, setDetail] = useState<TileDetail | null>(null)
   const [colonyName, setColonyName] = useState('')
@@ -1613,6 +1615,25 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
       return
     }
     setSelected(tileId)
+    setMenu(null)
+    setDrawn(null)
+  }
+
+  /** Ouvre un menu dans le volet, ou le referme s'il est déjà ouvert. */
+  function openMenu(next: 'army' | 'marches' | 'reports') {
+    setError(null)
+    setSelected(null)
+    setDrawing(false)
+    setDrawn(null)
+    setMenu((current) => (current === next ? null : next))
+  }
+
+  /** Referme le volet : plus de case choisie, ni de menu, ni de chemin en cours de tracé. */
+  function close() {
+    setError(null)
+    setSelected(null)
+    setMenu(null)
+    setDrawing(false)
     setDrawn(null)
   }
 
@@ -1775,7 +1796,7 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
   }
 
   const title = (
-    <div className="screen-head">
+    <div className="screen-head war-head">
       <div>
         <span className="eyebrow">Conquête du royaume</span>
         <h1>
@@ -2321,96 +2342,63 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
     return owner ? BANNER_COLORS[owner.banner] : '#777'
   }
 
-  return (
+  // Contenu du volet : la case, le village ou le bourg choisi, sinon le menu ouvert.
+  const tileContent = selected ? (
     <>
-      {title}
-      <div className="war">
-        <HexMap
-          villages={villages}
-          colonies={colonies}
-          settlements={settlements}
-          tiles={tiles}
-          campaigns={view.campaigns}
-          expeditions={view.expeditions}
-          me={userId}
-          now={now}
-          seed={seed}
-          route={route ? { origin: route.origin, path: route.path } : null}
-          selected={selected}
-          onSelect={choose}
-          highlight={missing}
-        />
-
-        <motion.aside
-          className="panel war-side"
-          initial={{ opacity: 0, x: 16 }}
-          animate={{ opacity: 1, x: 0 }}
-          transition={SPRING}
-        >
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={selected ?? 'none'}
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-            >
-              {village && !village.me ? (
-                villagePanel(village)
-              ) : boroughTarget ? (
-                boroughPanel(boroughTarget)
-              ) : village?.me ? (
-                <>
-                  <span className="eyebrow">Votre village</span>
-                  <h2>{village.name}</h2>
-                  {titleOf(view.rank) && (
-                    <span className="title-chip">
-                      <Icon name="crown" /> {titleOf(view.rank)}
-                    </span>
-                  )}
-                  <Unification
-                    site={tileIdOf(home)}
-                    position={territory?.position}
-                    onUnified={unified}
-                    onMissing={setMissing}
-                  />
-                  <p className="muted">
-                    Les cases éclaircies sont à portée d'expédition : {EXPEDITION_RANGE} cases
-                    autour du village, {COLONY_RANGE} autour de chaque colonie et {UNIFIED_REACH}{' '}
-                    autour des terres unifiées.
-                  </p>
-                </>
-              ) : selected && hex ? (
-                tilePanel(selected, hex)
-              ) : (
-                <>
-                  <span className="eyebrow">Votre armée</span>
-                  <div className="costs" style={{ margin: '10px 0 14px' }}>
-                    {UNITS.filter((unit) => army[unit] > 0).map((unit) => (
-                      <span key={unit} className="cost">
-                        <Entity kind={unit} /> {army[unit]}
-                      </span>
-                    ))}
-                  </div>
-                  <p className="muted">
-                    Choisissez une case pour y envoyer une expédition : chaque terre tenue ajoute sa
-                    production à celle de votre village. Choisissez un village rival pour le piller.
-                  </p>
-                  {headcount(army) === 0 && (
-                    <p className="muted">
-                      Entraînez des unités à la <Link href="/village#caserne">caserne</Link> de
-                      votre village.
-                    </p>
-                  )}
-                </>
-              )}
-              {errorLine}
-            </motion.div>
-          </AnimatePresence>
-        </motion.aside>
-      </div>
-
-      <section className="panel" aria-label="Armées en marche">
-        <h2>Armées en marche</h2>
+      {village && !village.me ? (
+        villagePanel(village)
+      ) : boroughTarget ? (
+        boroughPanel(boroughTarget)
+      ) : village?.me ? (
+        <>
+          <span className="eyebrow">Votre village</span>
+          <h2>{village.name}</h2>
+          {titleOf(view.rank) && (
+            <span className="title-chip">
+              <Icon name="crown" /> {titleOf(view.rank)}
+            </span>
+          )}
+          <Unification
+            site={tileIdOf(home)}
+            position={territory?.position}
+            onUnified={unified}
+            onMissing={setMissing}
+          />
+          <p className="muted">
+            Les cases éclaircies sont à portée d'expédition : {EXPEDITION_RANGE} cases autour du
+            village, {COLONY_RANGE} autour de chaque colonie et {UNIFIED_REACH} autour des terres
+            unifiées.
+          </p>
+        </>
+      ) : selected && hex ? (
+        tilePanel(selected, hex)
+      ) : null}
+    </>
+  ) : null
+  const menuContent =
+    menu === 'army' ? (
+      <>
+        <span className="eyebrow">Votre armée</span>
+        <div className="costs" style={{ margin: '10px 0 14px' }}>
+          {UNITS.filter((unit) => army[unit] > 0).map((unit) => (
+            <span key={unit} className="cost">
+              <Entity kind={unit} /> {army[unit]}
+            </span>
+          ))}
+        </div>
+        <p className="muted">
+          Choisissez une case pour y envoyer une expédition : chaque terre tenue ajoute sa
+          production à celle de votre village. Choisissez un village rival pour le piller.
+        </p>
+        {headcount(army) === 0 && (
+          <p className="muted">
+            Entraînez des unités à la <Link href="/village#caserne">caserne</Link> de votre village.
+          </p>
+        )}
+      </>
+    ) : menu === 'marches' ? (
+      <>
+        <span className="eyebrow">Armées en marche</span>
         {view.campaigns.length === 0 && view.expeditions.length === 0 && (
           <p className="muted">Aucune armée en campagne.</p>
         )}
@@ -2525,10 +2513,10 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
             })}
           </AnimatePresence>
         </ul>
-      </section>
-
-      <section className="panel" aria-label="Rapports de bataille">
-        <h2>Rapports de bataille</h2>
+      </>
+    ) : menu === 'reports' ? (
+      <>
+        <span className="eyebrow">Rapports de bataille</span>
         {view.reports.length === 0 && <p className="muted">Aucune bataille pour le moment.</p>}
         <ul className="reports">
           <AnimatePresence initial={false}>
@@ -2537,7 +2525,103 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
             ))}
           </AnimatePresence>
         </ul>
-      </section>
+      </>
+    ) : null
+  const drawer = tileContent ?? menuContent
+  const marching = view.campaigns.length + view.expeditions.length
+
+  return (
+    <>
+      {title}
+      <div className="war-stage">
+        <HexMap
+          villages={villages}
+          colonies={colonies}
+          settlements={settlements}
+          tiles={tiles}
+          campaigns={view.campaigns}
+          expeditions={view.expeditions}
+          me={userId}
+          now={now}
+          seed={seed}
+          route={route ? { origin: route.origin, path: route.path } : null}
+          selected={selected}
+          onSelect={choose}
+          highlight={missing}
+        />
+
+        {/* Menus de la carte : chacun s'ouvre dans le volet, par-dessus la carte. */}
+        <nav className="war-menu" aria-label="Menus de la carte">
+          <button
+            type="button"
+            aria-label="Mon village"
+            aria-pressed={selected === tileIdOf(home)}
+            onClick={() => choose(tileIdOf(home))}
+          >
+            <Icon name="castle" /> <span>Mon village</span>
+          </button>
+          <button
+            type="button"
+            aria-label="Armée"
+            aria-pressed={menu === 'army'}
+            onClick={() => openMenu('army')}
+          >
+            <Icon name="swords" /> <span>Armée</span>
+            <b className="menu-count">{headcount(army)}</b>
+          </button>
+          <button
+            type="button"
+            aria-label="Marches"
+            aria-pressed={menu === 'marches'}
+            onClick={() => openMenu('marches')}
+          >
+            <Icon name="flag" /> <span>Marches</span>
+            {marching > 0 && <b className="menu-count">{marching}</b>}
+          </button>
+          <button
+            type="button"
+            aria-label="Rapports"
+            aria-pressed={menu === 'reports'}
+            onClick={() => openMenu('reports')}
+          >
+            <Icon name="scales" /> <span>Rapports</span>
+            {view.reports.length > 0 && <b className="menu-count">{view.reports.length}</b>}
+          </button>
+        </nav>
+
+        <AnimatePresence>
+          {drawer && (
+            <motion.aside
+              className="panel war-drawer"
+              aria-label="Volet de la carte"
+              initial={{ opacity: 0, x: 24 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: 24 }}
+              transition={SPRING}
+            >
+              <button
+                type="button"
+                className="ghost drawer-close"
+                aria-label="Fermer"
+                onClick={close}
+              >
+                ×
+              </button>
+              <AnimatePresence mode="wait">
+                <motion.div
+                  key={selected ?? menu ?? 'none'}
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                >
+                  {drawer}
+                  {errorLine}
+                </motion.div>
+              </AnimatePresence>
+            </motion.aside>
+          )}
+        </AnimatePresence>
+      </div>
     </>
   )
 }
