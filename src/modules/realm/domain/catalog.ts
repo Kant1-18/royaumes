@@ -230,6 +230,9 @@ export const SAPPER_WALL_LEVELS = 1
 /** Nombre maximal d'unités entraînées par une même commande. */
 export const MAX_BATCH = 500
 
+/** Or payé par minute d'entraînement épargnée : l'achat immédiat, ou la fin d'un lot en cours. */
+export const GOLD_PER_TRAINING_MINUTE = 10
+
 /** Réduction de la durée d'entraînement par niveau de caserne au-delà du premier. */
 export const BARRACKS_SPEEDUP = 0.08
 

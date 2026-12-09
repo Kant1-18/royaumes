@@ -835,3 +835,7 @@ details.fold[open] > summary::after { transform: rotate(-135deg); }
 .unify-bar > span { display: block; height: 100%; transform-origin: left; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: transform 0.3s var(--ease-out); }
 .unify-count { font-variant-numeric: tabular-nums; font-size: 0.9rem; }
 .title-chip { display: inline-flex; gap: 6px; align-items: center; padding: 2px 10px; border-radius: 99px; background: rgb(226 169 79 / 0.15); color: var(--accent-2); font-family: var(--font-display); font-size: 0.85rem; }
+
+/* Caserne : achat immédiat en or, et fin d'un lot en cours. */
+.unit .buy-now { width: 100%; margin-top: 8px; display: inline-flex; gap: 6px; justify-content: center; align-items: center; }
+.queue .hasten { padding: 4px 12px; font-size: 0.85rem; display: inline-flex; gap: 6px; align-items: center; }

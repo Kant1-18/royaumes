@@ -54,6 +54,7 @@ import {
   EMBLEMS,
   EXPEDITION_RANGE,
   expeditionOrigin,
+  goldToHasten,
   type Hex,
   headcount,
   hexDistance,
@@ -106,6 +107,7 @@ const ERRORS: Record<ApiError['code'], string> = {
   INSUFFICIENT_RESOURCES: 'Ressources insuffisantes.',
   BARRACKS_REQUIRED: 'Votre caserne doit être améliorée pour entraîner cette unité.',
   INVALID_COUNT: `Choisissez entre 1 et ${MAX_BATCH} unités.`,
+  BATCH_NOT_FOUND: 'Ce lot est déjà prêt.',
   EMPTY_ARMY: 'Choisissez au moins une unité à envoyer.',
   NOT_ENOUGH_UNITS: "Vous n'avez pas assez d'unités.",
   CANNOT_ATTACK_SELF: 'Vous ne pouvez pas attaquer votre propre village.',
@@ -308,9 +310,15 @@ export function VillageScreen({ userId }: { userId: string }) {
     })
     handle((await res.json()) as { view: VillageView } | { error: ApiError })
   }
-  async function train(unit: Unit, count: number) {
-    const res = await client.village.train.$post({ json: { unit, count } })
+  async function train(unit: Unit, count: number, instant = false) {
+    const res = await client.village.train.$post({
+      json: { unit, count, ...(instant ? { instant } : {}) },
+    })
     handle(await res.json())
+  }
+  async function hasten(readyAt: number) {
+    const res = await client.village.training.hasten.$post({ json: { readyAt } })
+    handle((await res.json()) as { view: VillageView } | { error: ApiError })
   }
   async function customize(style: VillageStyle) {
     const res = await client.village.style.$post({ json: style })
@@ -556,7 +564,14 @@ export function VillageScreen({ userId }: { userId: string }) {
       )}
 
       {tab === 'caserne' && (
-        <Barracks userId={userId} view={view} stock={stock} now={now} onTrain={train} />
+        <Barracks
+          userId={userId}
+          view={view}
+          stock={stock}
+          now={now}
+          onTrain={train}
+          onHasten={hasten}
+        />
       )}
 
       {tab === 'colonies' && <ColoniesPanel view={view} stock={stock} onUpgrade={upgradeColony} />}
@@ -1174,12 +1189,16 @@ function Barracks({
   stock,
   now,
   onTrain,
+  onHasten,
 }: {
   userId: string
   view: VillageView
   stock: Stock
   now: number
-  onTrain: (unit: Unit, count: number) => void
+  /** Entraîne un lot ; instant : l'achète en or, sans attendre la file. */
+  onTrain: (unit: Unit, count: number, instant?: boolean) => void
+  /** Termine en or un lot de la file, désigné par sa fin. */
+  onHasten: (readyAt: number) => void
 }) {
   const army = armyAt(view, now)
   const queue = view.training.filter((batch) => batch.readyAt > now)
@@ -1217,6 +1236,9 @@ function Barracks({
           const locked = barracks < spec.barracks
           const count = counts[unit]
           const cost = trainingCost(unit, count)
+          // Achat immédiat : l'or du temps d'entraînement, en plus des ressources du lot.
+          const gold = goldToHasten(count * view.trainingMs[unit])
+          const instantCost = { ...cost, gold: (cost.gold ?? 0) + gold }
           const item = spec.equipment
           const owned = item ? (inventory[item] ?? 0) : 0
           const lacksItems = item !== null && owned < count
@@ -1295,6 +1317,16 @@ function Barracks({
                       Entraîner
                     </motion.button>
                   </div>
+                  <motion.button
+                    type="button"
+                    className="ghost buy-now"
+                    disabled={!canAfford(stock, instantCost) || lacksItems}
+                    whileTap={{ scale: 0.94 }}
+                    title="L'or remplace le temps d'entraînement ; les ressources restent dues."
+                    onClick={() => onTrain(unit, count, true)}
+                  >
+                    <Entity kind="gold" /> Acheter maintenant · +{compact(gold)} or
+                  </motion.button>
                 </>
               )}
             </motion.article>
@@ -1321,21 +1353,37 @@ function Barracks({
             </li>
           ))}
           <AnimatePresence initial={false}>
-            {queue.map((batch) => (
-              <motion.li
-                key={`${batch.unit}-${batch.readyAt}`}
-                layout
-                initial={{ opacity: 0, x: -12 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: 12 }}
-                transition={SPRING}
-              >
-                <span>
-                  <Entity kind={batch.unit} /> {batch.count} × {look(batch.unit).label}
-                </span>
-                <span className="muted">Prêts dans {duration(batch.readyAt - now)}</span>
-              </motion.li>
-            ))}
+            {queue.map((batch, i) => {
+              // Or du propre temps restant du lot : il ne commence qu'à la fin du précédent.
+              const hastenGold = goldToHasten(
+                batch.readyAt - Math.max(now, queue[i - 1]?.readyAt ?? now),
+              )
+              return (
+                <motion.li
+                  key={`${batch.unit}-${batch.readyAt}`}
+                  layout
+                  initial={{ opacity: 0, x: -12 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  exit={{ opacity: 0, x: 12 }}
+                  transition={SPRING}
+                >
+                  <span>
+                    <Entity kind={batch.unit} /> {batch.count} × {look(batch.unit).label}
+                  </span>
+                  <span className="muted">Prêts dans {duration(batch.readyAt - now)}</span>
+                  {hastenGold > 0 && (
+                    <button
+                      type="button"
+                      className="ghost hasten"
+                      disabled={stock.gold < hastenGold}
+                      onClick={() => onHasten(batch.readyAt)}
+                    >
+                      <Entity kind="gold" /> Terminer · {compact(hastenGold)} or
+                    </button>
+                  )}
+                </motion.li>
+              )
+            })}
           </AnimatePresence>
         </ul>
       )}

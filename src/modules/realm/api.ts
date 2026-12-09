@@ -7,6 +7,7 @@ import {
   type DomainError,
   FoundColonyInput,
   FoundVillageInput,
+  HastenTrainingInput,
   LaunchRaidInput,
   SendExpeditionInput,
   TrainUnitsInput,
@@ -22,6 +23,7 @@ const STATUS: Record<DomainError['code'], 404 | 409 | 422> = {
   INSUFFICIENT_RESOURCES: 422,
   BARRACKS_REQUIRED: 409,
   INVALID_COUNT: 422,
+  BATCH_NOT_FOUND: 404,
   EMPTY_ARMY: 422,
   NOT_ENOUGH_UNITS: 422,
   CANNOT_ATTACK_SELF: 422,
@@ -96,9 +98,20 @@ export function createRealmApi(
           : c.json({ error: result.error }, STATUS[result.error.code])
       })
 
+      // Termine en or un lot de la file : ses unités rejoignent l'armée sur-le-champ.
+      .post('/village/training/hasten', validateJson(HastenTrainingInput), async (c) => {
+        const result = await service.execute(c.var.userId, {
+          type: 'HastenTraining',
+          readyAt: c.req.valid('json').readyAt,
+        })
+        return result.ok
+          ? c.json({ view: result.view })
+          : c.json({ error: result.error }, STATUS[result.error.code])
+      })
+
       .post('/village/train', validateJson(TrainUnitsInput), async (c) => {
-        const { unit, count } = c.req.valid('json')
-        const result = await service.train(c.var.userId, unit, count)
+        const { unit, count, instant } = c.req.valid('json')
+        const result = await service.train(c.var.userId, unit, count, instant)
         if (!result.ok) return c.json({ error: result.error }, STATUS[result.error.code])
         // Un lot d'élite attend ses objets forgés : la distribution des messages porte la
         // demande à la Forge, puis sa réponse au Village, et la vue renvoyée en tient compte.

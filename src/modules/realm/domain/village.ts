@@ -22,6 +22,7 @@ import {
   DEFAULT_STYLE,
   EMBLEMS,
   type Equipment,
+  GOLD_PER_TRAINING_MINUTE,
   type Levels,
   MAX_BATCH,
   MAX_COLONIES,
@@ -185,6 +186,8 @@ export interface EquipmentOrder {
   cost: Partial<Stock>
   equipment: Equipment
   at: number
+  /** Achat immédiat, payé en or : équipé, le lot rejoint l'armée sans passer par la file. */
+  instant?: true
 }
 
 /** Lot refusé : l'inventaire de la Forge ne contenait pas assez d'objets. */
@@ -205,6 +208,8 @@ export interface TrainingBatch {
   unit: Unit
   count: number
   readyAt: number
+  /** Dans la vue seulement : or qui termine le lot sur-le-champ. */
+  gold?: number
 }
 
 /** Attaque en cours : l'armée marche vers sa cible, ou en revient. */
@@ -316,6 +321,16 @@ export type VillageEvent =
       data: { transferId: string; resources: Partial<Stock>; at: number }
     }
   // Armée : le coût est payé au lancement, les unités rejoignent l'armée à readyAt.
+  /** Lot acheté en or : il rejoint l'armée sur-le-champ, sans passer par la file. */
+  | {
+      type: 'UnitsBought'
+      data: { unit: Unit; count: number; cost: Partial<Stock>; at: number; batchId?: string }
+    }
+  /** Lot de la file terminé en or : la suite de la file avance d'autant. */
+  | {
+      type: 'TrainingHastened'
+      data: { readyAt: number; gold: number; savedMs: number; at: number }
+    }
   | {
       type: 'UnitsTrainingStarted'
       data: {
@@ -339,6 +354,7 @@ export type VillageEvent =
         cost: Partial<Stock>
         equipment: Equipment
         at: number
+        instant?: true
       }
     }
   | { type: 'EquipmentRefused'; data: { batchId: string; missing: number; at: number } }
@@ -461,7 +477,11 @@ export type VillageCommand =
       count: number
       /** Identifiant du lot, choisi par le service : il désigne la demande d'équipement. */
       batchId?: string
+      /** Achat immédiat : l'or remplace le temps d'entraînement, pas les ressources. */
+      instant?: boolean
     }
+  /** Termine sur-le-champ un lot de la file, désigné par sa fin, contre de l'or. */
+  | { type: 'HastenTraining'; readyAt: number }
   | {
       type: 'RecordEquipment'
       batchId: string
@@ -586,6 +606,7 @@ export type DomainError =
   | { code: 'INSUFFICIENT_RESOURCES'; missing: Partial<Stock> }
   | { code: 'BARRACKS_REQUIRED'; unit: Unit; level: number }
   | { code: 'INVALID_COUNT'; max: number }
+  | { code: 'BATCH_NOT_FOUND' }
   | { code: 'EMPTY_ARMY' }
   | { code: 'NOT_ENOUGH_UNITS'; missing: Partial<Army> }
   | { code: 'CANNOT_ATTACK_SELF' }
@@ -726,6 +747,35 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
         ...current,
         stock: addTo(current.stock, event.data.resources, 1),
         transfers: { ...current.transfers, [event.data.transferId]: 'deposited' },
+      }
+    }
+
+    case 'UnitsBought': {
+      const current = accrue(state, event.data.at)
+      const { unit, count, batchId } = event.data
+      const equipping = { ...current.equipping }
+      if (batchId) delete equipping[batchId]
+      return {
+        ...current,
+        stock: addTo(current.stock, event.data.cost, -1),
+        army: addUnits(current.army, { [unit]: count }),
+        equipping,
+      }
+    }
+
+    case 'TrainingHastened': {
+      const current = accrue(state, event.data.at)
+      const { readyAt, gold, savedMs } = event.data
+      const batch = current.training.find((b) => b.readyAt === readyAt)
+      if (!batch) return current
+      // Le lot rejoint l'armée ; les lots suivants commencent d'autant plus tôt.
+      return {
+        ...current,
+        stock: addTo(current.stock, { gold }, -1),
+        army: addUnits(current.army, { [batch.unit]: batch.count }),
+        training: current.training
+          .filter((b) => b !== batch)
+          .map((b) => (b.readyAt > readyAt ? { ...b, readyAt: b.readyAt - savedMs } : b)),
       }
     }
 
@@ -1110,6 +1160,11 @@ export function trainingCost(unit: Unit, count: number): Partial<Stock> {
   return cost
 }
 
+/** Or qui remplace une durée d'entraînement : au moins une pièce dès qu'il reste du temps. */
+export function goldToHasten(ms: number) {
+  return ms <= 0 ? 0 : Math.max(1, Math.ceil((ms / 60_000) * GOLD_PER_TRAINING_MINUTE))
+}
+
 /** Durée d'entraînement d'une unité, réduite par chaque niveau de caserne au-delà du premier. */
 export function unitTrainingMs(unit: Unit, barracks: number) {
   return Math.round(UNIT_CATALOG[unit].trainMs / (1 + BARRACKS_SPEEDUP * Math.max(0, barracks - 1)))
@@ -1212,7 +1267,12 @@ export function decide(state: VillageState, command: VillageCommand, now: number
         return { ok: false, error: { code: 'INVALID_COUNT', max: MAX_BATCH } }
       }
       const current = accrue(state, now)
-      const cost = trainingCost(unit, count)
+      // L'achat immédiat paie en or le temps d'entraînement, en plus des ressources du lot.
+      const gold = command.instant
+        ? goldToHasten(count * unitTrainingMs(unit, state.levels.barracks))
+        : 0
+      const base = trainingCost(unit, count)
+      const cost = gold > 0 ? { ...base, gold: (base.gold ?? 0) + gold } : base
       const missing = missingFor(current.stock, cost)
       if (Object.keys(missing).length > 0) {
         return { ok: false, error: { code: 'INSUFFICIENT_RESOURCES', missing } }
@@ -1227,15 +1287,50 @@ export function decide(state: VillageState, command: VillageCommand, now: number
           events: [
             {
               type: 'EquipmentRequested',
-              data: { batchId, unit, count, cost, equipment, at: now },
+              data: {
+                batchId,
+                unit,
+                count,
+                cost,
+                equipment,
+                at: now,
+                ...(command.instant ? { instant: true as const } : {}),
+              },
             },
           ],
         }
+      }
+      if (command.instant) {
+        return { ok: true, events: [{ type: 'UnitsBought', data: { unit, count, cost, at: now } }] }
       }
       const readyAt = readyAtFor(current, unit, count, now)
       return {
         ok: true,
         events: [{ type: 'UnitsTrainingStarted', data: { unit, count, cost, readyAt, at: now } }],
+      }
+    }
+
+    case 'HastenTraining': {
+      if (!state.founded) return { ok: false, error: { code: 'NOT_FOUNDED' } }
+      const current = accrue(state, now)
+      const index = current.training.findIndex((batch) => batch.readyAt === command.readyAt)
+      const batch = current.training[index]
+      if (!batch) return { ok: false, error: { code: 'BATCH_NOT_FOUND' } }
+      // Le lot ne commence qu'à la fin du précédent : seul son propre temps restant se paie.
+      const savedMs = batch.readyAt - Math.max(now, current.training[index - 1]?.readyAt ?? now)
+      const gold = goldToHasten(savedMs)
+      const missing = missingFor(current.stock, { gold })
+      if (Object.keys(missing).length > 0) {
+        return { ok: false, error: { code: 'INSUFFICIENT_RESOURCES', missing } }
+      }
+      return {
+        ok: true,
+        events: [
+          {
+            type: 'TrainingHastened',
+            data: { readyAt: batch.readyAt, gold, savedMs, at: now },
+          },
+        ],
       }
     }
 
@@ -1445,6 +1540,24 @@ export function decide(state: VillageState, command: VillageCommand, now: number
           ok: true,
           events: [
             { type: 'EquipmentRefused', data: { batchId: order.batchId, missing, at: now } },
+          ],
+        }
+      }
+      // Acheté en or, le lot équipé rejoint l'armée sur-le-champ ; son coût est déjà payé.
+      if (order.instant) {
+        return {
+          ok: true,
+          events: [
+            {
+              type: 'UnitsBought',
+              data: {
+                unit: order.unit,
+                count: order.count,
+                cost: {},
+                at: now,
+                batchId: order.batchId,
+              },
+            },
           ],
         }
       }
@@ -1687,7 +1800,11 @@ export function toView(state: VillageState, now: number): VillageView {
     ratesPerMinute: ratesOf(current),
     nextCosts,
     army: current.army,
-    training: current.training,
+    // Chaque lot porte l'or qui le termine : celui de son propre temps restant.
+    training: current.training.map((batch, i) => ({
+      ...batch,
+      gold: goldToHasten(batch.readyAt - Math.max(now, current.training[i - 1]?.readyAt ?? now)),
+    })),
     trainingMs: Object.fromEntries(
       UNITS.map((unit) => [unit, unitTrainingMs(unit, current.levels.barracks)]),
     ) as Record<Unit, number>,

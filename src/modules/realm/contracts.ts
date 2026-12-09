@@ -68,7 +68,7 @@ export type {
   TrainingBatch,
   VillageView,
 } from './domain/village'
-export { armyAt, stockAt, trainingCost } from './domain/village'
+export { armyAt, goldToHasten, stockAt, trainingCost } from './domain/village'
 export {
   attackOf,
   carryOf,
@@ -124,6 +124,13 @@ export const UpgradeBuildingInput = z.object({
 export const TrainUnitsInput = z.object({
   unit: z.enum(UNITS),
   count: z.number().int().min(1).max(MAX_BATCH),
+  /** Achat immédiat : l'or remplace le temps d'entraînement, pas les ressources. */
+  instant: z.boolean().optional(),
+})
+
+/** Corps attendu pour terminer en or un lot de la file : sa fin, qui le désigne. */
+export const HastenTrainingInput = z.object({
+  readyAt: z.number().int(),
 })
 
 /** Effectif d'une sorte d'unités : un entier positif ou nul. */

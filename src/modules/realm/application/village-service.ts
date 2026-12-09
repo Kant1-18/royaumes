@@ -249,11 +249,17 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
    * demandé à la Forge par un message, enregistré avec le paiement du lot : la Forge répond
    * au sujet equipmentResult, et le lot entre alors à la caserne, ou son coût est rendu.
    */
-  function train(userId: string, unit: Unit, count: number) {
+  function train(userId: string, unit: Unit, count: number, instant = false) {
     return withOptimisticRetry(async (): Promise<CommandResult> => {
       const { state, version } = await repo.load(userId)
       const now = clock()
-      const command = { type: 'TrainUnits', unit, count, batchId: crypto.randomUUID() } as const
+      const command = {
+        type: 'TrainUnits',
+        unit,
+        count,
+        batchId: crypto.randomUUID(),
+        ...(instant ? { instant } : {}),
+      } as const
       const decision = decide(state, command, now)
       if (!decision.ok) return decision
       const messages: NewMessage[] = []
