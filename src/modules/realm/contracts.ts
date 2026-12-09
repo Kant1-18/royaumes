@@ -49,7 +49,8 @@ export {
   MOTTO_MAX,
   RESOURCES,
   ROOF_COLORS,
-  SAPPER_WALL_LEVELS,
+  SAPPER_MAX_WALL_SHARE,
+  SAPPERS_PER_WALL_LEVEL,
   SEASONS,
   UNIT_CATALOG,
   UNITS,
@@ -103,6 +104,7 @@ export {
   TERRAINS,
   terrainOf,
   tileIdOf,
+  UNIFIED_REACH,
   yieldOf,
 } from './domain/world'
 
@@ -157,6 +159,18 @@ export const LaunchRaidInput = z.object({
   site: z
     .string()
     .regex(/^\d{1,3}-\d{1,3}$/)
+    .optional(),
+  /** Conquête du bourg visé, et non pillage. */
+  conquest: z.boolean().optional(),
+})
+
+/** Corps attendu pour envoyer des renforts à la garnison d'un bourg du joueur. */
+export const SendGarrisonInput = z.object({
+  units: ArmyInput,
+  path: z
+    .array(z.string().regex(/^\d{1,3}-\d{1,3}$/))
+    .min(1)
+    .max(MAX_RAID_MARCH)
     .optional(),
 })
 
@@ -230,6 +244,8 @@ export const REALM_TOPICS = {
   expeditionRecall: 'realm.expedition-recall',
   /** Territoire unifié autour du village ou d'une colonie : un titre de plus. */
   siteUnified: 'realm.site-unified',
+  /** Renforts arrivés à la case d'un bourg du joueur : ils rejoignent sa garnison. */
+  garrisonArrived: 'realm.garrison-arrived',
 } as const
 
 /** Préfixe des mouvements d'objets demandés à la Forge pour équiper des unités. */
@@ -319,6 +335,8 @@ export const RaidRequest = z.object({
   returnMs: z.number().int().positive().optional(),
   /** Bourg attaqué, par sa case ; absent pour le village principal. */
   site: z.string().optional(),
+  /** Conquête du bourg : seule sa garnison le défend. */
+  conquest: z.boolean().optional(),
 })
 export type RaidRequest = z.infer<typeof RaidRequest>
 
@@ -333,6 +351,8 @@ export const RaidReturnRequest = z.object({
   attackerLosses: FullArmy,
   defenderLosses: FullArmy,
   loot: Loot,
+  /** Bourg conquis : il rejoint le village de l'attaquant, gardé par les survivants. */
+  conquered: z.object({ site: z.string().min(1), name: z.string() }).optional(),
 })
 export type RaidReturnRequest = z.infer<typeof RaidReturnRequest>
 
@@ -349,6 +369,8 @@ export const TileUpdateRequest = z.object({
   yield: Loot,
   /** Carte de l'annonce : le village ignore une annonce d'une carte précédente. */
   world: z.number().int().nonnegative().optional(),
+  /** Terre unifiée, acquise pour de bon. */
+  unified: z.boolean().optional(),
 })
 export type TileUpdateRequest = z.infer<typeof TileUpdateRequest>
 
@@ -398,3 +420,12 @@ export const SiteUnifiedRequest = z.object({
   world: z.number().int().nonnegative(),
 })
 export type SiteUnifiedRequest = z.infer<typeof SiteUnifiedRequest>
+
+/** Renforts arrivés à la case d'un bourg, remis par le Territoire au village du joueur. */
+export const GarrisonArrivedRequest = z.object({
+  playerId: z.string().min(1),
+  expeditionId: z.string().min(1),
+  site: z.string().min(1),
+  units: ArmyInput,
+})
+export type GarrisonArrivedRequest = z.infer<typeof GarrisonArrivedRequest>

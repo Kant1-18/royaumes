@@ -1,11 +1,13 @@
 import type { MessageHandler } from '@/platform/outbox/outbox'
 import type { TerritoryService } from './application/territory-service'
 import {
+  Conquest,
   ExpeditionArrival,
   ExpeditionMarch,
   MarchEngaged,
   MarchStep,
   TERRITORY_TOPICS,
+  TransferTile,
   UnifyTile,
   WorldReset,
 } from './contracts'
@@ -25,5 +27,8 @@ export function createTerritoryHandlers(service: TerritoryService): Record<strin
     [TERRITORY_TOPICS.step]: (message) => service.step(MarchStep.parse(message.payload)),
     [TERRITORY_TOPICS.engaged]: (message) => service.engaged(MarchEngaged.parse(message.payload)),
     [TERRITORY_TOPICS.unifyTile]: (message) => service.unifyTile(UnifyTile.parse(message.payload)),
+    [TERRITORY_TOPICS.conquest]: (message) => service.conquer(Conquest.parse(message.payload)),
+    [TERRITORY_TOPICS.transferTile]: (message) =>
+      service.transferTile(TransferTile.parse(message.payload)),
   }
 }

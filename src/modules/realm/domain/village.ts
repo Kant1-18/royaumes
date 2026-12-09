@@ -16,6 +16,7 @@ import {
   COLONY_BUILDINGS,
   COLONY_COST_GROWTH,
   COLONY_LEVEL_RATIO,
+  CONQUEST_DEFENSE_FACTOR,
   COST_EXPONENT,
   COST_GROWTH,
   type ColonyBuilding,
@@ -68,6 +69,7 @@ import {
   shortestPath,
   terrainOf,
   tileIdOf,
+  UNIFIED_REACH,
 } from './world'
 
 // ---------------------------------------------------------------------------
@@ -149,6 +151,8 @@ export interface Colony {
   foundedAt: number
   /** Bourg : colonie dont le territoire est unifié. Elle bâtit un rempart, et s'attaque. */
   borough?: true
+  /** Garnison du bourg : seule à le défendre contre une conquête. */
+  garrison?: Partial<Army>
 }
 
 /** Expédition vers une case de la carte. */
@@ -159,6 +163,8 @@ export interface Expedition {
   from?: string
   /** Chemin suivi, case par case, jusqu'à la case visée (absent d'une expédition ancienne). */
   path?: string[]
+  /** Renfort de la garnison d'un bourg du joueur : la case visée est celle du bourg. */
+  garrison?: true
   /** Durée de chaque pas de la marche. */
   stepMs?: number
   units: Partial<Army>
@@ -175,6 +181,8 @@ export interface TileHolding {
   held: boolean
   /** Production de la case, par minute. */
   yield: Partial<Stock>
+  /** Terre unifiée : acquise pour de bon, d'où partent les expéditions vers ses environs. */
+  unified?: true
 }
 
 /** Lot d'unités d'élite payé, qui attend ses objets forgés pour entrer à la caserne. */
@@ -228,6 +236,10 @@ export interface Campaign {
   from?: string
   /** Rappel : instant où l'armée a fait demi-tour (returnsAt devient celui de son retour). */
   recalledAt?: number
+  /** Bourg visé, par sa case ; absent pour le village principal. */
+  site?: string
+  /** Conquête du bourg visé, et non pillage. */
+  conquest?: true
 }
 
 /** Issue d'une bataille, du point de vue du village qui en garde le rapport. */
@@ -400,6 +412,8 @@ export type VillageEvent =
         units: Partial<Army>
         at: number
         arrivesAt: number
+        /** Renfort de la garnison d'un bourg du joueur. */
+        garrison?: true
       }
     }
   /** Rappel d'une expédition en marche : l'armée fait demi-tour. */
@@ -409,7 +423,14 @@ export type VillageEvent =
     }
   | {
       type: 'TileUpdated'
-      data: { tileId: string; seq: number; held: boolean; yield: Partial<Stock>; at: number }
+      data: {
+        tileId: string
+        seq: number
+        held: boolean
+        yield: Partial<Stock>
+        unified?: boolean
+        at: number
+      }
     }
   | { type: 'TerritoryReported'; data: TerritoryReport & { at: number } }
   | { type: 'UnitsReturned'; data: { returnId: string; units: Partial<Army>; at: number } }
@@ -430,6 +451,8 @@ export type VillageEvent =
         from?: string
         /** Bourg visé, par sa case ; absent pour le village principal. */
         site?: string
+        /** Conquête du bourg visé, et non pillage. */
+        conquest?: true
       }
     }
   | {
@@ -444,8 +467,28 @@ export type VillageEvent =
         attackerLosses: Army
         defenderLosses: Army
         loot: Partial<Stock>
+        /** Conquête d'un bourg : ses pertes sont celles de sa garnison. */
+        site?: string
+        conquest?: true
         at: number
       }
+    }
+  /** Bourg perdu, conquis par un autre joueur : il quitte le village, avec un titre. */
+  | { type: 'ColonyLost'; data: { colonyId: string; site: string; to: string; at: number } }
+  /** Bourg conquis : il rejoint le village, bâtiments à zéro, gardé par les survivants. */
+  | {
+      type: 'ColonyConquered'
+      data: { colonyId: string; name: string; tileId: string; garrison: Partial<Army>; at: number }
+    }
+  /** Renfort arrivé au bourg ; à défaut de bourg, les troupes rejoignent l'armée. */
+  | {
+      type: 'GarrisonArrived'
+      data: { expeditionId: string; site: string; units: Partial<Army>; at: number }
+    }
+  /** Garnison d'un bourg rappelée : elle rentre au village. */
+  | {
+      type: 'GarrisonRecalled'
+      data: { colonyId: string; returnId: string; units: Partial<Army>; at: number }
     }
   | {
       type: 'RaidReturned'
@@ -504,8 +547,21 @@ export type VillageCommand =
       path?: string[]
       /** Bourg visé, par sa case ; absent pour le village principal. */
       site?: string
+      /** Conquête du bourg visé, et non pillage. */
+      conquest?: boolean
     }
   | { type: 'CustomizeVillage'; style: VillageStyle }
+  /** Envoie des troupes renforcer la garnison d'un bourg du joueur. */
+  | {
+      type: 'SendGarrison'
+      expeditionId: string
+      playerId: string
+      colonyId: string
+      units: Partial<Army>
+      path?: string[]
+    }
+  /** Rappelle la garnison d'un bourg au village. */
+  | { type: 'RecallGarrison'; colonyId: string; returnId: string }
   | { type: 'FoundColony'; colonyId: string; name: string; tileId: string }
   | { type: 'UpgradeColony'; colonyId: string; building: ColonyBuilding | 'wall' }
   | {
@@ -550,6 +606,8 @@ export type TerritoryCommand =
       seq: number
       held: boolean
       yield: Partial<Stock>
+      /** Terre unifiée, acquise pour de bon. */
+      unified?: boolean
       /** Carte de l'annonce : une annonce d'une carte précédente est ignorée. */
       world?: number
     }
@@ -557,6 +615,8 @@ export type TerritoryCommand =
   | { type: 'ReturnUnits'; returnId: string; units: Partial<Army> }
   /** Le Territoire annonce qu'une expédition rappelée fait demi-tour. */
   | { type: 'RecordRecall'; expeditionId: string; returnsAt: number }
+  /** Le Territoire remet au bourg les troupes de renfort arrivées à sa case. */
+  | { type: 'RecordGarrison'; expeditionId: string; site: string; units: Partial<Army> }
   /** Le Territoire annonce l'unification du territoire autour d'un lieu du joueur. */
   | {
       type: 'RecordUnification'
@@ -577,6 +637,8 @@ export type RaidCommand =
       units: Partial<Army>
       /** Bourg attaqué, par sa case ; absent pour le village principal. */
       site?: string
+      /** Conquête du bourg : seule sa garnison le défend. */
+      conquest?: boolean
     }
   | {
       type: 'ReturnRaid'
@@ -588,6 +650,8 @@ export type RaidCommand =
       attackerLosses: Army
       defenderLosses: Army
       loot: Partial<Stock>
+      /** Bourg conquis : il rejoint le village, gardé par les survivants. */
+      conquered?: { site: string; name: string }
     }
 
 /** Commandes de mouvement de ressources, émises par un autre module et non par le joueur. */
@@ -811,6 +875,17 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
 
     case 'SiteUnified': {
       const { data } = event
+      // Les terres tenues à portée du lieu sont unifiées avec lui : elles deviennent des points
+      // de départ des expéditions.
+      const site = hexOf(data.site)
+      const reach = data.kind === 'village' ? EXPEDITION_RANGE : COLONY_RANGE
+      const territory = { ...state.territory }
+      for (const [tileId, holding] of Object.entries(territory)) {
+        const at = hexOf(tileId)
+        if (holding.held && site && at && hexDistance(site, at) <= reach) {
+          territory[tileId] = { ...holding, unified: true }
+        }
+      }
       const colonies = { ...state.colonies }
       for (const colony of Object.values(colonies)) {
         if (data.kind === 'colony' && colony.tileId === data.site) {
@@ -819,9 +894,69 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
       }
       return {
         ...state,
+        territory,
         colonies,
         rank: Math.max(state.rank ?? 0, data.rank),
         settled: { ...state.settled, [data.unificationId]: true },
+      }
+    }
+
+    case 'ColonyLost': {
+      // La production du bourg est acquise jusqu'à sa perte.
+      const current = accrue(state, event.data.at)
+      const { [event.data.colonyId]: _lost, ...colonies } = current.colonies
+      return { ...current, colonies, rank: Math.max(0, (current.rank ?? 0) - 1) }
+    }
+
+    case 'ColonyConquered': {
+      const current = accrue(state, event.data.at)
+      const { colonyId, name, tileId, garrison, at } = event.data
+      const levels = Object.fromEntries(BUILDINGS.map((b) => [b, 0])) as Levels
+      return {
+        ...current,
+        colonies: {
+          ...current.colonies,
+          [colonyId]: {
+            colonyId,
+            name,
+            tileId,
+            levels,
+            foundedAt: at,
+            borough: true,
+            garrison: positiveUnits(garrison),
+          },
+        },
+      }
+    }
+
+    case 'GarrisonArrived': {
+      const current = accrue(state, event.data.at)
+      const { expeditionId, site, units } = event.data
+      const { [expeditionId]: _done, ...expeditions } = current.expeditions
+      const borough = Object.values(current.colonies).find((c) => c.tileId === site && c.borough)
+      const settled = { ...current.settled, [`${expeditionId}:garrison`]: true as const }
+      // Sans bourg à renforcer (perdu entre-temps), les troupes rejoignent l'armée.
+      if (!borough) {
+        return { ...current, expeditions, settled, army: addUnits(current.army, units) }
+      }
+      const garrison = addUnits({ ...NO_ARMY, ...(borough.garrison ?? {}) }, units)
+      return {
+        ...current,
+        expeditions,
+        settled,
+        colonies: {
+          ...current.colonies,
+          [borough.colonyId]: { ...borough, garrison: positiveUnits(garrison) },
+        },
+      }
+    }
+
+    case 'GarrisonRecalled': {
+      const colony = state.colonies[event.data.colonyId]
+      if (!colony) return state
+      return {
+        ...state,
+        colonies: { ...state.colonies, [colony.colonyId]: { ...colony, garrison: {} } },
       }
     }
 
@@ -877,10 +1012,13 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
       // La production change à cet instant : celle d'avant est d'abord acquise.
       const current = accrue(state, event.data.at)
       const { tileId, seq, held } = event.data
-      return {
-        ...current,
-        territory: { ...current.territory, [tileId]: { seq, held, yield: event.data.yield } },
+      const holding: TileHolding = {
+        seq,
+        held,
+        yield: event.data.yield,
+        ...(held && event.data.unified ? { unified: true as const } : {}),
       }
+      return { ...current, territory: { ...current.territory, [tileId]: holding } }
     }
 
     case 'TerritoryReported': {
@@ -1015,9 +1153,19 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
     case 'RaidDefended': {
       const current = accrue(state, event.data.at)
       const { data } = event
+      // Une conquête n'atteint que la garnison du bourg : l'armée du village est épargnée.
+      const colonies = { ...current.colonies }
+      if (data.conquest) {
+        for (const colony of Object.values(colonies)) {
+          if (colony.tileId !== data.site) continue
+          const left = addUnits({ ...NO_ARMY, ...(colony.garrison ?? {}) }, data.defenderLosses, -1)
+          colonies[colony.colonyId] = { ...colony, garrison: positiveUnits(left) }
+        }
+      }
       return {
         ...current,
-        army: addUnits(current.army, data.defenderLosses, -1),
+        colonies,
+        army: data.conquest ? current.army : addUnits(current.army, data.defenderLosses, -1),
         stock: addTo(current.stock, data.loot, -1),
         raids: { ...current.raids, [data.raidId]: true },
         reports: withReport(current.reports, {
@@ -1058,6 +1206,10 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
     }
   }
 }
+
+/** Ne garde que les effectifs strictement positifs d'une armée. */
+const positiveUnits = (units: Partial<Army>): Partial<Army> =>
+  Object.fromEntries(Object.entries(units).filter(([, n]) => (n ?? 0) > 0)) as Partial<Army>
 
 /** Ajoute (sign = 1) ou retire (sign = -1) des quantités à un stock ; renvoie un nouveau stock. */
 function addTo(stock: Stock, amounts: Partial<Stock>, sign: 1 | -1): Stock {
@@ -1110,6 +1262,11 @@ export function settlementsOf(state: VillageState, playerId: string): Settlement
   for (const colony of Object.values(state.colonies)) {
     const hex = hexOf(colony.tileId)
     if (hex) result.push({ hex, range: COLONY_RANGE })
+  }
+  // Chaque terre unifiée porte les expéditions jusqu'aux deux cases qui l'entourent.
+  for (const [tileId, holding] of Object.entries(state.territory)) {
+    const hex = holding.held && holding.unified ? hexOf(tileId) : null
+    if (hex) result.push({ hex, range: UNIFIED_REACH })
   }
   return result
 }
@@ -1469,6 +1626,74 @@ export function decide(state: VillageState, command: VillageCommand, now: number
       }
     }
 
+    case 'SendGarrison': {
+      if (!state.founded) return { ok: false, error: { code: 'NOT_FOUNDED' } }
+      const colony = state.colonies[command.colonyId]
+      const tile = colony ? hexOf(colony.tileId) : null
+      if (!colony?.borough || !tile) return { ok: false, error: { code: 'COLONY_NOT_FOUND' } }
+      const units = Object.fromEntries(
+        Object.entries(command.units).filter(([, count]) => (count ?? 0) > 0),
+      ) as Partial<Army>
+      if (headcount(units) === 0) return { ok: false, error: { code: 'EMPTY_ARMY' } }
+      const current = accrue(state, now)
+      const missing = missingUnits(current.army, units)
+      if (Object.keys(missing).length > 0) {
+        return { ok: false, error: { code: 'NOT_ENOUGH_UNITS', missing } }
+      }
+      // Les renforts partent d'un autre lieu du joueur, et marchent jusqu'au bourg.
+      const places = settlementsOf(state, command.playerId).filter(
+        (place) => !sameHex(place.hex, tile),
+      )
+      const march = marchOf(
+        places,
+        tile,
+        units.sapper ?? 0,
+        state.seed,
+        command.path,
+        () => MAX_RAID_MARCH,
+      )
+      if (!march) return { ok: false, error: { code: 'INVALID_PATH' } }
+      const home = homeOf(state, command.playerId)
+      const from = sameHex(march.origin, home) ? undefined : tileIdOf(march.origin)
+      const stepMs = marchStepMs(units, march.path.length)
+      return {
+        ok: true,
+        events: [
+          {
+            type: 'ExpeditionSent',
+            data: {
+              expeditionId: command.expeditionId,
+              tileId: colony.tileId,
+              ...(from ? { from } : {}),
+              path: march.path.map(tileIdOf),
+              stepMs,
+              units,
+              at: now,
+              arrivesAt: now + stepMs * march.path.length,
+              garrison: true,
+            },
+          },
+        ],
+      }
+    }
+
+    case 'RecallGarrison': {
+      if (!state.founded) return { ok: false, error: { code: 'NOT_FOUNDED' } }
+      const colony = state.colonies[command.colonyId]
+      if (!colony) return { ok: false, error: { code: 'COLONY_NOT_FOUND' } }
+      const units = colony.garrison ?? {}
+      if (headcount(units) === 0) return { ok: false, error: { code: 'EMPTY_ARMY' } }
+      return {
+        ok: true,
+        events: [
+          {
+            type: 'GarrisonRecalled',
+            data: { colonyId: colony.colonyId, returnId: command.returnId, units, at: now },
+          },
+        ],
+      }
+    }
+
     case 'RecordUnification': {
       // Une annonce déjà reçue, ou d'une autre carte, ne produit rien.
       if (command.unificationId in state.settled || command.world !== state.world) {
@@ -1479,6 +1704,17 @@ export function decide(state: VillageState, command: VillageCommand, now: number
       return {
         ok: true,
         events: [{ type: 'SiteUnified', data: { unificationId, site, kind, rank, at: now } }],
+      }
+    }
+
+    case 'RecordGarrison': {
+      const key = `${command.expeditionId}:garrison`
+      if (key in state.settled) return { ok: true, events: [] }
+      if (!state.founded) return { ok: false, error: { code: 'NOT_FOUNDED' } }
+      const { expeditionId, site, units } = command
+      return {
+        ok: true,
+        events: [{ type: 'GarrisonArrived', data: { expeditionId, site, units, at: now } }],
       }
     }
 
@@ -1588,6 +1824,13 @@ export function decide(state: VillageState, command: VillageCommand, now: number
         return { ok: false, error: { code: 'CANNOT_ATTACK_SELF' } }
       }
       if (command.targetName === null) return { ok: false, error: { code: 'TARGET_NOT_FOUND' } }
+      // Conquérir un bourg demande une place de colonie libre.
+      if (command.conquest) {
+        if (!command.site) return { ok: false, error: { code: 'TARGET_NOT_FOUND' } }
+        if (Object.keys(state.colonies).length >= MAX_COLONIES) {
+          return { ok: false, error: { code: 'COLONY_LIMIT', max: MAX_COLONIES } }
+        }
+      }
       const units = Object.fromEntries(
         Object.entries(command.units).filter(([, count]) => (count ?? 0) > 0),
       ) as Partial<Army>
@@ -1629,6 +1872,7 @@ export function decide(state: VillageState, command: VillageCommand, now: number
               stepMs,
               ...(from ? { from } : {}),
               ...(command.site ? { site: command.site } : {}),
+              ...(command.conquest && command.site ? { conquest: true as const } : {}),
             },
           },
         ],
@@ -1645,31 +1889,69 @@ export function decide(state: VillageState, command: VillageCommand, now: number
       const borough = command.site
         ? Object.values(state.colonies).find((c) => c.tileId === command.site && c.borough)
         : undefined
+      const battle = {
+        raidId: command.raidId,
+        attackerId: command.attackerId,
+        attackerName: command.attackerName,
+        attackers: command.units,
+      }
+      if (command.conquest && command.site) {
+        // Conquête : seule la garnison défend, deux fois plus fort, derrière un rempart qui
+        // compte double ; rien n'est pillé. Un bourg déjà perdu n'oppose plus rien.
+        const defenders = { ...NO_ARMY, ...(borough?.garrison ?? {}) } as Army
+        const outcome = borough
+          ? fight(command.units, defenders, borough.levels.wall * 2, current.stock, {
+              defenseFactor: CONQUEST_DEFENSE_FACTOR,
+              plunder: false,
+            })
+          : { victory: true, attackerLosses: NO_ARMY, defenderLosses: NO_ARMY, loot: {} }
+        const site = command.site
+        const events: VillageEvent[] = [
+          {
+            type: 'RaidDefended',
+            data: { ...battle, ...outcome, site, conquest: true, at: now },
+          },
+        ]
+        if (borough && outcome.victory) {
+          events.push({
+            type: 'ColonyLost',
+            data: { colonyId: borough.colonyId, site, to: command.attackerId, at: now },
+          })
+        }
+        return { ok: true, events }
+      }
       const wall = borough ? borough.levels.wall : state.levels.wall
       const outcome = fight(command.units, current.army, wall, current.stock)
       return {
         ok: true,
-        events: [
-          {
-            type: 'RaidDefended',
-            data: {
-              raidId: command.raidId,
-              attackerId: command.attackerId,
-              attackerName: command.attackerName,
-              attackers: command.units,
-              ...outcome,
-              at: now,
-            },
-          },
-        ],
+        events: [{ type: 'RaidDefended', data: { ...battle, ...outcome, at: now } }],
       }
     }
 
     case 'ReturnRaid': {
       // Un retour déjà enregistré ne produit rien.
       if (!(command.raidId in state.campaigns)) return { ok: true, events: [] }
-      const { type: _type, ...data } = command
-      return { ok: true, events: [{ type: 'RaidReturned', data: { ...data, at: now } }] }
+      const { type: _type, conquered, ...data } = command
+      if (!conquered) {
+        return { ok: true, events: [{ type: 'RaidReturned', data: { ...data, at: now } }] }
+      }
+      // Bourg conquis : les survivants y restent en garnison, au lieu de rentrer.
+      return {
+        ok: true,
+        events: [
+          { type: 'RaidReturned', data: { ...data, survivors: {}, at: now } },
+          {
+            type: 'ColonyConquered',
+            data: {
+              colonyId: command.raidId,
+              name: conquered.name,
+              tileId: conquered.site,
+              garrison: data.survivors,
+              at: now,
+            },
+          },
+        ],
+      }
     }
 
     case 'DepositResources': {
@@ -1749,6 +2031,8 @@ export interface ColonyView {
   borough: boolean
   /** Rempart du bourg : niveau, plafond et coût de la prochaine amélioration ; null sinon. */
   wall: { level: number; cap: number; nextCost: Partial<Stock> | null } | null
+  /** Garnison du bourg : seule à le défendre contre une conquête. */
+  garrison: Partial<Army>
 }
 
 function colonyView(colony: Colony, mainLevels: Levels): ColonyView {
@@ -1773,6 +2057,7 @@ function colonyView(colony: Colony, mainLevels: Levels): ColonyView {
     ratesPerMinute: productionPerMinute(colony.levels),
     foundedAt: colony.foundedAt,
     borough: colony.borough === true,
+    garrison: colony.garrison ?? {},
     wall: colony.borough
       ? {
           level: wallLevel,

@@ -266,14 +266,16 @@ describe('Guerre - unités spéciales', () => {
     expect(defenseOf({ ...NO_ARMY, warlord: 1 }, 0)).toBeCloseTo(40 * 1.1 + MILITIA_DEFENSE)
   })
 
-  it('abat un niveau de rempart par sapeur', () => {
-    expect(effectiveWall({ sapper: 3 }, 10)).toBe(7)
-    expect(effectiveWall({ sapper: 30 }, 10)).toBe(0)
-    // Un rempart de niveau 10 défend 40 + 150 = 190 : 5 berserkers (120) échouent, mais
-    // 10 sapeurs l'abattent, et la milice seule (40) ne résiste plus.
+  it('abat un niveau de rempart par dizaine de sapeurs, jamais plus de la moitié', () => {
+    expect(effectiveWall({ sapper: 9 }, 10)).toBe(10)
+    expect(effectiveWall({ sapper: 30 }, 10)).toBe(7)
+    expect(effectiveWall({ sapper: 300 }, 10)).toBe(5)
+    expect(effectiveWall({ sapper: 300 }, 1)).toBe(1)
+    // Un rempart de niveau 10 défend 40 + 150 = 190 : 5 berserkers (120) et 9 sapeurs (54)
+    // échouent ; 50 sapeurs en abattent la moitié (115), et percent avec eux.
     const stock = { ...emptyStock, wood: 1000 }
-    expect(fight({ berserker: 5 }, NO_ARMY, 10, stock).victory).toBe(false)
-    expect(fight({ berserker: 5, sapper: 10 }, NO_ARMY, 10, stock).victory).toBe(true)
+    expect(fight({ berserker: 5, sapper: 9 }, NO_ARMY, 10, stock).victory).toBe(false)
+    expect(fight({ berserker: 5, sapper: 50 }, NO_ARMY, 10, stock).victory).toBe(true)
   })
 })
 

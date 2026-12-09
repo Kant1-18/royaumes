@@ -224,8 +224,15 @@ export const UNIT_CATALOG: Record<
 export const WARLORD_AURA = 0.1
 export const WARLORD_MAX = 3
 
-/** Sapeur : chacun annule un niveau du rempart du village attaqué. */
-export const SAPPER_WALL_LEVELS = 1
+/**
+ * Sapeurs : il en faut dix pour abattre un niveau du rempart attaqué, et ils n'en abattent
+ * jamais plus de la moitié.
+ */
+export const SAPPERS_PER_WALL_LEVEL = 10
+
+/** Conquête d'un bourg : sa garnison défend avec une force multipliée d'autant. */
+export const CONQUEST_DEFENSE_FACTOR = 2
+export const SAPPER_MAX_WALL_SHARE = 0.5
 
 /** Nombre maximal d'unités entraînées par une même commande. */
 export const MAX_BATCH = 500

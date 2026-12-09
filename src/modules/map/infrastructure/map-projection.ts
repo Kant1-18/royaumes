@@ -23,6 +23,13 @@ interface SiteUnifiedData {
   kind: 'village' | 'colony'
   rank: number
 }
+interface ColonyLostData {
+  site: string
+}
+interface ColonyConqueredData {
+  tileId: string
+  name: string
+}
 interface VillageCustomizedData {
   style: { banner: string; emblem: string }
 }
@@ -41,6 +48,8 @@ export const mapProjection: Projection = {
     'ColonyFounded',
     'VillageRelocated',
     'SiteUnified',
+    'ColonyLost',
+    'ColonyConquered',
   ],
 
   async apply(event, tx) {
@@ -92,6 +101,27 @@ export const mapProjection: Projection = {
             .set({ borough: true })
             .where(sql`${colonies.tileId} = ${site} and ${colonies.playerId} = ${playerId}`)
         }
+        return
+      }
+      case 'ColonyLost': {
+        // Bourg conquis par un autre joueur : il quitte le perdant, avec un titre.
+        const { site } = event.data as unknown as ColonyLostData
+        await tx
+          .delete(colonies)
+          .where(sql`${colonies.tileId} = ${site} and ${colonies.playerId} = ${playerId}`)
+        await tx
+          .update(villages)
+          .set({ rank: sql`greatest(${villages.rank} - 1, 0)` })
+          .where(sql`${villages.playerId} = ${playerId}`)
+        return
+      }
+      case 'ColonyConquered': {
+        const { tileId, name } = event.data as unknown as ColonyConqueredData
+        const row = { playerId, name, borough: true }
+        await tx
+          .insert(colonies)
+          .values({ tileId, ...row })
+          .onConflictDoUpdate({ target: colonies.tileId, set: row })
         return
       }
       case 'BuildingUpgraded':

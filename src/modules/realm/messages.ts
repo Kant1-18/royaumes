@@ -3,6 +3,7 @@ import type { VillageService } from './application/village-service'
 import {
   EquipmentResult,
   ExpeditionRecallRequest,
+  GarrisonArrivedRequest,
   parseEquipmentTransferId,
   RaidRequest,
   RaidReturnRequest,
@@ -47,6 +48,8 @@ export function createRealmHandlers(service: VillageService): Record<string, Mes
       service.fromTerritory(UnitsReturnRequest.parse(message.payload), 'return'),
     [REALM_TOPICS.expeditionRecall]: (message) =>
       service.fromTerritory(ExpeditionRecallRequest.parse(message.payload), 'recall'),
+    [REALM_TOPICS.garrisonArrived]: (message) =>
+      service.fromTerritory(GarrisonArrivedRequest.parse(message.payload), 'garrison'),
     [REALM_TOPICS.siteUnified]: (message) =>
       service.fromTerritory(SiteUnifiedRequest.parse(message.payload), 'unify'),
     // Réponse de la Forge au retrait des objets forgés qui équipent un lot d'élite.

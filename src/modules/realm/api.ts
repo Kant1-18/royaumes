@@ -10,6 +10,7 @@ import {
   HastenTrainingInput,
   LaunchRaidInput,
   SendExpeditionInput,
+  SendGarrisonInput,
   TrainUnitsInput,
   UpgradeBuildingInput,
   UpgradeColonyInput,
@@ -143,6 +144,24 @@ export function createRealmApi(
           : c.json({ error: result.error }, STATUS[result.error.code])
       })
 
+      // Garnison d'un bourg : renforts envoyés sur la carte, ou rappel au village.
+      .post('/village/colonies/:colonyId/garrison', validateJson(SendGarrisonInput), async (c) => {
+        const { units, path } = c.req.valid('json')
+        const colonyId = c.req.param('colonyId')
+        const result = await service.sendGarrison(c.var.userId, colonyId, units, path)
+        if (result.ok) await nudge()
+        return result.ok
+          ? c.json({ view: result.view }, 201)
+          : c.json({ error: result.error }, STATUS[result.error.code])
+      })
+      .post('/village/colonies/:colonyId/garrison/recall', async (c) => {
+        const result = await service.recallGarrison(c.var.userId, c.req.param('colonyId'))
+        if (result.ok) await nudge()
+        return result.ok
+          ? c.json({ view: result.view })
+          : c.json({ error: result.error }, STATUS[result.error.code])
+      })
+
       .post('/village/colonies/:colonyId/upgrade', validateJson(UpgradeColonyInput), async (c) => {
         const result = await service.execute(c.var.userId, {
           type: 'UpgradeColony',
@@ -164,8 +183,8 @@ export function createRealmApi(
       })
 
       .post('/village/raids', validateJson(LaunchRaidInput), async (c) => {
-        const { targetId, units, path, site } = c.req.valid('json')
-        const result = await service.launchRaid(c.var.userId, targetId, units, path, site)
+        const { targetId, units, path, site, conquest } = c.req.valid('json')
+        const result = await service.launchRaid(c.var.userId, targetId, units, path, site, conquest)
         if (result.ok) await nudge()
         return result.ok
           ? c.json({ view: result.view }, 201)

@@ -128,7 +128,26 @@ export type TileEvent =
   | {
       /** Unification du territoire : la garnison disparaît, la case est acquise pour de bon. */
       type: 'TileUnified'
-      data: { playerId: string; unificationId: string; dissolved: Units; at: number }
+      data: {
+        playerId: string
+        unificationId: string
+        dissolved: Units
+        /** Numéro d'annonce : le village apprend que la case est unifiée (absent jadis). */
+        seq?: number
+        at: number
+      }
+    }
+  | {
+      /** Terre d'un bourg conquis : elle passe, unifiée, à son nouveau maître. */
+      type: 'TileTransferred'
+      data: {
+        transferId: string
+        from: string
+        to: string
+        toName: string
+        seq: number
+        at: number
+      }
     }
   | {
       /** Nouvelle carte : la case est libérée, et sa garnison dissoute. */
@@ -171,6 +190,8 @@ export type TileCommand =
   | { type: 'Recall'; playerId: string; returnId: string }
   /** Unification : la case, tenue par le joueur, lui est acquise pour de bon. */
   | { type: 'Unify'; playerId: string; unificationId: string }
+  /** Conquête d'un bourg : la terre de l'ancien maître passe au nouveau. */
+  | { type: 'Transfer'; transferId: string; from: string; to: string; toName: string }
   | { type: 'Clear'; world: number }
 
 export type TileError = { code: 'NOT_OWNER' } | { code: 'UNIFIED' }
@@ -240,7 +261,16 @@ export function evolve(state: TileState, event: TileEvent): TileState {
         ...state,
         garrison: {},
         unified: true,
+        seq: event.data.seq ?? state.seq,
         handled: { ...state.handled, [event.data.unificationId]: true },
+      }
+    case 'TileTransferred':
+      return {
+        owner: { id: event.data.to, name: event.data.toName },
+        garrison: {},
+        seq: event.data.seq,
+        unified: true,
+        handled: { ...state.handled, [event.data.transferId]: true },
       }
     case 'TileCleared': {
       const { unified: _unified, ...rest } = state
@@ -278,6 +308,22 @@ export function decide(
       ],
     }
   }
+  // Une terre ne change de maître qu'une fois par conquête, et seulement si l'ancien la tient.
+  if (command.type === 'Transfer') {
+    if (command.transferId in state.handled || state.owner?.id !== command.from) {
+      return { ok: true, events: [] }
+    }
+    const { transferId, from, to, toName } = command
+    return {
+      ok: true,
+      events: [
+        {
+          type: 'TileTransferred',
+          data: { transferId, from, to, toName, seq: state.seq + 1, at: now },
+        },
+      ],
+    }
+  }
   // Une case unifiée n'est unifiée qu'une fois.
   if (command.type === 'Unify') {
     if (state.unified) return { ok: true, events: [] }
@@ -291,6 +337,7 @@ export function decide(
             playerId: command.playerId,
             unificationId: command.unificationId,
             dissolved: state.garrison,
+            seq: state.seq + 1,
             at: now,
           },
         },

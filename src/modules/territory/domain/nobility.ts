@@ -30,30 +30,47 @@ export interface NobilityState {
 
 export const initialNobility: NobilityState = { world: 0, sites: {} }
 
-export type NobilityEvent = {
-  type: 'SiteUnified'
-  data: {
-    unificationId: string
-    playerId: string
-    site: string
-    kind: SiteKind
-    tiles: string[]
-    rank: number
-    world: number
-    at: number
-  }
-}
+export type NobilityEvent =
+  | {
+      type: 'SiteUnified'
+      data: {
+        unificationId: string
+        playerId: string
+        site: string
+        kind: SiteKind
+        tiles: string[]
+        rank: number
+        world: number
+        /** Bourg conquis sur un autre joueur, et non unifié. */
+        conquered?: true
+        at: number
+      }
+    }
+  /** Bourg perdu, conquis par un autre joueur : le titre qu'il portait est perdu avec lui. */
+  | { type: 'SiteLost'; data: { site: string; to: string; world: number; at: number } }
 
-export type NobilityCommand = {
-  type: 'Unify'
-  unificationId: string
-  playerId: string
-  site: string
-  kind: SiteKind
-  /** Cases du territoire à unifier : toutes doivent être tenues par le joueur. */
-  tiles: string[]
-  world: number
-}
+export type NobilityCommand =
+  | {
+      type: 'Unify'
+      unificationId: string
+      playerId: string
+      site: string
+      kind: SiteKind
+      /** Cases du territoire à unifier : toutes doivent être tenues par le joueur. */
+      tiles: string[]
+      world: number
+    }
+  /** Bourg conquis : il compte aussitôt pour le titre du vainqueur, village unifié ou non. */
+  | {
+      type: 'Annex'
+      unificationId: string
+      playerId: string
+      site: string
+      tiles: string[]
+      world: number
+    }
+  /** Bourg perdu au profit d'un autre joueur. */
+  | { type: 'Lose'; site: string; to: string; world: number }
 
 export type NobilityError =
   | { code: 'ALREADY_UNIFIED' }
@@ -69,6 +86,10 @@ export const current = (state: NobilityState, world: number): NobilityState =>
   state.world === world ? state : { world, sites: {} }
 
 export function evolveNobility(state: NobilityState, event: NobilityEvent): NobilityState {
+  if (event.type === 'SiteLost') {
+    const { [event.data.site]: _lost, ...sites } = current(state, event.data.world).sites
+    return { world: event.data.world, sites }
+  }
   const { data } = event
   const base = current(state, data.world)
   return {
@@ -86,6 +107,34 @@ export function decideNobility(
   now: number,
 ): NobilityDecision {
   const sites = current(state, command.world).sites
+  if (command.type === 'Lose') {
+    if (!(command.site in sites)) return { ok: true, events: [] }
+    const { site, to, world } = command
+    return { ok: true, events: [{ type: 'SiteLost', data: { site, to, world, at: now } }] }
+  }
+  if (command.type === 'Annex') {
+    // Une conquête déjà enregistrée ne produit rien.
+    if (command.site in sites) return { ok: true, events: [] }
+    return {
+      ok: true,
+      events: [
+        {
+          type: 'SiteUnified',
+          data: {
+            unificationId: command.unificationId,
+            playerId: command.playerId,
+            site: command.site,
+            kind: 'colony',
+            tiles: command.tiles,
+            rank: Object.keys(sites).length + 1,
+            world: command.world,
+            conquered: true,
+            at: now,
+          },
+        },
+      ],
+    }
+  }
   if (command.site in sites) return { ok: false, error: { code: 'ALREADY_UNIFIED' } }
   // Le village principal d'abord : les colonies ne s'unifient qu'ensuite.
   const villageDone = Object.values(sites).some((site) => site.kind === 'village')

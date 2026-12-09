@@ -146,6 +146,76 @@ describe('API de l’unification', () => {
     expect(defender.colonies[0]?.borough).toBe(true)
   })
 
+  it('conquiert un bourg gardé : il passe au vainqueur avec ses terres et son titre', async () => {
+    const api = await createTestApi()
+    await arm(api, 'alice', 'Valombre', 3)
+    await arm(api, NINA, 'Brumeval', 12)
+    const alice = await villageOf(api)
+    const home = `${alice.home?.x}-${alice.home?.y}`
+    const village = await unificationOf(api, home)
+    await seize(api, 'alice', 'Valombre', village.missing)
+    await settle(api)
+    await api.post(`/api/territory/unification/${home}`, {})
+    await settle(api)
+    api.advance(600)
+    const site = village.missing[0] as string
+    await api.post('/api/realm/village/colonies', { tileId: site, name: 'Bourg' })
+    const colony = await unificationOf(api, site)
+    await seize(api, 'alice', 'Valombre', colony.missing)
+    await settle(api)
+    await api.post(`/api/territory/unification/${site}`, {})
+    await settle(api)
+
+    // Alice renforce la garnison du bourg : un soldat marche depuis le village.
+    const colonyId = (await villageOf(api)).colonies[0]?.colonyId as string
+    const sent = await api.post(`/api/realm/village/colonies/${colonyId}/garrison`, {
+      units: { soldier: 1 },
+    })
+    expect(sent.status).toBe(201)
+    expect(((await sent.json()) as { view: VillageView }).view.expeditions).toMatchObject([
+      { tileId: site, garrison: true },
+    ])
+    api.advance(60)
+    await settle(api)
+    expect((await villageOf(api)).colonies[0]?.garrison).toEqual({ soldier: 1 })
+
+    // Nina conquiert le bourg : seule la garnison le défend.
+    const raid = await api.post(
+      '/api/realm/village/raids',
+      { targetId: 'alice', units: { soldier: 12 }, site, conquest: true },
+      NINA,
+    )
+    expect(raid.status).toBe(201)
+    expect(((await raid.json()) as { view: VillageView }).view.campaigns).toMatchObject([
+      { site, conquest: true },
+    ])
+    api.advance(600)
+    await settle(api)
+
+    const loser = await villageOf(api)
+    expect(loser.colonies).toEqual([])
+    expect(loser.rank).toBe(1)
+    // L'armée d'Alice n'a pas combattu : seule la garnison est tombée.
+    expect(loser.army.soldier).toBe(2)
+    const winner = await villageOf(api, NINA)
+    expect(winner.rank).toBe(1)
+    expect(winner.campaigns).toEqual([])
+    const conquered = winner.colonies[0]
+    expect(conquered).toMatchObject({ tileId: site, name: 'Bourg', borough: true })
+    expect(conquered?.levels.sawmill).toBe(0)
+    expect(conquered?.garrison.soldier ?? 0).toBeGreaterThan(0)
+    const map = (await (await api.get('/api/map')).json()) as WorldMap
+    expect(map.colonies).toMatchObject([{ tileId: site, playerId: NINA, borough: true }])
+
+    // Les terres propres au bourg passent à Nina ; celles du territoire du village restent.
+    const tiles = ((await (await api.get('/api/territory')).json()) as TerritoryMap).tiles
+    const owner = (tileId: string) => tiles.find((t) => t.tileId === tileId)?.ownerId
+    expect(owner(site)).toBe(NINA)
+    for (const tileId of colony.missing) expect(owner(tileId)).toBe(NINA)
+    const kept = village.missing.find((id) => id !== site) as string
+    expect(owner(kept)).toBe('alice')
+  })
+
   it("refuse d'attaquer une simple colonie comme un bourg", async () => {
     const api = await createTestApi()
     await arm(api, 'alice', 'Valombre', 3)

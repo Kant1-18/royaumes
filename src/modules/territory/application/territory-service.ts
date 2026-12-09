@@ -5,6 +5,7 @@ import {
   EXPEDITION_RANGE,
   type ExpeditionRecallRequest,
   fight,
+  type GarrisonArrivedRequest,
   type Hex,
   hexesWithin,
   hexOf,
@@ -23,12 +24,14 @@ import {
 import { withOptimisticRetry } from '@/platform/event-store/retry'
 import type { NewMessage } from '@/platform/outbox/outbox'
 import {
+  type Conquest,
   type ExpeditionArrival,
   type ExpeditionMarch,
   type MarchEngaged,
   type MarchStep,
   TERRITORY_TOPICS,
   type TileDetail,
+  type TransferTile,
   type UnificationStatus,
   type UnifyTile,
   type WorldReset,
@@ -77,6 +80,7 @@ function tileUpdate(
   tileId: string,
   seq: number,
   held: boolean,
+  unified = false,
 ): NewMessage {
   const hex = hexOf(tileId)
   const payload: TileUpdateRequest = {
@@ -86,6 +90,7 @@ function tileUpdate(
     held,
     yield: hex ? yieldOf(hex, map.seed) : {},
     world: map.world,
+    ...(unified ? { unified } : {}),
   }
   return { topic: REALM_TOPICS.tileUpdate, payload }
 }
@@ -133,10 +138,23 @@ function messagesOf(map: World, tileId: string, event: TileEvent): NewMessage[] 
   const none = full({})
   switch (event.type) {
     // Les villages ont déjà oublié leurs terres : la libération ne leur est pas annoncée.
-    // Une case unifiée reste tenue : le village n'a rien à apprendre.
     case 'TileCleared':
-    case 'TileUnified':
       return []
+    // Terre d'un bourg conquis : l'ancien maître la perd, le nouveau la gagne, unifiée.
+    case 'TileTransferred': {
+      const { data } = event
+      return [
+        tileUpdate(map, data.from, tileId, data.seq, false),
+        tileUpdate(map, data.to, tileId, data.seq, true, true),
+      ]
+    }
+    // Une case unifiée reste tenue : son village apprend qu'elle porte ses expéditions.
+    case 'TileUnified': {
+      const { data } = event
+      return data.seq === undefined
+        ? []
+        : [tileUpdate(map, data.playerId, tileId, data.seq, true, true)]
+    }
     case 'TileOccupied': {
       const { data } = event
       return [
@@ -436,12 +454,30 @@ export function createTerritoryService(
             units: full(march.units),
             returnMs: march.stepMs * march.path.length,
             ...(march.raid.site ? { site: march.raid.site } : {}),
+            ...(march.raid.conquest ? { conquest: true } : {}),
           }
           await store.save(
             expeditionId,
             version,
             [{ type: 'MarchEnded', data: { index, at } }],
             [{ topic: REALM_TOPICS.raid, payload: raid }],
+          )
+          return null
+        }
+        // Des renforts arrivés à la case de leur bourg : le Village les y range, et la marche
+        // est close dans la même transaction.
+        if (outcome === 'arrive' && march.garrison) {
+          const payload: GarrisonArrivedRequest = {
+            playerId: march.playerId,
+            expeditionId,
+            site: tileId,
+            units: full(march.units),
+          }
+          await store.save(
+            expeditionId,
+            version,
+            [{ type: 'MarchEnded', data: { index, at } }],
+            [{ topic: REALM_TOPICS.garrisonArrived, payload }],
           )
           return null
         }
@@ -665,7 +701,10 @@ export function createTerritoryService(
       )
       if (!decision.ok) return decision
       const messages: NewMessage[] = []
+      let rank = status.rank + 1
       for (const event of decision.events) {
+        if (event.type !== 'SiteUnified') continue
+        rank = event.data.rank
         // Le Village d'abord : le titre est annoncé avant l'unification, case par case.
         const notice: SiteUnifiedRequest = {
           playerId,
@@ -682,10 +721,103 @@ export function createTerritoryService(
         }
       }
       await deps.nobility.save(playerId, version, decision.events, messages)
-      return { ok: true, rank: decision.events[0]?.data.rank ?? status.rank + 1 }
+      return { ok: true, rank }
     })
     if (result.ok) await dispatch?.()
     return result
+  }
+
+  /**
+   * Conquête d'un bourg, annoncée par le village vaincu. Le vainqueur annexe le bourg (un titre
+   * de plus) et ses terres : celles de son territoire, sauf celles qui appartiennent aussi au
+   * territoire du village ou d'un autre bourg du vaincu. Le vaincu perd le bourg, et son titre.
+   * Chaque étape est idempotente : un message rejoué ne produit rien de plus.
+   */
+  async function conquer(request: Conquest) {
+    const deps = nobilityRepository()
+    const map = await repo.world()
+    const loser = (await deps.nobility.load(request.from)).state
+    const sites = currentNobility(loser, map.world).sites
+    const others = new Set(
+      Object.entries(sites)
+        .filter(([site]) => site !== request.site)
+        .flatMap(([site, unification]) => [site, ...unification.tiles]),
+    )
+    // La case du bourg passe toujours au vainqueur, même au cœur du territoire du village.
+    const lands = [
+      request.site,
+      ...(sites[request.site]?.tiles ?? []).filter(
+        (tileId) => tileId !== request.site && !others.has(tileId),
+      ),
+    ]
+    // Le vainqueur d'abord : tant que le vaincu garde le bourg, ses terres restent connues.
+    await withOptimisticRetry(async () => {
+      const { state, version } = await deps.nobility.load(request.to)
+      const decision = decideNobility(
+        state,
+        {
+          type: 'Annex',
+          unificationId: `conquest-${request.conquestId}`,
+          playerId: request.to,
+          site: request.site,
+          tiles: lands,
+          world: map.world,
+        },
+        clock(),
+      )
+      if (!decision.ok || decision.events.length === 0) return
+      const messages: NewMessage[] = []
+      for (const event of decision.events) {
+        if (event.type !== 'SiteUnified') continue
+        const notice: SiteUnifiedRequest = {
+          playerId: request.to,
+          unificationId: event.data.unificationId,
+          site: request.site,
+          kind: 'colony',
+          rank: event.data.rank,
+          world: map.world,
+        }
+        messages.push({ topic: REALM_TOPICS.siteUnified, payload: notice })
+        for (const tileId of event.data.tiles) {
+          const payload: TransferTile = {
+            tileId,
+            transferId: `conquest-${request.conquestId}`,
+            from: request.from,
+            to: request.to,
+            toName: request.toName,
+          }
+          messages.push({ topic: TERRITORY_TOPICS.transferTile, payload })
+        }
+      }
+      await deps.nobility.save(request.to, version, decision.events, messages)
+    })
+    await withOptimisticRetry(async () => {
+      const { state, version } = await deps.nobility.load(request.from)
+      const decision = decideNobility(
+        state,
+        { type: 'Lose', site: request.site, to: request.to, world: map.world },
+        clock(),
+      )
+      if (!decision.ok || decision.events.length === 0) return
+      await deps.nobility.save(request.from, version, decision.events, [])
+    })
+  }
+
+  /** Terre d'un bourg conquis : elle passe au vainqueur, si le vaincu la tient encore. */
+  function transferTile({ tileId, transferId, from, to, toName }: TransferTile) {
+    return withOptimisticRetry(async () => {
+      const { state, version } = await repo.load(tileId)
+      const decision = decide(
+        state,
+        { type: 'Transfer', transferId, from, to, toName },
+        clock(),
+        rules,
+      )
+      if (!decision.ok || decision.events.length === 0) return
+      const map = await repo.world()
+      const messages = decision.events.flatMap((event) => messagesOf(map, tileId, event))
+      await repo.save(tileId, version, decision.events, messages)
+    })
   }
 
   /** Unification d'une case, demandée par celle du territoire : la garnison disparaît. */
@@ -695,7 +827,9 @@ export function createTerritoryService(
       const decision = decide(state, { type: 'Unify', playerId, unificationId }, clock(), rules)
       // Une case perdue entre-temps n'est pas unifiée : elle reste à prendre.
       if (!decision.ok || decision.events.length === 0) return
-      await repo.save(tileId, version, decision.events, [])
+      const map = await repo.world()
+      const messages = decision.events.flatMap((event) => messagesOf(map, tileId, event))
+      await repo.save(tileId, version, decision.events, messages)
     })
   }
 
@@ -727,6 +861,8 @@ export function createTerritoryService(
     unification,
     unify,
     unifyTile,
+    conquer,
+    transferTile,
     map: () => reader.map(),
   }
 }

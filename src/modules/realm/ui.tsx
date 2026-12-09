@@ -80,6 +80,7 @@ import {
   terrainOf,
   tileIdOf,
   trainingCost,
+  UNIFIED_REACH,
   UNIT_CATALOG,
   UNITS,
   type Unit,
@@ -150,7 +151,7 @@ const UNIT_DESCRIPTIONS: Record<Unit, string> = {
   berserker: 'Frappe très fort, ne pare rien',
   knight: 'Rapide, fort et grand pilleur',
   guardian: 'Inébranlable derrière son bouclier',
-  sapper: 'Chaque sapeur abat un niveau du rempart adverse',
+  sapper: 'Dix sapeurs abattent un niveau du rempart adverse, jusqu’à la moitié',
   champion: "L'élite de l'armée, en attaque comme en défense",
   warlord: `+${Math.round(WARLORD_AURA * 100)} % à son armée (${WARLORD_MAX} au plus)`,
 }
@@ -954,6 +955,9 @@ function ColonyCard({
             {colony.borough && <Icon name="castle" />} {colony.name}
           </strong>
           {colony.borough && <span className="title-chip">Bourg</span>}
+          {colony.borough && (
+            <span className="muted"> · garnison de {headcount(colony.garrison)}</span>
+          )}
           <span className="muted">
             {' '}
             · {at ? TERRAIN_LABELS[terrainOf(at, seed)] : 'Case'} {colony.tileId}
@@ -1550,18 +1554,24 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
   )
 
   // Lieux d'où partent les expéditions : le village, puis chaque colonie, avec leur portée.
+  // Les terres unifiées portent en plus les expéditions jusqu'aux deux cases qui les entourent.
   const colonyTiles = (view?.colonies ?? []).map((colony) => colony.tileId).join(',')
-  const settlements = useMemo<Settlement[]>(
-    () => [
-      { hex: homeAt, range: EXPEDITION_RANGE },
-      ...colonyTiles
+  const unifiedTiles = (territory?.tiles ?? [])
+    .filter((tile) => tile.unified && tile.ownerId === userId)
+    .map((tile) => tile.tileId)
+    .join(',')
+  const settlements = useMemo<Settlement[]>(() => {
+    const at = (ids: string) =>
+      ids
         .split(',')
         .map((tileId) => hexOf(tileId))
-        .filter((at): at is Hex => at !== null)
-        .map((at) => ({ hex: at, range: COLONY_RANGE })),
-    ],
-    [homeAt, colonyTiles],
-  )
+        .filter((hex): hex is Hex => hex !== null)
+    return [
+      { hex: homeAt, range: EXPEDITION_RANGE },
+      ...at(colonyTiles).map((hex) => ({ hex, range: COLONY_RANGE })),
+      ...at(unifiedTiles).map((hex) => ({ hex, range: UNIFIED_REACH })),
+    ]
+  }, [homeAt, colonyTiles, unifiedTiles])
 
   const villages = map?.villages ?? []
   /** Case du village d'un joueur, telle que la carte la donne. */
@@ -1657,13 +1667,20 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
     return true
   }
 
-  async function launch(targetId: string, army: Army, path?: string[], site?: string) {
+  async function launch(
+    targetId: string,
+    army: Army,
+    path?: string[],
+    site?: string,
+    conquest = false,
+  ) {
     const res = await client.village.raids.$post({
       json: {
         targetId,
         units: capped(units, army),
         ...(path ? { path } : {}),
         ...(site ? { site } : {}),
+        ...(conquest ? { conquest } : {}),
       },
     })
     if (answer((await res.json()) as { view: VillageView } | { error: ApiError })) {
@@ -1671,6 +1688,23 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
       setDrawing(false)
       refreshMap()
     }
+  }
+
+  /** Envoie des renforts à la garnison d'un bourg : ils marchent depuis un autre lieu. */
+  async function reinforce(colonyId: string, army: Army) {
+    const res = await client.village.colonies[':colonyId'].garrison.$post({
+      param: { colonyId },
+      json: { units: capped(units, army) },
+    })
+    answer((await res.json()) as { view: VillageView } | { error: ApiError })
+  }
+
+  /** Rappelle la garnison d'un bourg au village. */
+  async function recallBoroughGarrison(colonyId: string) {
+    const res = await client.village.colonies[':colonyId'].garrison.recall.$post({
+      param: { colonyId },
+    })
+    answer((await res.json()) as { view: VillageView } | { error: ApiError })
   }
 
   async function expedition(tileId: string, army: Army, path?: string[]) {
@@ -1939,6 +1973,8 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
   /** Panneau d'un bourg rival : il se pille comme un village, derrière son propre rempart. */
   function boroughPanel(target: MapColony) {
     const lord = villages.find((v) => v.playerId === target.playerId)
+    // Une conquête demande une place de colonie libre.
+    const canConquer = (view?.nextColonyCost ?? null) !== null
     const travel =
       sent > 0 && route ? 2 * marchStepMs(sending, route.path.length) * route.path.length : null
     const at = hexOf(target.tileId) as Hex
@@ -1951,7 +1987,13 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
         <p className="muted">
           Bourg de {lord?.name ?? 'un seigneur'}
           {lord && titleOf(lord.rank) ? ` (${titleOf(lord.rank)})` : ''} · à {hexDistance(home, at)}{' '}
-          cases. Il se défend derrière son rempart, avec l'armée de son seigneur.
+          cases.
+        </p>
+        <p className="muted">
+          <b>Piller</b> : l'armée de son seigneur le défend, derrière son rempart. <b>Conquérir</b>{' '}
+          : seule sa garnison le défend, mais deux fois plus fort, derrière un rempart qui compte
+          double. Le bourg et ses terres deviennent les vôtres, ses bâtiments sont rasés, et vos
+          survivants y restent en garnison.
         </p>
         <ArmyPicker army={army} units={units} onChange={setUnits} />
         <dl className="stats">
@@ -1985,6 +2027,26 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
         >
           <Icon name="swords" /> Piller ce bourg
         </motion.button>
+        <motion.button
+          type="button"
+          className="attack"
+          disabled={sent === 0 || !route || drawing || !canConquer}
+          whileTap={sent > 0 ? { scale: 0.95 } : undefined}
+          onClick={() =>
+            launch(
+              target.playerId,
+              army,
+              route?.drawn ? route.path.map(tileIdOf) : undefined,
+              target.tileId,
+              true,
+            )
+          }
+        >
+          <Icon name="crown" /> Conquérir ce bourg
+        </motion.button>
+        {!canConquer && (
+          <p className="muted">Il vous faut une place de colonie libre pour conquérir un bourg.</p>
+        )}
       </>
     )
   }
@@ -2048,6 +2110,10 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
 
   /** Panneau d'une case : terrain, rendement, seigneur et expédition. */
   function tilePanel(tileId: string, at: Hex) {
+    // Bourg du joueur : sa garnison se renforce ou se rappelle ici.
+    const ownBorough = colonyHere?.me
+      ? view?.colonies.find((c) => c.tileId === tileId && c.borough)
+      : undefined
     const terrain = terrainOf(at, seed)
     const claimable = isClaimable(at, seed)
     const origin = expeditionOrigin(settlements, at)
@@ -2089,7 +2155,7 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
           {settlements.length > 1 ? 'votre village ou de vos colonies' : 'votre village'}
           {claimable &&
             !origin &&
-            ` · hors de portée (${EXPEDITION_RANGE} cases du village, ${COLONY_RANGE} d'une colonie)`}
+            ` · hors de portée (${EXPEDITION_RANGE} cases du village, ${COLONY_RANGE} d'une colonie, ${UNIFIED_REACH} d'une terre unifiée)`}
         </p>
         {colonyHere && (
           <p className="tile-owner">
@@ -2099,6 +2165,47 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
               ? ''
               : ` · ${villages.find((v) => v.playerId === colonyHere.playerId)?.name ?? ''}`}
           </p>
+        )}
+        {ownBorough && (
+          <div className="unify">
+            <h3>
+              <Icon name="shield" /> Garnison du bourg
+            </h3>
+            <p className="muted">
+              Seule la garnison défend le bourg contre une conquête, deux fois plus fort et derrière
+              un rempart qui compte double. Les renforts marchent depuis votre village.
+            </p>
+            <div className="costs">
+              {headcount(ownBorough.garrison) === 0 ? (
+                <span className="muted">Aucune troupe en garnison.</span>
+              ) : (
+                UNITS.filter((u) => (ownBorough.garrison[u] ?? 0) > 0).map((u) => (
+                  <span key={u} className="cost">
+                    <Entity kind={u} /> {ownBorough.garrison[u]}
+                  </span>
+                ))
+              )}
+            </div>
+            <ArmyPicker army={army} units={units} onChange={setUnits} />
+            <div className="row">
+              <button
+                type="button"
+                disabled={sent === 0}
+                onClick={() => reinforce(ownBorough.colonyId, army)}
+              >
+                <Icon name="shield" /> Envoyer en garnison
+              </button>
+              {headcount(ownBorough.garrison) > 0 && (
+                <button
+                  type="button"
+                  className="ghost"
+                  onClick={() => recallBoroughGarrison(ownBorough.colonyId)}
+                >
+                  ↩ Rappeler la garnison
+                </button>
+              )}
+            </div>
+          </div>
         )}
         {colonyHere?.me && (
           <Unification
@@ -2271,7 +2378,8 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
                   />
                   <p className="muted">
                     Les cases éclaircies sont à portée d'expédition : {EXPEDITION_RANGE} cases
-                    autour du village, {COLONY_RANGE} autour de chaque colonie.
+                    autour du village, {COLONY_RANGE} autour de chaque colonie et {UNIFIED_REACH}{' '}
+                    autour des terres unifiées.
                   </p>
                 </>
               ) : selected && hex ? (
@@ -2329,9 +2437,11 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
                   transition={SPRING}
                 >
                   <span>
-                    <Icon name="flag" />{' '}
+                    <Icon name={expedition.garrison ? 'shield' : 'flag'} />{' '}
                     <b>
-                      {at ? TERRAIN_LABELS[terrainOf(at, seed)] : 'Case'} {expedition.tileId}
+                      {expedition.garrison
+                        ? `Renfort · ${view.colonies.find((c) => c.tileId === expedition.tileId)?.name ?? 'bourg'}`
+                        : `${at ? TERRAIN_LABELS[terrainOf(at, seed)] : 'Case'} ${expedition.tileId}`}
                     </b>{' '}
                     {UNITS.filter((u) => (expedition.units[u] ?? 0) > 0).map((u) => (
                       <span key={u} className="cost">
@@ -2378,7 +2488,11 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
                   transition={SPRING}
                 >
                   <span>
-                    {march.outbound ? '→' : '←'} <b>{campaign.targetName}</b>{' '}
+                    {march.outbound ? '→' : '←'}{' '}
+                    <b>
+                      {campaign.conquest ? 'Conquête de ' : ''}
+                      {campaign.targetName}
+                    </b>{' '}
                     {UNITS.filter((u) => (campaign.units[u] ?? 0) > 0).map((u) => (
                       <span key={u} className="cost">
                         <Entity kind={u} /> {campaign.units[u]}

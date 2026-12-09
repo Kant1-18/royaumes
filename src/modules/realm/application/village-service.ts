@@ -1,5 +1,6 @@
 import { FORGE_TOPICS, type ItemTransferRequest } from '@/modules/forge/contracts'
 import {
+  type Conquest,
   type ExpeditionMarch,
   TERRITORY_TOPICS,
   type WorldReset,
@@ -9,6 +10,7 @@ import type { NewMessage } from '@/platform/outbox/outbox'
 import {
   type ExpeditionRecallRequest,
   equipmentTransferId,
+  type GarrisonArrivedRequest,
   type RaidRequest,
   type RaidReturnRequest,
   REALM_TOPICS,
@@ -117,6 +119,7 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
     units: Partial<Army>,
     path?: string[],
     site?: string,
+    conquest = false,
   ) {
     return withOptimisticRetry(async (): Promise<CommandResult> => {
       const target = await repo.load(targetId)
@@ -146,6 +149,7 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
           units,
           path,
           ...(borough ? { site: borough.tileId } : {}),
+          ...(conquest ? { conquest } : {}),
         },
         now,
       )
@@ -169,7 +173,11 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
           path: steps,
           stepMs: event.data.stepMs ?? event.data.arrivesAt - now,
           startedAt: now,
-          raid: { defenderId: targetId, ...(event.data.site ? { site: event.data.site } : {}) },
+          raid: {
+            defenderId: targetId,
+            ...(event.data.site ? { site: event.data.site } : {}),
+            ...(event.data.conquest ? { conquest: true } : {}),
+          },
         }
         messages.push({ topic: TERRITORY_TOPICS.march, payload })
       }
@@ -196,6 +204,7 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
           attackerName: request.attackerName,
           units: request.units,
           ...(request.site ? { site: request.site } : {}),
+          ...(request.conquest ? { conquest: true } : {}),
         },
         clock(),
       )
@@ -203,6 +212,19 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
         throw new Error(`Attaque ${request.raidId} impossible : ${decision.error.code}`)
       }
       const messages: NewMessage[] = []
+      // Bourg conquis : il passe à l'attaquant, avec ses terres et son titre.
+      const lost = decision.events.find((event) => event.type === 'ColonyLost')
+      const colony = lost?.type === 'ColonyLost' ? state.colonies[lost.data.colonyId] : undefined
+      if (lost?.type === 'ColonyLost') {
+        const conquest: Conquest = {
+          conquestId: request.raidId,
+          site: lost.data.site,
+          from: request.defenderId,
+          to: request.attackerId,
+          toName: request.attackerName,
+        }
+        messages.push({ topic: TERRITORY_TOPICS.conquest, payload: conquest })
+      }
       for (const event of decision.events) {
         if (event.type !== 'RaidDefended') continue
         const { data } = event
@@ -216,15 +238,18 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
           attackerLosses: data.attackerLosses,
           defenderLosses: data.defenderLosses,
           loot: data.loot,
+          ...(colony ? { conquered: { site: colony.tileId, name: colony.name } } : {}),
         }
         // Les survivants refont le chemin de l'aller ; un raid ancien rentre en ligne droite.
-        const back =
-          request.returnMs ??
-          travelBetweenMs(
-            data.attackers,
-            homeOf(state, request.defenderId),
-            homeOf(attacker.state, request.attackerId),
-          )
+        // Les conquérants restent au bourg : la nouvelle est aussitôt connue.
+        const back = colony
+          ? 0
+          : (request.returnMs ??
+            travelBetweenMs(
+              data.attackers,
+              homeOf(state, request.defenderId),
+              homeOf(attacker.state, request.attackerId),
+            ))
         messages.push({ topic: REALM_TOPICS.raidReturn, payload, delayMs: back })
       }
       await repo.save(request.defenderId, version, decision.events, messages)
@@ -356,8 +381,9 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
       | TerritoryReportRequest
       | UnitsReturnRequest
       | ExpeditionRecallRequest
-      | SiteUnifiedRequest,
-    kind: 'tile' | 'report' | 'return' | 'recall' | 'unify',
+      | SiteUnifiedRequest
+      | GarrisonArrivedRequest,
+    kind: 'tile' | 'report' | 'return' | 'recall' | 'unify' | 'garrison',
   ) {
     return withOptimisticRetry(async () => {
       const { playerId, ...data } = request
@@ -371,12 +397,17 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
               }
             : kind === 'recall'
               ? { type: 'RecordRecall', ...(data as Omit<ExpeditionRecallRequest, 'playerId'>) }
-              : kind === 'unify'
+              : kind === 'garrison'
                 ? {
-                    type: 'RecordUnification',
-                    ...(data as Omit<SiteUnifiedRequest, 'playerId'>),
+                    type: 'RecordGarrison',
+                    ...(data as Omit<GarrisonArrivedRequest, 'playerId'>),
                   }
-                : { type: 'ReturnUnits', ...(data as Omit<UnitsReturnRequest, 'playerId'>) }
+                : kind === 'unify'
+                  ? {
+                      type: 'RecordUnification',
+                      ...(data as Omit<SiteUnifiedRequest, 'playerId'>),
+                    }
+                  : { type: 'ReturnUnits', ...(data as Omit<UnitsReturnRequest, 'playerId'>) }
       const { state, version } = await repo.load(playerId)
       const decision = decide(state, command, clock())
       if (!decision.ok) {
@@ -432,9 +463,77 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
     return { ...next, villages: players.length }
   }
 
+  /**
+   * Envoie des renforts à la garnison d'un bourg du joueur : ils marchent sur la carte, et le
+   * Territoire les remet au bourg à leur arrivée.
+   */
+  function sendGarrison(userId: string, colonyId: string, units: Partial<Army>, path?: string[]) {
+    return withOptimisticRetry(async (): Promise<CommandResult> => {
+      const { state, version } = await repo.load(userId)
+      const now = clock()
+      const command = {
+        type: 'SendGarrison',
+        expeditionId: crypto.randomUUID(),
+        playerId: userId,
+        colonyId,
+        units,
+        path,
+      } as const
+      const decision = decide(state, command, now)
+      if (!decision.ok) return decision
+      const messages: NewMessage[] = []
+      for (const event of decision.events) {
+        if (event.type !== 'ExpeditionSent') continue
+        const { data } = event
+        const payload: ExpeditionMarch = {
+          expeditionId: data.expeditionId,
+          playerId: userId,
+          playerName: state.name,
+          tileId: data.tileId,
+          units: data.units,
+          world: state.world,
+          returnTo: data.from ?? tileIdOf(homeOf(state, userId)),
+          path: data.path ?? [data.tileId],
+          stepMs: data.stepMs ?? data.arrivesAt - now,
+          startedAt: now,
+          garrison: true,
+        }
+        messages.push({ topic: TERRITORY_TOPICS.march, payload })
+      }
+      await repo.save(userId, version, decision.events, messages)
+      const updated = await repo.load(userId)
+      return { ok: true, view: toView(updated.state, now) }
+    })
+  }
+
+  /** Rappelle la garnison d'un bourg : elle rentre au village, le temps du trajet. */
+  function recallGarrison(userId: string, colonyId: string) {
+    return withOptimisticRetry(async (): Promise<CommandResult> => {
+      const { state, version } = await repo.load(userId)
+      const now = clock()
+      const returnId = `garrison-${crypto.randomUUID()}`
+      const decision = decide(state, { type: 'RecallGarrison', colonyId, returnId }, now)
+      if (!decision.ok) return decision
+      const messages: NewMessage[] = []
+      for (const event of decision.events) {
+        if (event.type !== 'GarrisonRecalled') continue
+        const colony = state.colonies[event.data.colonyId]
+        const from = colony ? hexOf(colony.tileId) : null
+        const payload: UnitsReturnRequest = { playerId: userId, returnId, units: event.data.units }
+        const delayMs = from ? travelBetweenMs(event.data.units, from, homeOf(state, userId)) : 0
+        messages.push({ topic: REALM_TOPICS.unitsReturn, payload, delayMs })
+      }
+      await repo.save(userId, version, decision.events, messages)
+      const updated = await repo.load(userId)
+      return { ok: true, view: toView(updated.state, now) }
+    })
+  }
+
   return {
     execute,
     foundVillage,
+    sendGarrison,
+    recallGarrison,
     currentWorld,
     regenerateWorld,
     transfer,

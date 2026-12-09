@@ -60,6 +60,9 @@ export const EXPEDITION_RANGE = 6
 /** Distance maximale depuis une colonie, plus petite que celle du village principal. */
 export const COLONY_RANGE = 4
 
+/** Distance maximale depuis une terre unifiée : les deux cases qui l'entourent. */
+export const UNIFIED_REACH = 2
+
 /** Position d'une case. */
 export interface Hex {
   x: number

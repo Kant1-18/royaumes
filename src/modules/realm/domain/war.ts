@@ -11,7 +11,8 @@ import {
   MIN_TRAVEL_MS,
   RESOURCES,
   type Resource,
-  SAPPER_WALL_LEVELS,
+  SAPPER_MAX_WALL_SHARE,
+  SAPPERS_PER_WALL_LEVEL,
   type Stock,
   UNIT_CATALOG,
   UNITS,
@@ -106,9 +107,16 @@ export const defenseOf = (army: Partial<Army>, wall: number) =>
   MILITIA_DEFENSE +
   WALL_DEFENSE * wall
 
-/** Niveau du rempart qui résiste à une armée : ses sapeurs en annulent une partie. */
+/**
+ * Niveau du rempart qui résiste à une armée : ses sapeurs en abattent un niveau par dizaine,
+ * jamais plus de la moitié.
+ */
 export const effectiveWall = (attackers: Partial<Army>, wall: number) =>
-  Math.max(0, wall - SAPPER_WALL_LEVELS * (attackers.sapper ?? 0))
+  wall -
+  Math.min(
+    Math.floor((attackers.sapper ?? 0) / SAPPERS_PER_WALL_LEVEL),
+    Math.floor(wall * SAPPER_MAX_WALL_SHARE),
+  )
 
 /** Charge totale qu'une armée peut emporter. */
 export const carryOf = (army: Partial<Army>) =>
@@ -141,9 +149,11 @@ export function fight(
   defenders: Army,
   wall: number,
   stock: Stock,
+  /** defenseFactor multiplie la défense ; sans pillage (plunder faux), rien n'est emporté. */
+  { defenseFactor = 1, plunder = true }: { defenseFactor?: number; plunder?: boolean } = {},
 ): BattleOutcome {
   const attack = attackOf(attackers)
-  const defense = defenseOf(defenders, effectiveWall(attackers, wall))
+  const defense = defenseOf(defenders, effectiveWall(attackers, wall)) * defenseFactor
   const victory = attack > defense
   const ratio = victory ? defense / attack : attack / defense
   // Le vaincu perd toutes ses unités ; le vainqueur une part d'autant plus grande que la
@@ -153,7 +163,7 @@ export function fight(
   const defenderLosses = victory ? lossesOf(defenders, 1) : lossesOf(defenders, winnerShare)
 
   const loot: Partial<Stock> = {}
-  if (victory) {
+  if (victory && plunder) {
     const survivors = addUnits({ ...NO_ARMY, ...attackers }, attackerLosses, -1)
     const capacity = carryOf(survivors)
     const lootable = RESOURCES.map((resource) => ({

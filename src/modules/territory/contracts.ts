@@ -34,6 +34,10 @@ export const TERRITORY_TOPICS = {
   engaged: 'territory.engaged',
   /** Unification : une case du territoire est acquise pour de bon, sa garnison dissoute. */
   unifyTile: 'territory.unify-tile',
+  /** Bourg conquis : ses terres et son titre passent au vainqueur. */
+  conquest: 'territory.conquest',
+  /** Terre d'un bourg conquis, qui change de maître. */
+  transferTile: 'territory.transfer-tile',
 } as const
 
 /** Contenu du message de nouvelle carte, envoyé par le Village : son numéro et sa graine. */
@@ -70,7 +74,15 @@ export const ExpeditionMarch = ExpeditionArrival.extend({
   stepMs: z.number().int().positive(),
   startedAt: z.number().int(),
   /** Raid contre un village : au bout du chemin, la bataille est livrée à ce village. */
-  raid: z.object({ defenderId: z.string().min(1), site: z.string().optional() }).optional(),
+  raid: z
+    .object({
+      defenderId: z.string().min(1),
+      site: z.string().optional(),
+      conquest: z.boolean().optional(),
+    })
+    .optional(),
+  /** Renfort de la garnison d'un bourg du joueur, à la case visée. */
+  garrison: z.boolean().optional(),
 })
 export type ExpeditionMarch = z.infer<typeof ExpeditionMarch>
 
@@ -96,6 +108,26 @@ export const UnifyTile = z.object({
   unificationId: z.string().min(1),
 })
 export type UnifyTile = z.infer<typeof UnifyTile>
+
+/** Conquête d'un bourg, annoncée par le village vaincu : sa case, l'ancien et le nouveau maître. */
+export const Conquest = z.object({
+  conquestId: z.string().min(1),
+  site: z.string().min(1),
+  from: z.string().min(1),
+  to: z.string().min(1),
+  toName: z.string(),
+})
+export type Conquest = z.infer<typeof Conquest>
+
+/** Terre d'un bourg conquis, qui passe à son nouveau maître. */
+export const TransferTile = z.object({
+  tileId: z.string().min(1),
+  transferId: z.string().min(1),
+  from: z.string().min(1),
+  to: z.string().min(1),
+  toName: z.string(),
+})
+export type TransferTile = z.infer<typeof TransferTile>
 
 /** Case tenue par un joueur, telle que la carte la présente. */
 export interface OwnedTile {

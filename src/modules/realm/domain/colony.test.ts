@@ -194,3 +194,93 @@ describe('Village - noblesse et bourgs', () => {
     ).toEqual({ ok: true, events: [] })
   })
 })
+
+describe('Village - conquête et garnisons de bourg', () => {
+  /** Village riche, qui tient EDGE, y a fondé un bourg gardé par une garnison. */
+  function withBorough(garrison: Record<string, number>): VillageState {
+    const state = apply(rich, found(rich))
+    const colony = state.colonies.c1
+    if (!colony) throw new Error('colonie absente')
+    return {
+      ...state,
+      rank: 2,
+      colonies: { c1: { ...colony, borough: true, garrison } },
+    }
+  }
+  const conquest = (state: VillageState, soldiers: number) =>
+    decide(
+      state,
+      {
+        type: 'DefendRaid',
+        raidId: 'r1',
+        attackerId: 'bob',
+        attackerName: 'Brumeval',
+        units: { soldier: soldiers },
+        site: EDGE,
+        conquest: true,
+      },
+      T0,
+    )
+
+  it('repousse une conquête avec sa seule garnison, sans toucher à l’armée', () => {
+    const state = withBorough({ soldier: 20 })
+    const after = apply(state, conquest(state, 30))
+    expect(after.colonies.c1).toBeDefined()
+    expect(after.army.soldier).toBe(rich.army.soldier)
+    expect(after.reports[0]).toMatchObject({ role: 'defense', outcome: 'victory' })
+  })
+
+  it('perd le bourg et un titre devant une conquête victorieuse', () => {
+    const state = withBorough({ soldier: 1 })
+    const decision = conquest(state, 30)
+    expect(decision.ok && decision.events.map((e) => e.type)).toEqual([
+      'RaidDefended',
+      'ColonyLost',
+    ])
+    const after = apply(state, decision)
+    expect(after.colonies).toEqual({})
+    expect(after.rank).toBe(1)
+    expect(after.army.soldier).toBe(rich.army.soldier)
+  })
+
+  it('range les renforts dans la garnison, ou dans l’armée si le bourg est perdu', () => {
+    const state = withBorough({ soldier: 1 })
+    const arrive = (s: VillageState) =>
+      apply(
+        s,
+        decide(
+          s,
+          { type: 'RecordGarrison', expeditionId: 'g1', site: EDGE, units: { soldier: 4 } },
+          T0,
+        ),
+      )
+    expect(arrive(state).colonies.c1?.garrison).toEqual({ soldier: 5 })
+    const lost = { ...state, colonies: {} }
+    expect(arrive(lost).army.soldier).toBe(rich.army.soldier + 4)
+  })
+
+  it('porte les expéditions à deux cases autour des terres unifiées', () => {
+    const far = findTile(
+      (hex) => hexDistance(home, hex) === EXPEDITION_RANGE + 2 && hexDistance(edge, hex) === 2,
+    )
+    const send = (state: VillageState) =>
+      decide(
+        state,
+        {
+          type: 'SendExpedition',
+          expeditionId: 'e1',
+          playerId: 'alice',
+          tileId: tileIdOf(far),
+          units: { soldier: 1, sapper: 2 },
+        },
+        T0,
+      )
+    const armed = { ...rich, army: { ...rich.army, sapper: 2 } }
+    expect(send(armed)).toMatchObject({ ok: false, error: { code: 'TILE_OUT_OF_RANGE' } })
+    const unified: VillageState = {
+      ...armed,
+      territory: { [EDGE]: { seq: 2, held: true, yield: {}, unified: true } },
+    }
+    expect(send(unified)).toMatchObject({ ok: true })
+  })
+})
