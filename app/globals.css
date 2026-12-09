@@ -569,14 +569,15 @@ a.button {
 /* ---------------------------------------------------------------------------
  * Guerre : carte du royaume et panneau d'attaque.
  * ------------------------------------------------------------------------- */
-/* La carte, carrée, à gauche ; à droite, le panneau des menus, de la même hauteur. */
-.war-stage { --map-size: min(calc(100dvh - 250px), 62vw); display: grid; grid-template-columns: var(--map-size) minmax(320px, 1fr); gap: 16px; align-items: start; margin-bottom: 16px; }
-.war-stage .hex-map { aspect-ratio: 1 / 1; width: 100%; }
+/* La carte, à gauche, prend toute la place ; à droite, une colonne étroite porte les menus,
+   de la même hauteur. */
+.war-stage { --map-height: max(480px, calc(100dvh - 250px)); display: grid; grid-template-columns: minmax(0, 1fr) clamp(300px, 26vw, 380px); gap: 16px; align-items: start; margin-bottom: 16px; }
+.war-stage .hex-map { aspect-ratio: auto; width: 100%; height: var(--map-height); }
 /* Sur un grand écran, l'ensemble déborde de la colonne de texte, jusqu'aux bords de la fenêtre. */
 @media (min-width: 1240px) {
   .war-stage { position: relative; left: 50%; width: min(1760px, calc(100vw - 48px)); margin-left: calc(-1 * min(880px, 50vw - 24px)); }
 }
-.war-side { height: var(--map-size); overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 10px; }
+.war-side { height: var(--map-height); overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 10px; }
 .war-side h2 { margin: 4px 0; font-family: var(--font-display); }
 .war-side > div > button.ghost { width: 100%; margin-top: 10px; }
 .war-side .offers, .war-side .reports { margin-top: 10px; }
@@ -587,8 +588,8 @@ a.button {
 .war-menu button[aria-pressed='true'] .menu-count { background: rgb(0 0 0 / 0.18); }
 .war-back { align-self: flex-start; padding: 4px 10px; font-size: 0.85rem; }
 @media (max-width: 900px) {
-  /* Écran étroit : la carte carrée prend toute la largeur, le panneau passe dessous. */
-  .war-stage { --map-size: auto; grid-template-columns: 1fr; }
+  /* Écran étroit : la carte prend toute la largeur, le panneau passe dessous. */
+  .war-stage { --map-height: max(420px, 68dvh); grid-template-columns: 1fr; }
   .war-side { height: auto; max-height: none; }
 }
 @media (max-width: 700px) {
