@@ -1215,22 +1215,59 @@ function ArmyPicker({
   }
   return (
     <div className="dispatch">
-      {available.map((unit) => (
-        <label key={unit} className="dispatch-row">
-          <span>
-            <Entity kind={unit} /> {look(unit).label}
-            <span className="muted"> ({army[unit]})</span>
-          </span>
-          <input
-            type="range"
-            min={0}
-            max={army[unit]}
-            value={Math.min(units[unit], army[unit])}
-            onChange={(e) => onChange({ ...units, [unit]: Number(e.target.value) })}
-          />
-          <b>{Math.min(units[unit], army[unit])}</b>
-        </label>
-      ))}
+      {available.map((unit) => {
+        const count = Math.min(units[unit], army[unit])
+        const set = (n: number) =>
+          onChange({ ...units, [unit]: Math.max(0, Math.min(army[unit], n)) })
+        const label = look(unit).label
+        return (
+          <div key={unit} className="dispatch-row">
+            <span>
+              <Entity kind={unit} /> {label}
+              <span className="muted"> ({army[unit]})</span>
+            </span>
+            <div className="dispatch-control">
+              <button
+                type="button"
+                className="ghost stepper"
+                aria-label={`Une unité de moins : ${label}`}
+                disabled={count === 0}
+                onClick={() => set(count - 1)}
+              >
+                −
+              </button>
+              <input
+                type="range"
+                min={0}
+                max={army[unit]}
+                value={count}
+                aria-label={`Nombre d'unités envoyées : ${label}`}
+                onChange={(e) => set(Number(e.target.value))}
+              />
+              <button
+                type="button"
+                className="ghost stepper"
+                aria-label={`Une unité de plus : ${label}`}
+                disabled={count >= army[unit]}
+                onClick={() => set(count + 1)}
+              >
+                +
+              </button>
+            </div>
+            <input
+              type="number"
+              className="dispatch-count"
+              inputMode="numeric"
+              min={0}
+              max={army[unit]}
+              value={count}
+              aria-label={`Unités envoyées : ${label}`}
+              onFocus={(e) => e.target.select()}
+              onChange={(e) => set(Number(e.target.value) || 0)}
+            />
+          </div>
+        )
+      })}
       <button type="button" className="ghost" onClick={() => onChange(army)}>
         Toute l'armée
       </button>

@@ -624,8 +624,12 @@ a.button {
 .dispatch { display: grid; gap: 10px; margin: 12px 0; }
 .dispatch-row { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; align-items: center; font-size: 0.9rem; }
 .dispatch-row > span { display: flex; gap: 6px; align-items: center; }
-.dispatch-row > input { grid-column: 1; }
-.dispatch-row > b { grid-column: 2; grid-row: 1 / span 2; min-width: 3.5ch; text-align: right; font-family: var(--font-display); font-size: 1.15rem; color: var(--accent-2); font-variant-numeric: tabular-nums; }
+.dispatch-control { grid-column: 1; display: flex; gap: 8px; align-items: center; }
+.dispatch-control > input { flex: 1; min-width: 0; }
+.dispatch-control .stepper { flex: none; width: 34px; height: 34px; padding: 0; border-radius: 50%; font-size: 1.2rem; line-height: 1; display: grid; place-items: center; touch-action: manipulation; }
+.dispatch-count::-webkit-outer-spin-button, .dispatch-count::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.dispatch-control .stepper:disabled { opacity: 0.35; cursor: default; }
+.dispatch-row > .dispatch-count { grid-column: 2; grid-row: 1 / span 2; width: 7ch; padding: 4px 6px; text-align: right; -moz-appearance: textfield; font-family: var(--font-display); font-size: 1.15rem; color: var(--accent-2); font-variant-numeric: tabular-nums; }
 .dispatch-row input[type='range'] { width: 100%; padding: 0; accent-color: var(--accent); background: none; border: 0; box-shadow: none; }
 button.attack { width: 100%; margin-top: 12px; padding: 12px; font-size: 1rem; background: linear-gradient(180deg, #ff9a6b, var(--warn)); color: #2a0b04; }
 button.attack:hover:not(:disabled) { box-shadow: 0 10px 26px -8px rgb(239 122 84 / 0.9); }
