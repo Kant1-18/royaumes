@@ -810,3 +810,7 @@ details.fold[open] > summary::after { transform: rotate(-135deg); }
 .swatch.emblem:hover, .swatch.emblem[aria-pressed='true'] { filter: none; }
 .crest .icon-svg { filter: drop-shadow(0 1px 1px rgb(0 0 0 / 0.4)); }
 @media (max-width: 600px) { .swatch.emblem { width: 38px; height: 42px; font-size: 1.2rem; } }
+
+/* Les pastilles de coût gardent leur hauteur, même dans une fiche plus haute que son contenu. */
+.costs { align-items: center; align-content: flex-start; }
+.cost-block { align-content: start; }
