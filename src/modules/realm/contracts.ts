@@ -18,7 +18,7 @@ import {
   UNITS,
   type Unit,
 } from './domain/catalog'
-import { MAX_MARCH } from './domain/world'
+import { MAX_MARCH, MAX_RAID_MARCH } from './domain/world'
 
 export type {
   Army,
@@ -94,6 +94,7 @@ export {
   isClaimable,
   isValidPath,
   MAX_MARCH,
+  MAX_RAID_MARCH,
   neighbours,
   SAPPERS_REQUIRED,
   shortestPath,
@@ -138,6 +139,12 @@ export const ArmyInput = z.object(perUnit(Headcount.optional())).strict()
 export const LaunchRaidInput = z.object({
   targetId: z.string().min(1),
   units: ArmyInput,
+  /** Chemin tracé jusqu'au village visé, case par case ; absent, le plus court est suivi. */
+  path: z
+    .array(z.string().regex(/^\d{1,3}-\d{1,3}$/))
+    .min(1)
+    .max(MAX_RAID_MARCH)
+    .optional(),
 })
 
 /** Corps attendu pour personnaliser l'apparence du village. */
@@ -292,6 +299,8 @@ export const RaidRequest = z.object({
   attackerName: z.string(),
   defenderId: z.string().min(1),
   units: ArmyInput,
+  /** Durée du retour, le long du chemin suivi à l'aller ; à défaut, en ligne droite. */
+  returnMs: z.number().int().positive().optional(),
 })
 export type RaidRequest = z.infer<typeof RaidRequest>
 

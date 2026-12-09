@@ -48,7 +48,6 @@ import {
   marchStepMs,
   missingUnits,
   NO_ARMY,
-  travelBetweenMs,
 } from './war'
 import {
   COLONY_RANGE,
@@ -61,6 +60,7 @@ import {
   isClaimable,
   isValidPath,
   MAX_MARCH,
+  MAX_RAID_MARCH,
   type MapSeed,
   SAPPERS_REQUIRED,
   type Settlement,
@@ -209,6 +209,13 @@ export interface Campaign {
   at: number
   arrivesAt: number
   returnsAt: number
+  /** Chemin suivi jusqu'au village visé, case par case (absent d'un raid ancien). */
+  path?: string[]
+  stepMs?: number
+  /** Case de départ : celle d'une colonie, ou absente pour le village principal. */
+  from?: string
+  /** Rappel : instant où l'armée a fait demi-tour (returnsAt devient celui de son retour). */
+  recalledAt?: number
 }
 
 /** Issue d'une bataille, du point de vue du village qui en garde le rapport. */
@@ -383,6 +390,9 @@ export type VillageEvent =
         at: number
         arrivesAt: number
         returnsAt: number
+        path?: string[]
+        stepMs?: number
+        from?: string
       }
     }
   | {
@@ -449,6 +459,8 @@ export type VillageCommand =
       /** Case du village visé, lue par le service ; à défaut, celle de son identifiant. */
       targetHome?: Hex
       units: Partial<Army>
+      /** Chemin tracé jusqu'au village visé ; à défaut, le plus court. */
+      path?: string[]
     }
   | { type: 'CustomizeVillage'; style: VillageStyle }
   | { type: 'FoundColony'; colonyId: string; name: string; tileId: string }
@@ -771,11 +783,17 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
     case 'TerritoryReported': {
       const current = accrue(state, event.data.at)
       const { data } = event
+      // Une bataille de case clôt l'expédition, ou le raid arrêté en chemin.
       const expeditions = { ...current.expeditions }
-      if (data.expeditionId) delete expeditions[data.expeditionId]
+      const campaigns = { ...current.campaigns }
+      if (data.expeditionId) {
+        delete expeditions[data.expeditionId]
+        delete campaigns[data.expeditionId]
+      }
       return {
         ...current,
         expeditions,
+        campaigns,
         settled: { ...current.settled, [data.reportId]: true },
         reports: withReport(current.reports, {
           raidId: data.reportId,
@@ -796,18 +814,37 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
       const current = accrue(state, event.data.at)
       // Le retour d'une expédition rappelée la clôt.
       const expeditions = { ...current.expeditions }
-      const [expeditionId, kind] = event.data.returnId.split(':')
-      if (kind === 'recall' && expeditionId) delete expeditions[expeditionId]
+      const campaigns = { ...current.campaigns }
+      const [marchId, kind] = event.data.returnId.split(':')
+      if (kind === 'recall' && marchId) {
+        delete expeditions[marchId]
+        delete campaigns[marchId]
+      }
       return {
         ...current,
         army: addUnits(current.army, event.data.units),
         expeditions,
+        campaigns,
         settled: { ...current.settled, [event.data.returnId]: true },
       }
     }
 
     case 'ExpeditionRecalled': {
       const expedition = state.expeditions[event.data.expeditionId]
+      const campaign = state.campaigns[event.data.expeditionId]
+      if (campaign) {
+        return {
+          ...state,
+          campaigns: {
+            ...state.campaigns,
+            [campaign.raidId]: {
+              ...campaign,
+              recalledAt: event.data.at,
+              returnsAt: event.data.returnsAt,
+            },
+          },
+        }
+      }
       if (!expedition) return state
       return {
         ...state,
@@ -977,8 +1014,8 @@ export function marchOf(
   sappers: number,
   seed: MapSeed,
   requested?: string[],
+  limit: (range: number) => number = (range) => Math.min(MAX_MARCH, range * 2),
 ): { origin: Hex; path: Hex[] } | null {
-  const limit = (range: number) => Math.min(MAX_MARCH, range * 2)
   if (requested) {
     const path = requested.map(hexOf)
     if (path.some((step) => step === null)) return null
@@ -1272,8 +1309,10 @@ export function decide(state: VillageState, command: VillageCommand, now: number
     }
 
     case 'RecordRecall': {
-      const expedition = state.expeditions[command.expeditionId]
-      if (!expedition || expedition.recalledAt !== undefined) return { ok: true, events: [] }
+      // Le rappel vaut pour une expédition comme pour un raid : tous deux marchent sur la carte.
+      const marching =
+        state.expeditions[command.expeditionId] ?? state.campaigns[command.expeditionId]
+      if (!marching || marching.recalledAt !== undefined) return { ok: true, events: [] }
       const { expeditionId, returnsAt } = command
       return {
         ok: true,
@@ -1366,11 +1405,21 @@ export function decide(state: VillageState, command: VillageCommand, now: number
       if (Object.keys(missing).length > 0) {
         return { ok: false, error: { code: 'NOT_ENOUGH_UNITS', missing } }
       }
-      const travel = travelBetweenMs(
-        units,
-        homeOf(state, command.attackerId),
-        command.targetHome ?? coordinatesOf(command.targetId),
+      // L'armée marche jusqu'au village visé, case par case, puis refait le chemin au retour.
+      const target = command.targetHome ?? coordinatesOf(command.targetId)
+      const march = marchOf(
+        settlementsOf(state, command.attackerId),
+        target,
+        units.sapper ?? 0,
+        state.seed,
+        command.path,
+        () => MAX_RAID_MARCH,
       )
+      if (!march) return { ok: false, error: { code: 'INVALID_PATH' } }
+      const home = homeOf(state, command.attackerId)
+      const from = sameHex(march.origin, home) ? undefined : tileIdOf(march.origin)
+      const stepMs = marchStepMs(units, march.path.length)
+      const travel = stepMs * march.path.length
       return {
         ok: true,
         events: [
@@ -1384,6 +1433,9 @@ export function decide(state: VillageState, command: VillageCommand, now: number
               at: now,
               arrivesAt: now + travel,
               returnsAt: now + 2 * travel,
+              path: march.path.map(tileIdOf),
+              stepMs,
+              ...(from ? { from } : {}),
             },
           },
         ],

@@ -65,6 +65,8 @@ export const ExpeditionMarch = ExpeditionArrival.extend({
   path: z.array(z.string().regex(/^\d{1,3}-\d{1,3}$/)).min(1),
   stepMs: z.number().int().positive(),
   startedAt: z.number().int(),
+  /** Raid contre un village : au bout du chemin, la bataille est livrée à ce village. */
+  raid: z.object({ defenderId: z.string().min(1) }).optional(),
 })
 export type ExpeditionMarch = z.infer<typeof ExpeditionMarch>
 

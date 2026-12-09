@@ -171,4 +171,48 @@ describe('Village - marche et rappel', () => {
     expect(state.expeditions).toEqual({})
     expect(state.army.soldier).toBe(5)
   })
+
+  it('fait marcher un raid sur un chemin, aller et retour, et le rappelle', () => {
+    const target = { x: 26, y: 20 }
+    const raid = decide(
+      village,
+      {
+        type: 'LaunchRaid',
+        raidId: 'r1',
+        attackerId: 'alice',
+        targetId: 'bob',
+        targetName: 'Rochebrune',
+        targetHome: target,
+        units: { soldier: 2 },
+      },
+      T0,
+    )
+    if (!raid.ok) throw new Error(raid.error.code)
+    const [launched] = raid.events
+    if (launched?.type !== 'RaidLaunched') throw new Error('pas de départ')
+    const steps = launched.data.path ?? []
+    expect(steps.at(-1)).toBe(tileIdOf(target))
+    const travel = (launched.data.stepMs ?? 0) * steps.length
+    expect(launched.data.arrivesAt - T0).toBe(travel)
+    expect(launched.data.returnsAt - T0).toBe(2 * travel)
+
+    let state = raid.events.reduce(evolve, village)
+    const recall = decide(
+      state,
+      { type: 'RecordRecall', expeditionId: 'r1', returnsAt: T0 + 9_000 },
+      T0 + 4_000,
+    )
+    if (!recall.ok) throw new Error('rappel refusé')
+    state = recall.events.reduce(evolve, state)
+    expect(state.campaigns.r1).toMatchObject({ recalledAt: T0 + 4_000, returnsAt: T0 + 9_000 })
+    const back = decide(
+      state,
+      { type: 'ReturnUnits', returnId: 'r1:recall', units: { soldier: 2 } },
+      T0 + 9_000,
+    )
+    if (!back.ok) throw new Error('retour refusé')
+    state = back.events.reduce(evolve, state)
+    expect(state.campaigns).toEqual({})
+    expect(state.army.soldier).toBe(5)
+  })
 })

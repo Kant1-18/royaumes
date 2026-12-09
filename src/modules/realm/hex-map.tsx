@@ -261,6 +261,22 @@ function marchProgress(expedition: Expedition, now: number) {
   return turned * (1 - Math.max(0, Math.min(1, back)))
 }
 
+/**
+ * Avancée d'un raid, en nombre de pas depuis son lieu de départ : à l'aller jusqu'au village
+ * visé, puis au retour ; après un rappel, en sens inverse depuis le point du demi-tour.
+ */
+function raidProgress(campaign: Campaign, steps: number, now: number) {
+  const span = (from: number, to: number, at: number) =>
+    Math.max(0, Math.min(1, (at - from) / Math.max(1, to - from)))
+  const outward = (at: number) => steps * span(campaign.at, campaign.arrivesAt, at)
+  if (campaign.recalledAt !== undefined) {
+    const turned = outward(campaign.recalledAt)
+    return turned * (1 - span(campaign.recalledAt, campaign.returnsAt, now))
+  }
+  if (now < campaign.arrivesAt) return outward(now)
+  return steps * (1 - span(campaign.arrivesAt, campaign.returnsAt, now))
+}
+
 /** Point d'une ligne brisée, à une distance donnée en nombre de segments depuis son début. */
 function pointAlong(points: { x: number; y: number }[], distance: number) {
   const i = Math.max(0, Math.min(points.length - 2, Math.floor(distance)))
@@ -590,27 +606,36 @@ export function HexMap({
           {campaigns.map((campaign) => {
             const target = villages.find((village) => village.playerId === campaign.targetId)
             const to = hexCenter(target ?? coordinatesOf(campaign.targetId))
-            const outbound = now < campaign.arrivesAt
-            const p = outbound
-              ? (now - campaign.at) / (campaign.arrivesAt - campaign.at)
-              : (now - campaign.arrivesAt) / (campaign.returnsAt - campaign.arrivesAt)
-            const pos = outbound ? along(homeCenter, to, p) : along(to, homeCenter, p)
+            const origin = campaign.from ? hexOf(campaign.from) : null
+            const start = origin ? hexCenter(origin) : homeCenter
+            // Le chemin suivi, case par case ; un raid ancien va tout droit.
+            const points = campaign.path
+              ? [
+                  start,
+                  ...campaign.path
+                    .map(hexOf)
+                    .filter((h): h is Hex => h !== null)
+                    .map(hexCenter),
+                ]
+              : [start, to]
+            const recalled = campaign.recalledAt !== undefined
+            const outbound = now < campaign.arrivesAt && !recalled
+            const pos = pointAlong(points, raidProgress(campaign, points.length - 1, now))
             return (
-              <g key={campaign.raidId}>
-                <line
-                  x1={homeCenter.x}
-                  y1={homeCenter.y}
-                  x2={to.x}
-                  y2={to.y}
-                  stroke="#5b1a1a"
+              <g key={campaign.raidId} opacity={recalled ? 0.75 : 1}>
+                <polyline
+                  points={points.map((p) => `${p.x},${p.y}`).join(' ')}
+                  fill="none"
+                  stroke={recalled ? '#5b6b7a' : '#5b1a1a'}
                   strokeWidth="0.12"
+                  strokeLinejoin="round"
                   strokeDasharray="0.35 0.3"
                 />
                 <Token
                   x={pos.x}
                   y={pos.y}
-                  color={outbound ? '#b3261e' : '#2f7d4a'}
-                  icon={outbound ? 'swords' : 'bag'}
+                  color={recalled ? '#5b6b7a' : outbound ? '#b3261e' : '#2f7d4a'}
+                  icon={recalled ? 'white-flag' : outbound ? 'swords' : 'bag'}
                 />
               </g>
             )

@@ -110,7 +110,7 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
    * enregistré avec l'événement du départ : il sera remis au village visé, qui livrera la
    * bataille.
    */
-  function launchRaid(userId: string, targetId: string, units: Partial<Army>) {
+  function launchRaid(userId: string, targetId: string, units: Partial<Army>, path?: string[]) {
     return withOptimisticRetry(async (): Promise<CommandResult> => {
       const target = await repo.load(targetId)
       const { state, version } = await repo.load(userId)
@@ -125,6 +125,7 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
           targetName: target.state.founded ? target.state.name : null,
           targetHome: homeOf(target.state, targetId),
           units,
+          path,
         },
         now,
       )
@@ -132,14 +133,23 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
       const messages: NewMessage[] = []
       for (const event of decision.events) {
         if (event.type !== 'RaidLaunched') continue
-        const payload: RaidRequest = {
-          raidId: event.data.raidId,
-          attackerId: userId,
-          attackerName: state.name,
-          defenderId: targetId,
+        // Le raid marche sur la carte comme une expédition : le Territoire fait avancer l'armée,
+        // et remet le raid au village visé quand elle l'atteint.
+        const steps = event.data.path ?? [tileIdOf(homeOf(target.state, targetId))]
+        const payload: ExpeditionMarch = {
+          expeditionId: event.data.raidId,
+          playerId: userId,
+          playerName: state.name,
+          tileId: steps.at(-1) as string,
           units: event.data.units,
+          world: state.world,
+          returnTo: event.data.from ?? tileIdOf(homeOf(state, userId)),
+          path: steps,
+          stepMs: event.data.stepMs ?? event.data.arrivesAt - now,
+          startedAt: now,
+          raid: { defenderId: targetId },
         }
-        messages.push({ topic: REALM_TOPICS.raid, payload, delayMs: event.data.arrivesAt - now })
+        messages.push({ topic: TERRITORY_TOPICS.march, payload })
       }
       await repo.save(userId, version, decision.events, messages)
       const updated = await repo.load(userId)
@@ -184,11 +194,14 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
           defenderLosses: data.defenderLosses,
           loot: data.loot,
         }
-        const back = travelBetweenMs(
-          data.attackers,
-          homeOf(state, request.defenderId),
-          homeOf(attacker.state, request.attackerId),
-        )
+        // Les survivants refont le chemin de l'aller ; un raid ancien rentre en ligne droite.
+        const back =
+          request.returnMs ??
+          travelBetweenMs(
+            data.attackers,
+            homeOf(state, request.defenderId),
+            homeOf(attacker.state, request.attackerId),
+          )
         messages.push({ topic: REALM_TOPICS.raidReturn, payload, delayMs: back })
       }
       await repo.save(request.defenderId, version, decision.events, messages)

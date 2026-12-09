@@ -5,6 +5,7 @@ import {
   fight,
   hexOf,
   NO_ARMY,
+  type RaidRequest,
   REALM_TOPICS,
   type TerritoryReportRequest,
   type TileUpdateRequest,
@@ -307,7 +308,27 @@ export function createTerritoryService(
       const tileId = march.path[index] as string
       const owner = await villageOwner(tileId)
       const holder = (await repo.load(tileId)).state.owner?.id ?? null
-      if (stepOutcome(march, index, holder, owner) === 'pass') {
+      const outcome = stepOutcome(march, index, holder, owner)
+      // Un raid arrivé au bout de son chemin : la bataille est livrée au village visé, par le
+      // Village, et la marche est close dans la même transaction.
+      if (outcome === 'arrive' && march.raid) {
+        const raid: RaidRequest = {
+          raidId: expeditionId,
+          attackerId: march.playerId,
+          attackerName: march.playerName,
+          defenderId: march.raid.defenderId,
+          units: full(march.units),
+          returnMs: march.stepMs * march.path.length,
+        }
+        await store.save(
+          expeditionId,
+          version,
+          [{ type: 'MarchEnded', data: { index, at } }],
+          [{ topic: REALM_TOPICS.raid, payload: raid }],
+        )
+        return null
+      }
+      if (outcome === 'pass') {
         await store.save(
           expeditionId,
           version,

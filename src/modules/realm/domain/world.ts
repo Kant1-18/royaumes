@@ -51,6 +51,9 @@ export const SAPPERS_REQUIRED: Partial<Record<Terrain, number>> = { mountain: 2 
 /** Plus longue marche qu'une armée peut entreprendre, en nombre de cases. */
 export const MAX_MARCH = 14
 
+/** Plus longue marche d'un raid contre un village : il traverse toute la carte s'il le faut. */
+export const MAX_RAID_MARCH = 60
+
 /** Distance maximale, en cases, entre un village et la case qu'il veut occuper. */
 export const EXPEDITION_RANGE = 6
 

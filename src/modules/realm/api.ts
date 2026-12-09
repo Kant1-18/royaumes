@@ -141,8 +141,8 @@ export function createRealmApi(service: VillageService, dispatch?: () => Promise
       })
 
       .post('/village/raids', validateJson(LaunchRaidInput), async (c) => {
-        const { targetId, units } = c.req.valid('json')
-        const result = await service.launchRaid(c.var.userId, targetId, units)
+        const { targetId, units, path } = c.req.valid('json')
+        const result = await service.launchRaid(c.var.userId, targetId, units, path)
         if (result.ok) await dispatch?.()
         return result.ok
           ? c.json({ view: result.view }, 201)

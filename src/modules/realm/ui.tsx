@@ -56,6 +56,7 @@ import {
   MAX_COLONIES,
   MAX_LEVEL,
   MAX_MARCH,
+  MAX_RAID_MARCH,
   MOTTO_MAX,
   marchStepMs,
   type RaidReport,
@@ -71,7 +72,6 @@ import {
   terrainOf,
   tileIdOf,
   trainingCost,
-  travelBetweenMs,
   UNIT_CATALOG,
   UNITS,
   type Unit,
@@ -1184,10 +1184,12 @@ const NO_UNITS: Army = unitsOf(0)
 
 /** Position d'une armée en marche sur la carte, entre son village et sa cible. */
 function marchOf(campaign: Campaign, from: Hex, to: Hex, now: number) {
-  const outbound = now < campaign.arrivesAt
+  // Un raid rappelé rentre : il n'est plus à l'aller.
+  const outbound = now < campaign.arrivesAt && campaign.recalledAt === undefined
+  const back = campaign.recalledAt ?? campaign.arrivesAt
   const t = outbound
     ? (now - campaign.at) / (campaign.arrivesAt - campaign.at)
-    : (now - campaign.arrivesAt) / (campaign.returnsAt - campaign.arrivesAt)
+    : (now - back) / Math.max(1, campaign.returnsAt - back)
   const p = Math.max(0, Math.min(1, t))
   const [a, b] = outbound ? [from, to] : [to, from]
   return { x: a.x + (b.x - a.x) * p, y: a.y + (b.y - a.y) * p, outbound, progress: p }
@@ -1305,6 +1307,8 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
 
   const hex = selected ? hexOf(selected) : null
   const village = hex ? villages.find((v) => v.x === hex.x && v.y === hex.y) : undefined
+  /** Village rival choisi : la cible d'un raid. */
+  const raidTarget = village && !village.me ? village : null
   const owned = tiles.find((tile) => tile.tileId === selected)
   const colonyHere = colonies.find((colony) => colony.tileId === selected)
   const ownedGarrison = owned?.ownerId === userId ? owned.garrison : null
@@ -1359,7 +1363,7 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
       )
       return
     }
-    if (path.includes(tileId) || path.length >= MAX_MARCH) return
+    if (path.includes(tileId) || path.length >= MAX_RAID_MARCH) return
     if (!canEnter(hex, sappers, seed)) {
       setError(
         terrainOf(hex, seed) === 'mountain'
@@ -1383,11 +1387,15 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
     return true
   }
 
-  async function launch(targetId: string, army: Army) {
+  async function launch(targetId: string, army: Army, path?: string[]) {
     const res = await client.village.raids.$post({
-      json: { targetId, units: capped(units, army) },
+      json: { targetId, units: capped(units, army), ...(path ? { path } : {}) },
     })
-    if (answer((await res.json()) as { view: VillageView } | { error: ApiError })) refreshMap()
+    if (answer((await res.json()) as { view: VillageView } | { error: ApiError })) {
+      setDrawn(null)
+      setDrawing(false)
+      refreshMap()
+    }
   }
 
   async function expedition(tileId: string, army: Army, path?: string[]) {
@@ -1521,16 +1529,19 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
     return shortestRoute(at)
   }
 
-  /** Plus court chemin vers une case, depuis le village ou la colonie qui l'a à portée. */
+  /**
+   * Plus court chemin vers une case, depuis le village ou la colonie qui l'a à portée. Un raid
+   * contre un village rival n'a pas de portée : il traverse la carte s'il le faut.
+   */
   function shortestRoute(at: Hex) {
     let best: { origin: Hex; path: Hex[]; drawn: boolean } | null = null
     for (const place of settlements) {
-      if (hexDistance(place.hex, at) > place.range) continue
+      if (!raidTarget && hexDistance(place.hex, at) > place.range) continue
       const path = shortestPath(
         place.hex,
         at,
         (h) => canEnter(h, sappers, seed),
-        Math.min(MAX_MARCH, place.range * 2),
+        raidTarget ? MAX_RAID_MARCH : Math.min(MAX_MARCH, place.range * 2),
       )
       if (path && (!best || path.length < best.path.length)) {
         best = { origin: place.hex, path, drawn: false }
@@ -1539,7 +1550,8 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
     return best
   }
   const target = selected ? hexOf(selected) : null
-  const route = target && (drawing || isClaimable(target, seed)) ? routeFor(target) : null
+  const route =
+    target && (drawing || raidTarget || isClaimable(target, seed)) ? routeFor(target) : null
 
   /** Cases du chemin où l'armée devra combattre, avant d'atteindre la case visée. */
   const fights = (route?.path.slice(0, -1) ?? []).flatMap((step) => {
@@ -1570,68 +1582,11 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
     </AnimatePresence>
   )
 
-  /** Panneau d'un village rival : préparation d'un raid. */
-  function villagePanel(target: MapVillage) {
-    const travel = sent > 0 ? travelBetweenMs(sending, home, target) : null
-    return (
-      <>
-        <span className="eyebrow">Village rival</span>
-        <h2>
-          <span
-            className="crest"
-            aria-hidden="true"
-            style={{ '--banner': BANNER_COLORS[target.banner] } as CSSProperties}
-          >
-            <Icon name={EMBLEMS[target.emblem]} />
-          </span>{' '}
-          {target.name}
-        </h2>
-        <p className="muted">
-          {target.online ? 'Seigneur connecté' : 'Seigneur absent'} · {target.levels} niveaux de
-          bâtiments · à {hexDistance(home, target)} cases
-        </p>
-        <ArmyPicker army={army} units={units} onChange={setUnits} />
-        <dl className="stats">
-          <div>
-            <dt>Attaque</dt>
-            <dd>{attackOf(sending)}</dd>
-          </div>
-          <div>
-            <dt>Charge</dt>
-            <dd>{carryOf(sending)}</dd>
-          </div>
-          <div>
-            <dt>Trajet</dt>
-            <dd>{travel === null ? '—' : duration(travel)}</dd>
-          </div>
-        </dl>
-        <motion.button
-          type="button"
-          className="attack"
-          disabled={sent === 0}
-          whileTap={sent > 0 ? { scale: 0.95 } : undefined}
-          onClick={() => launch(target.playerId, army)}
-        >
-          <Icon name="swords" /> Piller ce village
-        </motion.button>
-      </>
-    )
-  }
-
-  /** Panneau d'une case : terrain, rendement, seigneur et expédition. */
-  function tilePanel(tileId: string, at: Hex) {
-    const terrain = terrainOf(at, seed)
-    const claimable = isClaimable(at, seed)
-    const origin = expeditionOrigin(settlements, at)
-    const distance = Math.min(...settlements.map((place) => hexDistance(place.hex, at)))
-    const inRange = origin !== null && !colonyHere
-    const yields = Object.entries(yieldOf(at, seed))
-    const isMine = owned?.ownerId === userId
-    const travel =
-      sent > 0 && route ? marchStepMs(sending, route.path.length) * route.path.length : null
+  /** Outils du chemin : longueur, combats prévus, tracé automatique ou à la main. */
+  function routeTools(at: Hex) {
     const lacksSappers =
       terrainOf(at, seed) === 'mountain' && sappers < (SAPPERS_REQUIRED.mountain ?? 0)
-    const routeBlock = (
+    return (
       <div className="route">
         <span>
           {drawing && (!drawn || drawn.length === 0)
@@ -1696,6 +1651,72 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
         </span>
       </div>
     )
+  }
+
+  /** Panneau d'un village rival : préparation d'un raid. */
+  function villagePanel(target: MapVillage) {
+    const travel =
+      sent > 0 && route ? 2 * marchStepMs(sending, route.path.length) * route.path.length : null
+    return (
+      <>
+        <span className="eyebrow">Village rival</span>
+        <h2>
+          <span
+            className="crest"
+            aria-hidden="true"
+            style={{ '--banner': BANNER_COLORS[target.banner] } as CSSProperties}
+          >
+            <Icon name={EMBLEMS[target.emblem]} />
+          </span>{' '}
+          {target.name}
+        </h2>
+        <p className="muted">
+          {target.online ? 'Seigneur connecté' : 'Seigneur absent'} · {target.levels} niveaux de
+          bâtiments · à {hexDistance(home, target)} cases
+        </p>
+        <ArmyPicker army={army} units={units} onChange={setUnits} />
+        <dl className="stats">
+          <div>
+            <dt>Attaque</dt>
+            <dd>{attackOf(sending)}</dd>
+          </div>
+          <div>
+            <dt>Charge</dt>
+            <dd>{carryOf(sending)}</dd>
+          </div>
+          <div>
+            <dt>Trajet</dt>
+            <dd>{travel === null ? '—' : duration(travel)}</dd>
+          </div>
+        </dl>
+        {routeTools(target)}
+        <motion.button
+          type="button"
+          className="attack"
+          disabled={sent === 0 || !route || drawing}
+          whileTap={sent > 0 ? { scale: 0.95 } : undefined}
+          onClick={() =>
+            launch(target.playerId, army, route?.drawn ? route.path.map(tileIdOf) : undefined)
+          }
+        >
+          <Icon name="swords" /> Piller ce village
+        </motion.button>
+      </>
+    )
+  }
+
+  /** Panneau d'une case : terrain, rendement, seigneur et expédition. */
+  function tilePanel(tileId: string, at: Hex) {
+    const terrain = terrainOf(at, seed)
+    const claimable = isClaimable(at, seed)
+    const origin = expeditionOrigin(settlements, at)
+    const distance = Math.min(...settlements.map((place) => hexDistance(place.hex, at)))
+    const inRange = origin !== null && !colonyHere
+    const yields = Object.entries(yieldOf(at, seed))
+    const isMine = owned?.ownerId === userId
+    const travel =
+      sent > 0 && route ? marchStepMs(sending, route.path.length) * route.path.length : null
+    const routeBlock = routeTools(at)
     const colonyCost = view?.nextColonyCost ?? null
     const stock = view ? stockAt(view, now) : null
     const [actionIcon, action] = !owned
@@ -2000,12 +2021,23 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
                     ))}
                   </span>
                   <span className="muted">
-                    {left > 0
-                      ? `${march.outbound ? 'Arrivée' : 'Retour'} dans ${duration(left)}`
-                      : march.outbound
-                        ? 'Bataille en cours...'
-                        : 'Retour imminent...'}
+                    {campaign.recalledAt !== undefined
+                      ? `Rappelé · retour dans ${duration(Math.max(0, left))}`
+                      : left > 0
+                        ? `${march.outbound ? 'Arrivée' : 'Retour'} dans ${duration(left)}`
+                        : march.outbound
+                          ? 'Bataille en cours...'
+                          : 'Retour imminent...'}
                   </span>
+                  {march.outbound && left > 0 && campaign.path && (
+                    <button
+                      type="button"
+                      className="ghost"
+                      onClick={() => recallExpedition(campaign.raidId)}
+                    >
+                      Rappeler
+                    </button>
+                  )}
                   <span className="progress" data-status={march.outbound ? 'forging' : 'paying'}>
                     <motion.span
                       animate={{ scaleX: march.progress }}

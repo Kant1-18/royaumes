@@ -187,6 +187,42 @@ describe('API du territoire', () => {
     })
   })
 
+  it('arrête un raid sur une case tenue rencontrée en chemin, avant le village visé', async () => {
+    const api = await createTestApi()
+    await arm(api, 'alice', 'Valombre', 3)
+    await arm(api, NINA, 'Brumeval', 8)
+    api.advance(5)
+    await api.post('/api/realm/village/expeditions', { tileId: TILE, units: { soldier: 3 } })
+    api.advance(10)
+
+    // Nina attaque le village d'Alice par un chemin qui traverse la case tenue par Alice.
+    const alice = await villageOf(api)
+    const nina = await villageOf(api, NINA)
+    const tile = hexOf(TILE) as Hex
+    const toTile = shortestPath(nina.home as Hex, tile, (h) => canEnter(h, 0)) as Hex[]
+    const toVillage = shortestPath(tile, alice.home as Hex, (h) => canEnter(h, 0)) as Hex[]
+    const path = [...toTile, ...toVillage].map(tileIdOf)
+    expect(new Set(path).size).toBe(path.length)
+    const raid = await api.post(
+      '/api/realm/village/raids',
+      { targetId: 'alice', units: { soldier: 8 }, path },
+      NINA,
+    )
+    expect(raid.status).toBe(201)
+    expect(((await raid.json()) as { view: VillageView }).view.campaigns).toMatchObject([
+      { targetId: 'alice', path },
+    ])
+    api.advance(30)
+
+    // Le combat a eu lieu sur la case : Nina la prend, et le village d'Alice n'est pas pillé.
+    expect((await mapOf(api)).tiles).toMatchObject([{ tileId: TILE, ownerId: NINA }])
+    const after = await villageOf(api, NINA)
+    expect(after.campaigns).toEqual([])
+    expect(after.reports[0]).toMatchObject({ tileId: TILE, outcome: 'victory' })
+    const defender = await villageOf(api)
+    expect(defender.reports.some((r) => r.role === 'defense' && !r.tileId)).toBe(false)
+  })
+
   it('refuse une case hors de portée (422)', async () => {
     const api = await createTestApi()
     await arm(api, 'alice', 'Valombre', 2)
@@ -250,7 +286,13 @@ describe('Nouvelle carte', () => {
       for (let x = home.x - 3; x <= home.x + 3 && !target; x++) {
         const hex = { x, y }
         const d = hexDistance(home, hex)
-        if (d > 0 && d <= 3 && isClaimable(hex, reset.seed)) target = hex
+        if (
+          d > 0 &&
+          d <= 3 &&
+          isClaimable(hex, reset.seed) &&
+          shortestPath(home, hex, (h) => canEnter(h, 0, reset.seed))
+        )
+          target = hex
       }
     }
     expect(target).not.toBeNull()
