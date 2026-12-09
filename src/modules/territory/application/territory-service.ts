@@ -10,14 +10,17 @@ import {
   hexesWithin,
   hexOf,
   isClaimable,
+  isShip,
   NO_ARMY,
   type RaidRequest,
   REALM_TOPICS,
   SETTLE_CLEARANCE,
   type SettlementRequest,
   type SiteUnifiedRequest,
+  shipsOf,
   type TerritoryReportRequest,
   type TileUpdateRequest,
+  terrainOf,
   tileIdOf,
   travelBetweenMs,
   type UnitsReturnRequest,
@@ -55,7 +58,8 @@ const NOTHING = { wood: 0, stone: 0, gold: 0, food: 0, iron: 0 }
 
 /** Règles de la bataille du Village, appliquées à la garnison d'une case, sans rempart. */
 const rules: Rules = {
-  fight(attackers, defenders) {
+  fight(attackers, defenders, naval) {
+    if (naval) return navalBattle(attackers, defenders)
     const { victory, attackerLosses, defenderLosses } = fight(
       attackers,
       { ...NO_ARMY, ...defenders } as Army,
@@ -64,6 +68,44 @@ const rules: Rules = {
     )
     return { victory, attackerLosses, defenderLosses }
   },
+}
+
+/**
+ * Bataille navale : seuls les navires combattent. Les troupes embarquées partagent le sort de
+ * leur flotte : toutes perdues avec elle, ou dans la même proportion que ses navires.
+ */
+export function navalBattle(attackers: Units, defenders: Units) {
+  const outcome = fight(
+    shipsOf(attackers),
+    { ...NO_ARMY, ...shipsOf(defenders) } as Army,
+    0,
+    NOTHING,
+  )
+  const share = (army: Units, losses: Units) => {
+    const ships = headcount(shipsOf(army) as Units)
+    return ships === 0 ? 1 : headcount(shipsOf(losses) as Units) / ships
+  }
+  const sink = (army: Units, ratio: number): Units =>
+    Object.fromEntries(
+      Object.entries(army).map(([unit, n]) => [
+        unit,
+        isShip(unit as keyof Army) ? 0 : Math.round(n * Math.min(1, ratio)),
+      ]),
+    )
+  const withCargo = (army: Units, losses: Units) => {
+    const cargo = sink(army, share(army, losses))
+    return Object.fromEntries(
+      Object.keys({ ...army, ...losses }).map((unit) => [
+        unit,
+        (losses[unit] ?? 0) + (cargo[unit] ?? 0),
+      ]),
+    )
+  }
+  return {
+    victory: outcome.victory,
+    attackerLosses: withCargo(attackers, outcome.attackerLosses),
+    defenderLosses: withCargo(defenders, outcome.defenderLosses),
+  }
 }
 
 /** Effectif complet, chaque sorte d'unités absente valant zéro. */
@@ -379,10 +421,13 @@ export function createTerritoryService(
         throw new Error(`Carte ${request.world} pas encore adoptée`)
       }
       const blocked = (await villageOwner(request.tileId)) !== null
+      // Sur l'eau, la bataille est navale.
+      const hex = hexOf(request.tileId)
+      const naval = hex !== null && terrainOf(hex, map.seed) === 'water'
       const { state, version } = await repo.load(request.tileId)
       const decision = decide(
         state,
-        { type: 'Arrive', ...request, blocked, passing },
+        { type: 'Arrive', ...request, blocked, passing, naval },
         clock(),
         rules,
       )
@@ -697,7 +742,8 @@ export function createTerritoryService(
     const settled = new Set(all.map((s) => s.tileId))
     const held = new Map((await reader.map()).tiles.map((tile) => [tile.tileId, tile]))
     const required = hexesWithin(center, range)
-      .filter((hex) => isClaimable(hex, map.seed))
+      // La mer ne s'unifie pas : elle se tient en flotte, sans compter pour le territoire.
+      .filter((hex) => isClaimable(hex, map.seed) && terrainOf(hex, map.seed) !== 'water')
       .map(tileIdOf)
       .filter((tileId) => {
         if (settled.has(tileId)) return false
@@ -741,7 +787,11 @@ export function createTerritoryService(
         .map(tileIdOf)
         .filter((tileId) => tileId !== site)
       const held = new Map((await reader.map()).tiles.map((tile) => [tile.tileId, tile]))
-      const own = tiles.filter((tileId) => held.get(tileId)?.ownerId === playerId)
+      const own = tiles.filter((tileId) => {
+        const at = hexOf(tileId)
+        const sea = at !== null && terrainOf(at, map.seed) === 'water'
+        return !sea && held.get(tileId)?.ownerId === playerId
+      })
       const { state, version } = await deps.nobility.load(playerId)
       const unificationId = crypto.randomUUID()
       const decision = decideNobility(

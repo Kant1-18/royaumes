@@ -33,7 +33,7 @@ import {
   type VillageView,
 } from '../domain/village'
 import { addUnits, coordinatesOf, NO_ARMY, travelBetweenMs } from '../domain/war'
-import { chooseHome, hexOf, tileIdOf } from '../domain/world'
+import { CONTINENT_SEED_BASE, chooseHome, hexOf, tileIdOf } from '../domain/world'
 import type { VillageRepository } from './village-repository'
 
 /** Résultat d'une commande : la vue mise à jour, ou l'erreur métier. */
@@ -480,7 +480,8 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
    * sans ses colonies ni ses terres ; ses bâtiments, son stock et son armée sont conservés.
    */
   async function regenerateWorld(
-    seed = 1 + Math.floor(Math.random() * 1_000_000),
+    // Toute nouvelle carte est une carte de continents, séparés par la mer.
+    seed = CONTINENT_SEED_BASE + 1 + Math.floor(Math.random() * 1_000_000),
     /** Carte à remplacer : si une autre l'a déjà remplacée, rien n'est tiré une seconde fois. */
     expected?: number,
   ) {

@@ -44,6 +44,7 @@ const STATUS: Record<DomainError['code'], 404 | 409 | 422> = {
   ALREADY_PLACED: 409,
   SETTLER_REQUIRED: 422,
   SETTLER_RESERVED: 422,
+  FLEET_REQUIRED: 422,
 }
 
 /**

@@ -5,14 +5,15 @@
  */
 import {
   type Army,
+  LEGACY_MAP_SIZE,
   LOOT_SHARE,
-  MAP_SIZE,
   MILITIA_DEFENSE,
   MIN_TRAVEL_MS,
   RESOURCES,
   type Resource,
   SAPPER_MAX_WALL_SHARE,
   SAPPERS_PER_WALL_LEVEL,
+  SHIP_CAPACITY,
   type Stock,
   UNIT_CATALOG,
   UNITS,
@@ -52,7 +53,8 @@ export function coordinatesOf(playerId: string): { x: number; y: number } {
     hash = Math.imul(hash, 0x01000193) >>> 0
   }
   // Une marge d'une case garde les villages à l'intérieur du cadre de la carte.
-  const span = MAP_SIZE - 2
+  // La carte d'origine, sur laquelle ces villages ont été fondés, mesurait 40 cases de côté.
+  const span = LEGACY_MAP_SIZE - 2
   return { x: 1 + (hash % span), y: 1 + ((hash >>> 16) % span) }
 }
 
@@ -201,3 +203,34 @@ export function missingUnits(available: Army, wanted: Partial<Army>): Partial<Ar
   }
   return missing
 }
+
+/** Vrai pour un navire. */
+export const isShip = (unit: Unit) => (SHIP_CAPACITY[unit] ?? 0) > 0
+
+/** Places à bord des navires d'une armée, et nombre de ses unités à terre. */
+export function fleetOf(army: Partial<Army>) {
+  let berths = 0
+  let ships = 0
+  let landed = 0
+  for (const unit of UNITS) {
+    const count = army[unit] ?? 0
+    if (isShip(unit)) {
+      ships += count
+      berths += count * (SHIP_CAPACITY[unit] ?? 0)
+    } else landed += count
+  }
+  return { ships, berths, landed }
+}
+
+/**
+ * Vrai si l'armée peut prendre la mer : elle compte des navires, qui portent toutes ses
+ * unités à terre.
+ */
+export function isAfloat(army: Partial<Army>) {
+  const { ships, berths, landed } = fleetOf(army)
+  return ships > 0 && landed <= berths
+}
+
+/** Navires d'une armée, seuls à combattre sur l'eau. */
+export const shipsOf = (army: Partial<Army>): Partial<Army> =>
+  Object.fromEntries(UNITS.filter(isShip).map((unit) => [unit, army[unit] ?? 0]))

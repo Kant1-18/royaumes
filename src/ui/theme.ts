@@ -38,6 +38,8 @@ export const theme: Record<string, Look> = {
   champion: { icon: 'gi-champion', label: 'Champion' },
   warlord: { icon: 'gi-warlord', label: 'Seigneur de guerre' },
   settler: { icon: 'houses', label: 'Colon' },
+  transport: { icon: 'ship', label: 'Navire de transport' },
+  warship: { icon: 'galley', label: 'Navire de guerre' },
   war: { icon: 'map', label: 'Carte' },
   achievements: { icon: 'medal', label: 'Succès' },
   hero: { icon: 'shield', label: 'Héros' },

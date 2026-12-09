@@ -155,6 +155,13 @@
       "when": 1796837416576,
       "tag": "0021_villages_places",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796841086118,
+      "tag": "0022_classement_par_carte",
+      "breakpoints": true
     }
   ]
 }

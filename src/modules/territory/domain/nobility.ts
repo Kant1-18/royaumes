@@ -8,12 +8,21 @@
 export type SiteKind = 'village' | 'colony'
 
 /** Titres de noblesse, dans l'ordre : le rang 1 est celui de baron. */
-export const TITLES = ['Baron', 'Vicomte', 'Comte', 'Marquis', 'Duc', 'Roi'] as const
+export const TITLES = ['Baron', 'Vicomte', 'Comte', 'Marquis', 'Duc', 'Roi', 'Empereur'] as const
 export type Title = (typeof TITLES)[number]
 
-/** Titre attaché à un rang (nombre d'unifications) ; null sans unification. */
-export const titleOf = (rank: number): Title | null =>
-  rank <= 0 ? null : (TITLES[Math.min(rank, TITLES.length) - 1] as Title)
+/** Rang de l'empereur : le village principal et dix colonies unifiés. */
+export const EMPEROR_RANK = 11
+
+/**
+ * Titre attaché à un rang (nombre d'unifications) ; null sans unification. Le roi le reste
+ * jusqu'à ce que son village et dix colonies soient unifiés : il devient alors empereur.
+ */
+export function titleOf(rank: number): Title | null {
+  if (rank <= 0) return null
+  if (rank >= EMPEROR_RANK) return 'Empereur'
+  return TITLES[Math.min(rank, TITLES.length - 1) - 1] as Title
+}
 
 export interface Unification {
   kind: SiteKind

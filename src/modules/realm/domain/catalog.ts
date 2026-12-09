@@ -94,6 +94,8 @@ export const UNITS = [
   'champion',
   'warlord',
   'settler',
+  'transport',
+  'warship',
 ] as const
 export type Unit = (typeof UNITS)[number]
 
@@ -219,16 +221,41 @@ export const UNIT_CATALOG: Record<
   // Colon : il ne combat pas, et ne sert qu'à fonder une colonie loin du territoire du
   // village. Coûteux et tardif, il empêche un joueur de s'étendre sur toute la carte d'un coup.
   settler: {
-    cost: { food: 6000, wood: 5000, stone: 5000, gold: 3000, iron: 1500 },
-    trainMs: 1_800_000,
+    cost: { food: 3000, wood: 2500, stone: 2500, gold: 1500, iron: 700 },
+    trainMs: 900_000,
     attack: 0,
     defense: 2,
     carry: 0,
     msPerTile: 9_000,
-    barracks: 20,
+    barracks: 10,
+    equipment: null,
+  },
+  // Marine : le navire de transport porte les troupes sur l'eau ; le navire de guerre livre
+  // les batailles navales, et tient la mer.
+  transport: {
+    cost: { wood: 300, food: 60, iron: 40 },
+    trainMs: 90_000,
+    attack: 2,
+    defense: 10,
+    carry: 100,
+    msPerTile: 3_500,
+    barracks: 6,
+    equipment: null,
+  },
+  warship: {
+    cost: { wood: 500, iron: 150, gold: 60 },
+    trainMs: 150_000,
+    attack: 35,
+    defense: 30,
+    carry: 20,
+    msPerTile: 3_500,
+    barracks: 9,
     equipment: null,
   },
 }
+
+/** Navires, et nombre d'unités à terre que chacun porte sur l'eau. */
+export const SHIP_CAPACITY: Partial<Record<Unit, number>> = { transport: 20, warship: 5 }
 
 /**
  * Écart minimal, en cases, entre la colonie d'un colon et tout lieu ou toute terre d'un autre
@@ -280,8 +307,12 @@ export const LOOT_SHARE = 0.3
 /** Durée minimale d'un trajet, quelle que soit la distance. */
 export const MIN_TRAVEL_MS = 20_000
 
-/** Côté de la carte du royaume, en cases. */
-export const MAP_SIZE = 40
+/**
+ * Côté de la carte du royaume, en cases : celui des cartes de continents. Les cartes plus
+ * anciennes, de LEGACY_MAP_SIZE cases de côté, sont bordées d'eau au-delà.
+ */
+export const MAP_SIZE = 64
+export const LEGACY_MAP_SIZE = 40
 
 /** Nombre de rapports de bataille conservés dans la vue d'un village. */
 export const REPORTS_KEPT = 12

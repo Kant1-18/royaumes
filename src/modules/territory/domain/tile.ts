@@ -13,6 +13,8 @@ export interface Rules {
   fight(
     attackers: Units,
     defenders: Units,
+    /** Bataille navale, sur une case d'eau : seuls les navires combattent. */
+    naval?: boolean,
   ): { victory: boolean; attackerLosses: Units; defenderLosses: Units }
 }
 
@@ -186,6 +188,8 @@ export type TileCommand =
        * poursuit sa marche au lieu de s'y établir.
        */
       passing?: boolean
+      /** Case d'eau : la bataille y est navale. */
+      naval?: boolean
     }
   | { type: 'Recall'; playerId: string; returnId: string }
   /** Unification : la case, tenue par le joueur, lui est acquise pour de bon. */
@@ -389,7 +393,7 @@ export function decide(
         }
       }
       // Case ennemie : l'assaut contre la garnison.
-      const battle = rules.fight(units, state.garrison)
+      const battle = rules.fight(units, state.garrison, command.naval)
       if (!battle.victory) {
         return {
           ok: true,

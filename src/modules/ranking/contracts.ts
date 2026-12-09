@@ -9,13 +9,31 @@ export interface RankingEntry {
   playerId: string
   /** Nom du village du joueur. */
   label: string
-  /** Rang de noblesse : 0 sans titre, 1 baron … 6 roi. */
+  /** Score sur la carte courante : la somme pondérée des totaux ci-dessous (RANKING_WEIGHTS). */
+  score: number
+  /** Rang de noblesse : 0 sans titre, 1 baron … 11 empereur. */
   nobility: number
-  /** Nombre d'améliorations de bâtiments du village. */
+  /** Terres tenues sur la carte courante. */
+  tiles: number
+  /** Colonies et bourgs sur la carte courante. */
+  colonies: number
+  /** Améliorations de bâtiments depuis le tirage de la carte. */
   upgrades: number
-  /** Raids victorieux. */
+  /** Raids victorieux depuis le tirage de la carte. */
   raidsWon: number
 }
+
+/**
+ * Points de chaque élément du score : un titre de noblesse pèse le plus, puis chaque colonie,
+ * chaque raid gagné et chaque terre tenue ; les bâtiments améliorés départagent.
+ */
+export const RANKING_WEIGHTS = {
+  nobility: 1000,
+  colonies: 300,
+  raidsWon: 60,
+  tiles: 40,
+  upgrades: 5,
+} as const
 
 /** Classement renvoyé par l'API. */
 export interface Ranking {

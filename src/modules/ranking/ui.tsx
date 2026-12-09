@@ -5,7 +5,7 @@ import { titleOf } from '@/modules/territory/contracts'
 import { type ChannelEvent, useChannel } from '@/platform/realtime/use-channel'
 import { Entity } from '@/ui/entity'
 import type { RankingApi } from './api'
-import { RANKING_CHANNEL, type Ranking } from './contracts'
+import { RANKING_CHANNEL, RANKING_WEIGHTS, type Ranking } from './contracts'
 
 /** Client HTTP typé, déduit de la sous-application Hono du module. */
 const client = hc<RankingApi>('/api/ranking')
@@ -80,6 +80,12 @@ export function RankingScreen({ userId }: { userId: string }) {
           {STATUS_LABELS[status]}
         </span>
       </div>
+      <p className="muted">
+        Classement de la carte en cours, remis à zéro à chaque nouvelle carte. Score : titre (
+        {RANKING_WEIGHTS.nobility} par rang), colonies ({RANKING_WEIGHTS.colonies}), raids gagnés (
+        {RANKING_WEIGHTS.raidsWon}), terres tenues ({RANKING_WEIGHTS.tiles}) et bâtiments améliorés
+        ({RANKING_WEIGHTS.upgrades}).
+      </p>
       <section className="panel" aria-label="Classement des joueurs">
         {entries?.length === 0 && <p className="muted">Aucun joueur classé pour le moment.</p>}
         {entries && entries.length > 0 && (
@@ -90,10 +96,15 @@ export function RankingScreen({ userId }: { userId: string }) {
                   <th>Rang</th>
                   <th>Village</th>
                   <th>Titre</th>
-                  <th>
-                    <abbr title="Améliorations de bâtiments">Amélio.</abbr>
-                  </th>
+                  <th>Score</th>
+                  <th>Terres</th>
+                  <th className="secondary">Colonies</th>
                   <th className="secondary">Raids gagnés</th>
+                  <th className="secondary">
+                    <abbr title="Améliorations de bâtiments depuis le tirage de la carte">
+                      Amélio.
+                    </abbr>
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -105,8 +116,13 @@ export function RankingScreen({ userId }: { userId: string }) {
                     <td>{entry.rank}</td>
                     <td>{entry.label}</td>
                     <td>{titleOf(entry.nobility) ?? '—'}</td>
-                    <td>{entry.upgrades}</td>
+                    <td>
+                      <b>{entry.score}</b>
+                    </td>
+                    <td>{entry.tiles}</td>
+                    <td className="secondary">{entry.colonies}</td>
                     <td className="secondary">{entry.raidsWon}</td>
+                    <td className="secondary">{entry.upgrades}</td>
                   </tr>
                 ))}
               </tbody>

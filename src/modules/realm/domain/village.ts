@@ -48,6 +48,7 @@ import {
   coordinatesOf,
   fight,
   headcount,
+  isAfloat,
   marchStepMs,
   missingUnits,
   NO_ARMY,
@@ -798,6 +799,8 @@ export type DomainError =
   | { code: 'SETTLER_REQUIRED' }
   /** Le colon ne part qu'en colonisation : ni expédition, ni raid, ni garnison. */
   | { code: 'SETTLER_RESERVED' }
+  /** La mer ne s'atteint qu'en flotte : des navires qui portent toutes les troupes. */
+  | { code: 'FLEET_REQUIRED' }
 
 export type Decision = { ok: true; events: VillageEvent[] } | { ok: false; error: DomainError }
 
@@ -1521,6 +1524,8 @@ export function marchOf(
   seed: MapSeed,
   requested?: string[],
   limit: (range: number) => number = (range) => Math.min(MAX_MARCH, range * 2),
+  /** Armée en flotte : elle traverse l'eau. */
+  afloat = false,
 ): { origin: Hex; path: Hex[] } | null {
   if (requested) {
     const path = requested.map(hexOf)
@@ -1530,7 +1535,9 @@ export function marchOf(
     if (!last || !sameHex(last, tile) || !steps[0]) return null
     const first = steps[0]
     const origin = settlements.find((place) => hexDistance(place.hex, first) === 1)
-    if (!origin || !isValidPath(origin.hex, steps, sappers, limit(origin.range), seed)) return null
+    if (!origin || !isValidPath(origin.hex, steps, sappers, limit(origin.range), seed, afloat)) {
+      return null
+    }
     return { origin: origin.hex, path: steps }
   }
   let best: { origin: Hex; path: Hex[] } | null = null
@@ -1538,7 +1545,7 @@ export function marchOf(
     const path = shortestPath(
       place.hex,
       tile,
-      (h) => canEnter(h, sappers, seed),
+      (h) => canEnter(h, sappers, seed, afloat),
       limit(place.range),
     )
     if (path && (!best || path.length < best.path.length)) best = { origin: place.hex, path }
@@ -1758,7 +1765,11 @@ export function decide(state: VillageState, command: VillageCommand, now: number
       if (colonies.some((colony) => colony.tileId === command.tileId)) {
         return { ok: false, error: { code: 'TILE_ALREADY_SETTLED' } }
       }
-      // Une colonie se fonde sur une case que le joueur tient, garnison en place.
+      // Une colonie se fonde sur une case que le joueur tient, garnison en place, et à terre.
+      const site = hexOf(command.tileId)
+      if (site && terrainOf(site, state.seed) === 'water') {
+        return { ok: false, error: { code: 'TILE_NOT_CLAIMABLE' } }
+      }
       if (!state.territory[command.tileId]?.held) {
         return { ok: false, error: { code: 'TILE_NOT_HELD' } }
       }
@@ -1842,7 +1853,12 @@ export function decide(state: VillageState, command: VillageCommand, now: number
       if (!expeditionOrigin(settlements, tile)) {
         return { ok: false, error: { code: 'TILE_OUT_OF_RANGE', range: EXPEDITION_RANGE } }
       }
-      const march = marchOf(settlements, tile, sappers, state.seed, command.path)
+      // La mer ne s'atteint, et ne se tient, qu'en flotte : des navires qui portent les troupes.
+      const afloat = isAfloat(units)
+      if (terrainOf(tile, state.seed) === 'water' && !afloat) {
+        return { ok: false, error: { code: 'FLEET_REQUIRED' } }
+      }
+      const march = marchOf(settlements, tile, sappers, state.seed, command.path, undefined, afloat)
       if (!march) return { ok: false, error: { code: 'INVALID_PATH' } }
       const home = homeOf(state, command.playerId)
       const from = sameHex(march.origin, home) ? undefined : tileIdOf(march.origin)
@@ -1896,6 +1912,7 @@ export function decide(state: VillageState, command: VillageCommand, now: number
         state.seed,
         command.path,
         () => MAX_RAID_MARCH,
+        isAfloat(units),
       )
       if (!march) return { ok: false, error: { code: 'INVALID_PATH' } }
       const home = homeOf(state, command.playerId)
@@ -2000,7 +2017,8 @@ export function decide(state: VillageState, command: VillageCommand, now: number
       if (!state.founded) return { ok: false, error: { code: 'NOT_FOUNDED' } }
       if (state.unplaced) return { ok: false, error: { code: 'NOT_PLACED' } }
       const tile = hexOf(command.tileId)
-      if (!tile || !isClaimable(tile, state.seed)) {
+      // Une colonie s'élève sur la terre ferme, jamais en mer.
+      if (!tile || !isClaimable(tile, state.seed) || terrainOf(tile, state.seed) === 'water') {
         return { ok: false, error: { code: 'TILE_NOT_CLAIMABLE' } }
       }
       const home = homeOf(state, command.playerId)
@@ -2035,6 +2053,7 @@ export function decide(state: VillageState, command: VillageCommand, now: number
         state.seed,
         command.path,
         () => MAX_RAID_MARCH,
+        isAfloat(units),
       )
       if (!march) return { ok: false, error: { code: 'INVALID_PATH' } }
       const from = sameHex(march.origin, home) ? undefined : tileIdOf(march.origin)
@@ -2201,6 +2220,7 @@ export function decide(state: VillageState, command: VillageCommand, now: number
         state.seed,
         command.path,
         () => MAX_RAID_MARCH,
+        isAfloat(units),
       )
       if (!march) return { ok: false, error: { code: 'INVALID_PATH' } }
       const home = homeOf(state, command.attackerId)

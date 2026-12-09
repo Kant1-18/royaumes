@@ -332,6 +332,20 @@ const ICONS = {
       <path d="M3 8l9-5 9 5zM5 8v10M9 8v10M15 8v6M19 8v4M3 21h18M4 18h11M18 16l1 2" />
     </>
   ),
+  // Navire de transport : coque et voiles latines.
+  ship: (
+    <>
+      <path d="M3 15h18l-3 5H6z" {...tint} />
+      <path d="M3 15h18l-3 5H6zM12 3v12M12 4l6 9h-6zM12 6l-5 7h5" />
+    </>
+  ),
+  // Navire de guerre : voile carrée, pavillon et rames.
+  galley: (
+    <>
+      <path d="M6 5h10v6H6z" {...tint} />
+      <path d="M2 14h20l-3 4H5zM11 3v11M6 5h10v6H6zM11 3l4 1-4 1M6 18l-2 3M10 18l-1 3M14 18l1 3M18 18l2 3" />
+    </>
+  ),
   waves: (
     <path d="M2 8c2-2 3-2 5 0s3 2 5 0 3-2 5 0 3 2 5 0M2 13c2-2 3-2 5 0s3 2 5 0 3-2 5 0 3 2 5 0M2 18c2-2 3-2 5 0s3 2 5 0 3-2 5 0 3 2 5 0" />
   ),

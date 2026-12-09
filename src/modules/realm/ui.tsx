@@ -59,6 +59,7 @@ import {
   headcount,
   hexDistance,
   hexOf,
+  isAfloat,
   isClaimable,
   MAX_BATCH,
   MAX_LEVEL,
@@ -130,6 +131,8 @@ const ERRORS: Record<ApiError['code'], string> = {
   ALREADY_PLACED: 'Votre village est déjà sur la carte.',
   SETTLER_REQUIRED: 'Il faut un colon, entraîné à la caserne, pour fonder une colonie lointaine.',
   SETTLER_RESERVED: 'Le colon ne part que pour fonder une colonie.',
+  FLEET_REQUIRED:
+    'La mer ne se franchit qu’en flotte : il faut des navires qui portent toutes vos troupes (20 par transport, 5 par navire de guerre).',
 }
 
 /** Indique si le stock couvre un coût ; faux si le coût est absent (niveau maximal). */
@@ -161,6 +164,8 @@ const UNIT_DESCRIPTIONS: Record<Unit, string> = {
   champion: "L'élite de l'armée, en attaque comme en défense",
   warlord: `+${Math.round(WARLORD_AURA * 100)} % à son armée (${WARLORD_MAX} au plus)`,
   settler: 'Fonde une colonie loin de vos terres, à l’écart des autres seigneurs',
+  transport: 'Porte 20 unités sur l’eau ; fragile au combat',
+  warship: 'Livre les batailles navales et tient la mer ; porte 5 unités',
 }
 
 /** Quantité nulle de chaque sorte d'unités. */
@@ -1691,7 +1696,9 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
   function extendRoute(tileId: string) {
     const hex = hexOf(tileId)
     if (!hex || !view) return
-    const sappers = capped(units, armyAt(view, now)).sapper ?? 0
+    const picked = capped(units, armyAt(view, now))
+    const sappers = picked.sapper ?? 0
+    const afloat = isAfloat(settling ? { ...picked, settler: 1 } : picked)
     const path = drawn ?? []
     const last = path.at(-1)
     if (last === tileId) {
@@ -1713,11 +1720,11 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
       return
     }
     if (path.includes(tileId) || path.length >= MAX_RAID_MARCH) return
-    if (!canEnter(hex, sappers, seed)) {
+    if (!canEnter(hex, sappers, seed, afloat)) {
       setError(
         terrainOf(hex, seed) === 'mountain'
           ? 'Il faut au moins 2 sapeurs dans l’armée pour franchir la montagne.'
-          : 'Aucune armée ne traverse l’eau.',
+          : 'L’eau ne se franchit qu’en flotte : des navires qui portent toutes vos troupes.',
       )
       return
     }
@@ -1972,6 +1979,8 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
   const sending = capped(units, army)
   const sent = headcount(sending)
   const sappers = sending.sapper ?? 0
+  // Flotte : des navires qui portent toutes les troupes (le colon compris) franchissent l'eau.
+  const afloat = isAfloat(settling ? { ...sending, settler: 1 } : sending)
 
   /**
    * Chemin de l'expédition vers une case : celui que le joueur trace, ou, à défaut, le plus
@@ -2000,7 +2009,7 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
       const path = shortestPath(
         place.hex,
         at,
-        (h) => canEnter(h, sappers, seed),
+        (h) => canEnter(h, sappers, seed, afloat),
         far ? MAX_RAID_MARCH : Math.min(MAX_MARCH, place.range * 2),
       )
       if (path && (!best || path.length < best.path.length)) {
@@ -2449,114 +2458,129 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
             </motion.button>
           </>
         )}
-        {claimable && !colonyHere && !(owned && !isMine) && army.settler > 0 && (
-          <div className="found-colony">
-            <h3>
-              <Entity kind="settler" /> Envoyer un colon
-            </h3>
-            <p className="muted">
-              Le colon fonde une colonie aussi loin qu'il le faut, à plus de {SETTLE_CLEARANCE}{' '}
-              cases des lieux et des terres des autres seigneurs. Son escorte en devient la
-              garnison. S'il trouve la route barrée ou un voisin trop proche, il rentre, et le coût
-              de la colonie est rendu.
-            </p>
-            {neighbourOf(at) && (
-              <p className="afford" data-state="missing">
-                <span>
-                  Trop près des terres de {neighbourOf(at)} : le colon ne pourrait pas s'y
-                  installer.
-                </span>
-              </p>
-            )}
-            {!settling ? (
-              <button
-                type="button"
-                disabled={!!neighbourOf(at)}
-                onClick={() => {
-                  setError(null)
-                  setSettling(true)
-                  setDrawn(null)
-                  setDrawing(false)
-                }}
-              >
-                <Icon name="houses" /> Préparer le départ
-              </button>
-            ) : (
-              <>
-                <p className="muted">Escorte, qui restera en garnison (facultative) :</p>
-                <ArmyPicker army={army} units={units} onChange={setUnits} />
-                {colonyCost && (
-                  <div className="cost-block">
-                    <Cost cost={colonyCost} stock={stock} />
-                    <Affordability cost={colonyCost} stock={stock} rates={view?.ratesPerMinute} />
-                  </div>
-                )}
-                <dl className="stats">
-                  <div>
-                    <dt>Escorte</dt>
-                    <dd>{sent}</dd>
-                  </div>
-                  <div>
-                    <dt>Trajet</dt>
-                    <dd>
-                      {route
-                        ? duration(
-                            marchStepMs({ ...sending, settler: 1 }, route.path.length) *
-                              route.path.length,
-                          )
-                        : '—'}
-                    </dd>
-                  </div>
-                </dl>
-                {routeBlock}
-                <div className="row">
-                  <input
-                    aria-label="Nom de la colonie"
-                    placeholder="Nom de la colonie"
-                    value={colonyName}
-                    minLength={2}
-                    maxLength={30}
-                    onChange={(e) => setColonyName(e.target.value)}
-                  />
-                  <button
-                    type="button"
-                    disabled={
-                      colonyName.trim().length < 2 ||
-                      !route ||
-                      drawing ||
-                      !stock ||
-                      !canAfford(stock, colonyCost)
-                    }
-                    onClick={() =>
-                      sendSettler(tileId, army, route?.drawn ? route.path.map(tileIdOf) : undefined)
-                    }
-                  >
-                    Fonder
-                  </button>
-                </div>
-                {goldTopUp !== null && (
-                  <button
-                    type="button"
-                    disabled={colonyName.trim().length < 2 || !route || drawing}
-                    onClick={() =>
-                      sendSettler(
-                        tileId,
-                        army,
-                        route?.drawn ? route.path.map(tileIdOf) : undefined,
-                        true,
-                      )
-                    }
-                  >
-                    <Entity kind="gold" /> Compléter avec {compact(goldTopUp)} or et fonder
-                  </button>
-                )}
-                <button type="button" className="ghost" onClick={() => setSettling(false)}>
-                  Annuler
-                </button>
-              </>
-            )}
-          </div>
+        {claimable && terrain === 'water' && (
+          <p className="muted">
+            <Entity kind="warship" /> La mer se tient en flotte : seuls des navires, qui portent
+            toutes les troupes (20 par transport, 5 par navire de guerre), l'atteignent. Sur l'eau,
+            seuls les navires combattent.
+          </p>
         )}
+        {claimable &&
+          terrain !== 'water' &&
+          !colonyHere &&
+          !(owned && !isMine) &&
+          army.settler > 0 && (
+            <div className="found-colony">
+              <h3>
+                <Entity kind="settler" /> Envoyer un colon
+              </h3>
+              <p className="muted">
+                Le colon fonde une colonie aussi loin qu'il le faut, à plus de {SETTLE_CLEARANCE}{' '}
+                cases des lieux et des terres des autres seigneurs. Son escorte en devient la
+                garnison. S'il trouve la route barrée ou un voisin trop proche, il rentre, et le
+                coût de la colonie est rendu.
+              </p>
+              {neighbourOf(at) && (
+                <p className="afford" data-state="missing">
+                  <span>
+                    Trop près des terres de {neighbourOf(at)} : le colon ne pourrait pas s'y
+                    installer.
+                  </span>
+                </p>
+              )}
+              {!settling ? (
+                <button
+                  type="button"
+                  disabled={!!neighbourOf(at)}
+                  onClick={() => {
+                    setError(null)
+                    setSettling(true)
+                    setDrawn(null)
+                    setDrawing(false)
+                  }}
+                >
+                  <Icon name="houses" /> Préparer le départ
+                </button>
+              ) : (
+                <>
+                  <p className="muted">Escorte, qui restera en garnison (facultative) :</p>
+                  <ArmyPicker army={army} units={units} onChange={setUnits} />
+                  {colonyCost && (
+                    <div className="cost-block">
+                      <Cost cost={colonyCost} stock={stock} />
+                      <Affordability cost={colonyCost} stock={stock} rates={view?.ratesPerMinute} />
+                    </div>
+                  )}
+                  <dl className="stats">
+                    <div>
+                      <dt>Escorte</dt>
+                      <dd>{sent}</dd>
+                    </div>
+                    <div>
+                      <dt>Trajet</dt>
+                      <dd>
+                        {route
+                          ? duration(
+                              marchStepMs({ ...sending, settler: 1 }, route.path.length) *
+                                route.path.length,
+                            )
+                          : '—'}
+                      </dd>
+                    </div>
+                  </dl>
+                  {routeBlock}
+                  <div className="row">
+                    <input
+                      aria-label="Nom de la colonie"
+                      placeholder="Nom de la colonie"
+                      value={colonyName}
+                      minLength={2}
+                      maxLength={30}
+                      onChange={(e) => setColonyName(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      disabled={
+                        colonyName.trim().length < 2 ||
+                        !route ||
+                        drawing ||
+                        !stock ||
+                        !canAfford(stock, colonyCost)
+                      }
+                      onClick={() =>
+                        sendSettler(
+                          tileId,
+                          army,
+                          route?.drawn ? route.path.map(tileIdOf) : undefined,
+                        )
+                      }
+                    >
+                      Fonder
+                    </button>
+                  </div>
+                  {goldTopUp !== null && (
+                    <button
+                      type="button"
+                      disabled={colonyName.trim().length < 2 || !route || drawing}
+                      onClick={() =>
+                        sendSettler(
+                          tileId,
+                          army,
+                          route?.drawn ? route.path.map(tileIdOf) : undefined,
+                          true,
+                        )
+                      }
+                    >
+                      <Entity kind="gold" /> Compléter avec {compact(goldTopUp)} or et fonder
+                    </button>
+                  )}
+                  <button type="button" className="ghost" onClick={() => setSettling(false)}>
+                    Annuler
+                  </button>
+                </>
+              )}
+            </div>
+          )}
         {isMine && !colonyHere && (
           <div className="found-colony">
             <h3>

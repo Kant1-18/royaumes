@@ -6,7 +6,7 @@
  * Les cases sont repérées en coordonnées « décalées » (colonne, ligne) : une ligne impaire
  * est décalée d'une demi-case vers la droite.
  */
-import { MAP_SIZE, type Stock } from './catalog'
+import { LEGACY_MAP_SIZE, MAP_SIZE, type Stock } from './catalog'
 
 /** Terrains de la carte. */
 export const TERRAINS = [
@@ -122,8 +122,68 @@ function noise(x: number, y: number, scale: number, seed: number) {
  */
 export type MapSeed = number
 
+/**
+ * Graines des cartes de continents : toute carte tirée depuis leur ajout en reçoit une. Les
+ * cartes plus anciennes gardent leur terrain, et leur côté de LEGACY_MAP_SIZE cases.
+ */
+export const CONTINENT_SEED_BASE = 10_000_000
+
+/** Vrai pour une carte de continents, séparés par la mer. */
+export const isContinental = (seed: MapSeed) => seed >= CONTINENT_SEED_BASE
+
+/** Côté de la carte d'une graine, en cases. */
+export const mapSizeOf = (seed: MapSeed) => (isContinental(seed) ? MAP_SIZE : LEGACY_MAP_SIZE)
+
+/** Marge de mer qui borde une carte de continents. */
+const OCEAN_MARGIN = 2
+
+/**
+ * Hauteur de terre d'une case, de 0 en haute mer à 1 au cœur d'un continent : chaque
+ * continent est un disque déformé, de centre et de rayon tirés de la graine.
+ */
+function landOf(px: number, py: number, seed: MapSeed) {
+  const count = 5 + (seed % 3)
+  const span = MAP_SIZE - 16
+  let best = 0
+  for (let i = 0; i < count; i++) {
+    const cx = 8 + hash(i, 1, seed) * span
+    const cy = (8 + hash(i, 2, seed) * span) * 0.866
+    const radius = 7 + hash(i, 3, seed) * 7
+    const d = Math.hypot(px - cx, py - cy) / radius
+    best = Math.max(best, 1 - d)
+  }
+  return best
+}
+
+/** Terrain d'une carte de continents : des terres séparées par la mer, bordées d'océan. */
+function continentalTerrain({ x, y }: Hex, seed: MapSeed): Terrain {
+  if (x < OCEAN_MARGIN || y < OCEAN_MARGIN || x >= MAP_SIZE - OCEAN_MARGIN) return 'water'
+  if (y >= MAP_SIZE - OCEAN_MARGIN) return 'water'
+  const px = x + (y & 1) / 2
+  const s = (seed % 1_000_000) * 101
+  // Les côtes sont découpées par un bruit qui ronge ou étend les continents.
+  const coast = landOf(px, y * 0.866, seed) + (noise(px, y, 4, 13 + s) - 0.5) * 0.55
+  if (coast < 0.08) return 'water'
+  const relief = noise(px, y, 5, 11 + s) * 0.6 + noise(px, y, 2.5, 12 + s) * 0.4
+  const elevation = 0.25 + Math.min(coast, 0.6) * 0.5 + (relief - 0.5) * 0.7
+  const moisture = noise(px, y, 6, 21 + s)
+  // Lacs intérieurs, rares.
+  if (relief < 0.17 && coast > 0.2) return 'water'
+  if (elevation > 0.72) return 'mountain'
+  const luck = hash(x, y, 31 + s)
+  if (luck < 0.012) return 'ruins'
+  if (elevation > 0.6) return luck < 0.1 ? 'goldvein' : luck < 0.22 ? 'ironvein' : 'hills'
+  if (moisture > 0.58) return 'forest'
+  if (moisture < 0.4) return luck < 0.06 ? 'ironvein' : 'fields'
+  return 'plains'
+}
+
 /** Terrain d'une case : relief et humidité donnent le paysage, le hasard ses gisements. */
-export function terrainOf({ x, y }: Hex, seed: MapSeed = 0): Terrain {
+export function terrainOf(hex: Hex, seed: MapSeed = 0): Terrain {
+  if (isContinental(seed)) return continentalTerrain(hex, seed)
+  const { x, y } = hex
+  // Une ancienne carte ne mesure que LEGACY_MAP_SIZE cases : la mer l'entoure au-delà.
+  if (x >= LEGACY_MAP_SIZE || y >= LEGACY_MAP_SIZE) return 'water'
   // La demi-case de décalage des lignes impaires garde au bruit sa régularité.
   const px = x + (y & 1) / 2
   const s = seed * 101
@@ -139,15 +199,25 @@ export function terrainOf({ x, y }: Hex, seed: MapSeed = 0): Terrain {
   return 'plains'
 }
 
+/**
+ * Pêche d'une case d'eau, sur une carte de continents : la mer s'y occupe avec une flotte.
+ * Sur une carte plus ancienne, l'eau ne produit rien et ne s'occupe pas.
+ */
+export const SEA_YIELD: Partial<Stock> = { food: 3 }
+
 /** Production d'une case ; objet vide pour une case qui ne produit rien. */
-export const yieldOf = (hex: Hex, seed: MapSeed = 0) => TERRAIN_YIELD[terrainOf(hex, seed)]
+export function yieldOf(hex: Hex, seed: MapSeed = 0): Partial<Stock> {
+  const terrain = terrainOf(hex, seed)
+  if (terrain === 'water') return isContinental(seed) ? SEA_YIELD : {}
+  return TERRAIN_YIELD[terrain]
+}
 
 /**
- * Vrai si la case peut être occupée : elle produit, et les armées peuvent l'atteindre. La
- * montagne exige en outre des sapeurs (SAPPERS_REQUIRED).
+ * Vrai si la case peut être occupée : elle produit. La montagne exige des sapeurs
+ * (SAPPERS_REQUIRED), et la mer une flotte, qui seule y conduit une armée.
  */
 export const isClaimable = (hex: Hex, seed: MapSeed = 0) =>
-  Object.keys(yieldOf(hex, seed)).length > 0 && !IMPASSABLE.includes(terrainOf(hex, seed))
+  Object.keys(yieldOf(hex, seed)).length > 0
 
 /** Lieu d'où partent les expéditions : le village principal ou une colonie, et sa portée. */
 export interface Settlement {
@@ -217,8 +287,8 @@ export function isGoodSite(hex: Hex, seed: MapSeed = 0): boolean {
   if (
     hex.x < SITE_MARGIN ||
     hex.y < SITE_MARGIN ||
-    hex.x >= MAP_SIZE - SITE_MARGIN ||
-    hex.y >= MAP_SIZE - SITE_MARGIN
+    hex.x >= mapSizeOf(seed) - SITE_MARGIN ||
+    hex.y >= mapSizeOf(seed) - SITE_MARGIN
   ) {
     return false
   }
@@ -293,10 +363,13 @@ export function neighbours({ x, y }: Hex): Hex[] {
     .filter((h) => h.x >= 0 && h.y >= 0 && h.x < MAP_SIZE && h.y < MAP_SIZE)
 }
 
-/** Vrai si une armée comptant ce nombre de sapeurs peut entrer sur la case. */
-export function canEnter(hex: Hex, sappers: number, seed: MapSeed = 0) {
+/**
+ * Vrai si une armée comptant ce nombre de sapeurs peut entrer sur la case. L'eau ne se
+ * franchit qu'en flotte (afloat) : des navires qui portent toutes les troupes de l'armée.
+ */
+export function canEnter(hex: Hex, sappers: number, seed: MapSeed = 0, afloat = false) {
   const terrain = terrainOf(hex, seed)
-  if (IMPASSABLE.includes(terrain)) return false
+  if (IMPASSABLE.includes(terrain)) return afloat
   return sappers >= (SAPPERS_REQUIRED[terrain] ?? 0)
 }
 
@@ -348,13 +421,16 @@ export function isValidPath(
   sappers: number,
   maxLength: number,
   seed: MapSeed = 0,
+  afloat = false,
 ): boolean {
   if (path.length === 0 || path.length > maxLength) return false
   const seen = new Set([tileIdOf(from)])
   let at = from
   for (const step of path) {
     const id = tileIdOf(step)
-    if (seen.has(id) || hexDistance(at, step) !== 1 || !canEnter(step, sappers, seed)) return false
+    if (seen.has(id) || hexDistance(at, step) !== 1 || !canEnter(step, sappers, seed, afloat)) {
+      return false
+    }
     seen.add(id)
     at = step
   }

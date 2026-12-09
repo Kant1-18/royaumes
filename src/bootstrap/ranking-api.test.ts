@@ -24,7 +24,17 @@ describe('API du module Classement', () => {
     await api.post('/api/realm/village/upgrade', { building: 'sawmill' })
 
     expect(await ranking(api)).toEqual([
-      { rank: 1, playerId: 'alice', label: 'Valombre', nobility: 0, upgrades: 1, raidsWon: 0 },
+      {
+        rank: 1,
+        playerId: 'alice',
+        label: 'Valombre',
+        score: 5,
+        nobility: 0,
+        tiles: 0,
+        colonies: 0,
+        upgrades: 1,
+        raidsWon: 0,
+      },
     ])
   })
 

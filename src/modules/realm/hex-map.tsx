@@ -3,6 +3,7 @@ import {
   type KeyboardEvent,
   memo,
   type PointerEvent,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -22,7 +23,7 @@ import {
   type Hex,
   hexOf,
   isClaimable,
-  MAP_SIZE,
+  mapSizeOf,
   type Settlement,
   TERRAINS,
   type Terrain,
@@ -37,7 +38,7 @@ const SQ3 = Math.sqrt(3)
 export const hexCenter = ({ x, y }: Hex) => ({ x: SQ3 * (x + (y & 1) / 2), y: 1.5 * y })
 
 /** Case sous un point du dessin. */
-function hexAt(px: number, py: number): Hex | null {
+function hexAt(px: number, py: number, size: number): Hex | null {
   // Coordonnées axiales fractionnaires, arrondies en coordonnées cubiques.
   const q = (SQ3 / 3) * px - py / 3
   const r = (2 / 3) * py
@@ -50,7 +51,7 @@ function hexAt(px: number, py: number): Hex | null {
   if (dq > dr && dq > ds) rq = -rr - rs
   else if (dr > ds) rr = -rq - rs
   const hex = { x: rq + (rr - (rr & 1)) / 2, y: rr }
-  return hex.x >= 0 && hex.y >= 0 && hex.x < MAP_SIZE && hex.y < MAP_SIZE ? hex : null
+  return hex.x >= 0 && hex.y >= 0 && hex.x < size && hex.y < size ? hex : null
 }
 
 /** Sommets d'une case de rayon 1, centrée sur l'origine. */
@@ -80,7 +81,7 @@ export const TERRAIN_LABELS: Record<Terrain, string> = {
   goldvein: "Filon d'or",
   ironvein: 'Filon de fer',
   ruins: 'Ruines',
-  water: 'Lac',
+  water: 'Eau',
   mountain: 'Montagne',
 }
 
@@ -118,8 +119,10 @@ const hexesBySeed = new Map<number, MapHex[]>()
 function hexesOf(seed: number): MapHex[] {
   let hexes = hexesBySeed.get(seed)
   if (!hexes) {
-    hexes = Array.from({ length: MAP_SIZE * MAP_SIZE }, (_, i) => {
-      const hex = { x: i % MAP_SIZE, y: Math.floor(i / MAP_SIZE) }
+    // Une carte de continents est plus grande que les cartes d'avant.
+    const size = mapSizeOf(seed)
+    hexes = Array.from({ length: size * size }, (_, i) => {
+      const hex = { x: i % size, y: Math.floor(i / size) }
       return { ...hex, id: tileIdOf(hex), terrain: terrainOf(hex, seed), ...center(hex) }
     })
     hexesBySeed.set(seed, hexes)
@@ -131,10 +134,11 @@ function center(hex: Hex) {
   return { cx: c.x, cy: c.y }
 }
 
-const WIDTH = SQ3 * (MAP_SIZE + 0.5)
+/** Largeur et hauteur du dessin d'une carte de ce côté. */
+const widthOf = (size: number) => SQ3 * (size + 0.5)
 /** Proportions de la fenêtre de la carte, hauteur sur largeur, avant sa première mesure. */
 const DEFAULT_RATIO = 0.72
-const HEIGHT = 1.5 * (MAP_SIZE - 1) + 2
+const heightOf = (size: number) => 1.5 * (size - 1) + 2
 
 /**
  * Relief de la carte : il ne change jamais, et n'est dessiné qu'une fois. Les symboles des
@@ -201,7 +205,11 @@ const RangeLayer = memo(function RangeLayer({
       for (let i = 0; i < 6; i++) {
         // Le côté i fait face à la case voisine située dans la direction 60 × i degrés.
         const angle = (Math.PI / 3) * i
-        const next = hexAt(hex.cx + Math.cos(angle) * SQ3, hex.cy + Math.sin(angle) * SQ3)
+        const next = hexAt(
+          hex.cx + Math.cos(angle) * SQ3,
+          hex.cy + Math.sin(angle) * SQ3,
+          mapSizeOf(seed),
+        )
         if (next && reaches(next)) continue
         const a = angle - Math.PI / 6
         const b = angle + Math.PI / 6
@@ -230,11 +238,12 @@ const RangeLayer = memo(function RangeLayer({
 })
 
 /** Fenêtre visible de la carte, maintenue sur la carte : on ne fait pas défiler que de la mer. */
-function clamp(v: { x: number; y: number; w: number }, ratio: number) {
-  const w = Math.max(10, Math.min(WIDTH + 2, v.w))
+function clamp(v: { x: number; y: number; w: number }, ratio: number, side: number) {
+  const width = widthOf(side)
+  const w = Math.max(10, Math.min(width + 2, v.w))
   const keep = (value: number, size: number, total: number) =>
     size >= total + 2 ? (total - size) / 2 : Math.max(-1, Math.min(total + 1 - size, value))
-  return { w, x: keep(v.x, w, WIDTH), y: keep(v.y, w * ratio, HEIGHT) }
+  return { w, x: keep(v.x, w, width), y: keep(v.y, w * ratio, heightOf(side)) }
 }
 
 /** Position d'une armée entre deux points, selon l'avancement de son trajet. */
@@ -326,13 +335,19 @@ export function HexMap({
   const home = settlements[0]?.hex ?? coordinatesOf(me)
   const homeCenter = hexCenter(home)
   const hexes = useMemo(() => hexesOf(seed), [seed])
+  const size = mapSizeOf(seed)
+  /** Fenêtre maintenue sur la carte, de la taille de celle-ci. */
+  const keepOnMap = useCallback(
+    (v: { x: number; y: number; w: number }, ratio: number) => clamp(v, ratio, size),
+    [size],
+  )
   const svg = useRef<SVGSVGElement>(null)
   // Case du village, lue par l'ajustement du premier affichage sans le relancer.
   const homeRef = useRef(home)
   homeRef.current = home
   // Fenêtre visible, en unités du dessin : elle s'ouvre centrée sur le village du joueur.
   const [view, setView] = useState(() =>
-    clamp({ x: homeCenter.x - 14, y: homeCenter.y - 10, w: 28 }, DEFAULT_RATIO),
+    keepOnMap({ x: homeCenter.x - 14, y: homeCenter.y - 10, w: 28 }, DEFAULT_RATIO),
   )
   // Proportions réelles de la carte : plus haute que large sur un téléphone.
   const [ratio, setRatio] = useState(DEFAULT_RATIO)
@@ -343,8 +358,8 @@ export function HexMap({
     if (shownHome.current === homeKey) return
     shownHome.current = homeKey
     const c = hexCenter(home)
-    setView((v) => clamp({ x: c.x - v.w / 2, y: c.y - (v.w * ratio) / 2, w: v.w }, ratio))
-  }, [homeKey, home, ratio])
+    setView((v) => keepOnMap({ x: c.x - v.w / 2, y: c.y - (v.w * ratio) / 2, w: v.w }, ratio))
+  }, [homeKey, home, ratio, keepOnMap])
   useEffect(() => {
     const node = svg.current
     if (!node) return
@@ -360,14 +375,14 @@ export function HexMap({
         first = false
         const w = Math.max(16, Math.min(48, width / 36))
         const c = hexCenter(homeRef.current)
-        setView(clamp({ x: c.x - w / 2, y: c.y - (w * next) / 2, w }, next))
+        setView(keepOnMap({ x: c.x - w / 2, y: c.y - (w * next) / 2, w }, next))
         return
       }
-      setView((v) => clamp(v, next))
+      setView((v) => keepOnMap(v, next))
     })
     observer.observe(node)
     return () => observer.disconnect()
-  }, [])
+  }, [keepOnMap])
   // Doigts posés sur la carte : deux doigts la zooment en pinçant.
   const touches = useRef(new Map<number, { x: number; y: number }>())
   const pinch = useRef<{ distance: number; w: number; anchor: { x: number; y: number } } | null>(
@@ -390,9 +405,9 @@ export function HexMap({
   function zoom(factor: number, around?: { x: number; y: number }) {
     setView((v) => {
       const c = around ?? { x: v.x + v.w / 2, y: v.y + (v.w * ratio) / 2 }
-      const w = Math.max(10, Math.min(WIDTH + 2, v.w * factor))
+      const w = Math.max(10, Math.min(widthOf(size) + 2, v.w * factor))
       const k = w / v.w
-      return clamp({ w, x: c.x - (c.x - v.x) * k, y: c.y - (c.y - v.y) * k }, ratio)
+      return keepOnMap({ w, x: c.x - (c.x - v.x) * k, y: c.y - (c.y - v.y) * k }, ratio)
     })
   }
 
@@ -446,10 +461,13 @@ export function HexMap({
     const p0 = pinch.current
     if (p0 && box && touches.current.size === 2) {
       const f = fingers()
-      const w = Math.max(10, Math.min(WIDTH + 2, (p0.w * p0.distance) / Math.max(f.distance, 1)))
+      const w = Math.max(
+        10,
+        Math.min(widthOf(size) + 2, (p0.w * p0.distance) / Math.max(f.distance, 1)),
+      )
       // Le point de la carte saisi entre les doigts reste sous les doigts.
       setView(
-        clamp(
+        keepOnMap(
           {
             w,
             x: p0.anchor.x - ((f.x - box.left) / box.width) * w,
@@ -470,13 +488,16 @@ export function HexMap({
       }
       if (d.moved) {
         setView((v) =>
-          clamp({ ...v, x: d.vx - (dx / box.width) * v.w, y: d.vy - (dy / box.height) * h }, ratio),
+          keepOnMap(
+            { ...v, x: d.vx - (dx / box.width) * v.w, y: d.vy - (dy / box.height) * h },
+            ratio,
+          ),
         )
       }
       return
     }
     const p = toMap(e.clientX, e.clientY)
-    const hex = p && hexAt(p.x, p.y)
+    const hex = p && hexAt(p.x, p.y, size)
     setHover(hex ? tileIdOf(hex) : null)
   }
   function onPointerUp(e: PointerEvent<SVGSVGElement>) {
@@ -492,7 +513,7 @@ export function HexMap({
     // Sans appui enregistré (fin d'un pincement) ou après un glissement, rien n'est choisi.
     if (!d || d.moved) return
     const p = toMap(e.clientX, e.clientY)
-    const hex = p && hexAt(p.x, p.y)
+    const hex = p && hexAt(p.x, p.y, size)
     if (hex) onSelect(tileIdOf(hex))
   }
 
@@ -511,15 +532,15 @@ export function HexMap({
     e.preventDefault()
     const from = (selected && hexOf(selected)) || home
     const next = {
-      x: Math.max(0, Math.min(MAP_SIZE - 1, from.x + move[0])),
-      y: Math.max(0, Math.min(MAP_SIZE - 1, from.y + move[1])),
+      x: Math.max(0, Math.min(size - 1, from.x + move[0])),
+      y: Math.max(0, Math.min(size - 1, from.y + move[1])),
     }
     onSelect(tileIdOf(next))
     const c = hexCenter(next)
     setView((v) => {
       const vh = v.w * ratio
       const inside = c.x > v.x + 2 && c.x < v.x + v.w - 2 && c.y > v.y + 2 && c.y < v.y + vh - 2
-      return inside ? v : clamp({ ...v, x: c.x - v.w / 2, y: c.y - vh / 2 }, ratio)
+      return inside ? v : keepOnMap({ ...v, x: c.x - v.w / 2, y: c.y - vh / 2 }, ratio)
     })
   }
 
@@ -555,7 +576,13 @@ export function HexMap({
         <defs>
           <polygon id="hex" points={HEX_POINTS} />
         </defs>
-        <rect x={-50} y={-50} width={WIDTH + 100} height={HEIGHT + 100} fill="#5b8fb3" />
+        <rect
+          x={-50}
+          y={-50}
+          width={widthOf(size) + 100}
+          height={heightOf(size) + 100}
+          fill="#5b8fb3"
+        />
         <TerrainLayer hexes={hexes} />
         <RangeLayer settlements={settlements} hexes={hexes} seed={seed} />
 
@@ -868,7 +895,7 @@ export function HexMap({
           aria-label="Revenir à mon village"
           onClick={() =>
             setView((v) =>
-              clamp(
+              keepOnMap(
                 { ...v, x: homeCenter.x - v.w / 2, y: homeCenter.y - (v.w * ratio) / 2 },
                 ratio,
               ),

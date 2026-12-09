@@ -1,4 +1,4 @@
-import { integer, pgSchema, text } from 'drizzle-orm/pg-core'
+import { integer, pgSchema, primaryKey, text } from 'drizzle-orm/pg-core'
 
 /** Schéma PostgreSQL du module Classement : il ne contient que des modèles de lecture. */
 export const ranking = pgSchema('ranking')
@@ -14,4 +14,21 @@ export const players = ranking.table('players', {
   upgrades: integer('upgrades').notNull().default(0),
   /** Raids victorieux contre d'autres villages ou bourgs. */
   raidsWon: integer('raids_won').notNull().default(0),
+  /** Terres tenues sur la carte courante. */
+  tiles: integer('tiles').notNull().default(0),
+  /** Colonies et bourgs sur la carte courante. */
+  colonies: integer('colonies').notNull().default(0),
 })
+
+/**
+ * Terres tenues par chaque seigneur, telles que son village les a apprises : elles donnent le
+ * nombre de terres du classement, sans compter deux fois une même case.
+ */
+export const holdings = ranking.table(
+  'holdings',
+  {
+    playerId: text('player_id').notNull(),
+    tileId: text('tile_id').notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.playerId, table.tileId] })],
+)

@@ -1,9 +1,13 @@
-import { asc, desc } from 'drizzle-orm'
+import { asc, desc, sql } from 'drizzle-orm'
 import type { Db } from '@/platform/db/client'
 import type { ProjectionRunner } from '@/platform/projection/projection'
 import type { RankingReader } from '../application/ranking-reader'
+import { RANKING_WEIGHTS } from '../contracts'
 import { rankingProjection } from './ranking-projection'
 import { players } from './schema'
+
+/** Score d'un seigneur sur la carte courante, calculé par la base pour le tri. */
+const score = sql<number>`(${players.nobility} * ${RANKING_WEIGHTS.nobility} + ${players.colonies} * ${RANKING_WEIGHTS.colonies} + ${players.tiles} * ${RANKING_WEIGHTS.tiles} + ${players.raidsWon} * ${RANKING_WEIGHTS.raidsWon} + ${players.upgrades} * ${RANKING_WEIGHTS.upgrades})::int`
 
 /** Nom affiché d'un joueur : celui de son village. */
 const labelOf = (row: typeof players.$inferSelect) => row.village ?? 'Seigneur inconnu'
@@ -19,21 +23,19 @@ export function createDrizzleRankingReader(db: Db, projections: ProjectionRunner
       // Lue après, elle pourrait annoncer un événement appliqué entre-temps, et absent des lignes.
       const position = await projections.positionOf(rankingProjection.name)
       const rows = await db
-        .select()
+        .select({ row: players, score })
         .from(players)
-        .orderBy(
-          desc(players.nobility),
-          desc(players.upgrades),
-          desc(players.raidsWon),
-          asc(players.playerId),
-        )
+        .orderBy(desc(score), desc(players.nobility), asc(players.playerId))
         .limit(limit)
 
-      const entries = rows.map((row, index) => ({
+      const entries = rows.map(({ row, score }, index) => ({
         rank: index + 1,
         playerId: row.playerId,
         label: labelOf(row),
+        score,
         nobility: row.nobility,
+        tiles: row.tiles,
+        colonies: row.colonies,
         upgrades: row.upgrades,
         raidsWon: row.raidsWon,
       }))
