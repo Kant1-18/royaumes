@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 import { currentUser } from '@/bootstrap/server'
 import { AchievementToasts } from '@/modules/achievements/ui'
 import { PresenceBeacon } from '@/modules/map/ui'
+import { ResourceBar, VillageProvider } from '@/modules/realm/ui'
 import { AppShell } from '@/ui/app-shell'
 
 // La mise en page dépend de la session : elle est rendue à chaque requête, jamais à l'avance.
@@ -17,13 +18,16 @@ export const dynamic = 'force-dynamic'
 export default async function GameLayout({ children }: { children: ReactNode }) {
   const user = await currentUser(await headers())
   if (!user) redirect('/login')
-  // Sur toutes les pages du jeu : le signal de présence, qui place le village du joueur sur
-  // la carte des autres joueurs, et les notifications de succès.
+  // Sur toutes les pages du jeu : le village du joueur, lu une seule fois, et le bandeau de
+  // ses ressources ; le signal de présence, qui place le village sur la carte des autres
+  // joueurs, et les notifications de succès.
   return (
-    <AppShell userName={user.name}>
-      {children}
-      <PresenceBeacon />
-      <AchievementToasts />
-    </AppShell>
+    <VillageProvider userId={user.id}>
+      <AppShell userName={user.name} toolbar={<ResourceBar />}>
+        {children}
+        <PresenceBeacon />
+        <AchievementToasts />
+      </AppShell>
+    </VillageProvider>
   )
 }

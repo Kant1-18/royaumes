@@ -5,8 +5,10 @@ import { RECIPES } from '@/modules/forge/contracts'
 import { useInventory } from '@/modules/forge/ui'
 import { RESOURCES } from '@/modules/realm/contracts'
 import { useChannel } from '@/platform/realtime/use-channel'
+import { Affordability, affordable, Cost } from '@/ui/cost'
 import { Entity } from '@/ui/entity'
 import { AnimatePresence, motion, SPRING } from '@/ui/motion'
+import { useResources } from '@/ui/resources'
 import { MarketScene, type MarketStall } from '@/ui/scene'
 import { look } from '@/ui/theme'
 import type { MarketApi } from './api'
@@ -100,6 +102,10 @@ export function MarketScreen({ userId }: { userId: string }) {
   // Objets possédés par le joueur, tenus à jour par la Forge et par son canal temps réel :
   // seuls ceux-là peuvent être cédés.
   const { inventory, refresh: refreshInventory } = useInventory(userId)
+  // Ressources du village et objets forgés : de quoi payer ce que l'on cède ou accepte.
+  const { stock, rates } = useResources()
+  const holdings = stock ? { ...stock, ...inventory } : null
+  const canPay = (cost: Amounts) => !holdings || affordable(cost, holdings)
 
   // REQUÊTE : la consultation distribue la boîte d'envoi, puis rattrape la projection.
   const refresh = useCallback(async () => {
@@ -263,23 +269,32 @@ export function MarketScreen({ userId }: { userId: string }) {
         top={<span className="hint">Cliquez sur un étal pour voir son offre</span>}
       />
 
-      <motion.div
-        className="panel row publish"
+      <motion.section
+        className="panel publish"
+        aria-label="Publier une offre"
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
         transition={SPRING}
       >
-        {picker('Je cède', giveOptions, give, setGive, optionLabel)}
-        {picker('contre', wantOptions, want, setWant, (good) => look(good).label)}
-        <motion.button
-          type="button"
-          onClick={publish}
-          whileHover={{ y: -2 }}
-          whileTap={{ scale: 0.95 }}
-        >
-          Publier l'offre
-        </motion.button>
-      </motion.div>
+        <h2>Publier une offre</h2>
+        <div className="publish-grid">
+          <div className="publish-line">
+            {picker('Je cède', giveOptions, give, setGive, optionLabel)}
+          </div>
+          <div className="publish-line">
+            {picker('contre', wantOptions, want, setWant, (good) => look(good).label)}
+          </div>
+          <motion.button
+            type="button"
+            onClick={publish}
+            disabled={!canPay({ [give.good]: give.amount })}
+            whileTap={{ scale: 0.95 }}
+          >
+            Publier l'offre
+          </motion.button>
+        </div>
+        <Affordability cost={{ [give.good]: give.amount }} stock={holdings} rates={rates} showOk />
+      </motion.section>
       <AnimatePresence mode="wait">
         {message && (
           <motion.p
@@ -295,60 +310,72 @@ export function MarketScreen({ userId }: { userId: string }) {
         )}
       </AnimatePresence>
 
-      <section className="panel" aria-label="Vos offres">
-        <h2>Vos offres</h2>
-        {mine.length === 0 && <p className="muted">Aucune offre en cours.</p>}
-        <ul className="offers">
-          <AnimatePresence initial={false}>
-            {mine.map((offer) =>
-              row(
-                offer,
-                <>
-                  <span>
-                    <AmountsText amounts={offer.give} /> contre <AmountsText amounts={offer.want} />{' '}
-                    <span className="badge" data-tone={offer.status === 'open' ? 'ok' : undefined}>
-                      {OFFER_STATUS[offer.status]}
+      <div className="duo">
+        <section className="panel" aria-label="Vos offres">
+          <h2>Vos offres</h2>
+          {mine.length === 0 && <p className="muted">Aucune offre en cours.</p>}
+          <ul className="offers">
+            <AnimatePresence initial={false}>
+              {mine.map((offer) =>
+                row(
+                  offer,
+                  <>
+                    <span>
+                      <AmountsText amounts={offer.give} /> contre{' '}
+                      <AmountsText amounts={offer.want} />{' '}
+                      <span
+                        className="badge"
+                        data-tone={offer.status === 'open' ? 'ok' : undefined}
+                      >
+                        {OFFER_STATUS[offer.status]}
+                      </span>
                     </span>
-                  </span>
-                  {offer.status === 'open' && (
-                    <button type="button" onClick={() => withdrawOffer(offer.offerId)}>
-                      Retirer
-                    </button>
-                  )}
-                </>,
-              ),
-            )}
-          </AnimatePresence>
-        </ul>
-      </section>
+                    {offer.status === 'open' && (
+                      <button type="button" onClick={() => withdrawOffer(offer.offerId)}>
+                        Retirer
+                      </button>
+                    )}
+                  </>,
+                ),
+              )}
+            </AnimatePresence>
+          </ul>
+        </section>
 
-      <section className="panel" aria-label="Offres des autres joueurs">
-        <h2>Offres des autres joueurs</h2>
-        {others.length === 0 && <p className="muted">Aucune offre disponible.</p>}
-        <ul className="offers">
-          <AnimatePresence initial={false}>
-            {others.map((offer) =>
-              row(
-                offer,
-                <>
-                  <span>
-                    <b>{offer.sellerName}</b> cède <AmountsText amounts={offer.give} /> contre{' '}
-                    <AmountsText amounts={offer.want} />
-                  </span>
-                  <motion.button
-                    type="button"
-                    onClick={() => acceptOffer(offer.offerId)}
-                    whileHover={{ y: -2 }}
-                    whileTap={{ scale: 0.95 }}
-                  >
-                    Accepter
-                  </motion.button>
-                </>,
-              ),
-            )}
-          </AnimatePresence>
-        </ul>
-      </section>
+        <section className="panel" aria-label="Offres des autres joueurs">
+          <h2>Offres des autres joueurs</h2>
+          {others.length === 0 && <p className="muted">Aucune offre disponible.</p>}
+          <ul className="offers">
+            <AnimatePresence initial={false}>
+              {others.map((offer) =>
+                row(
+                  offer,
+                  <>
+                    <span className="offer-text">
+                      <span>
+                        <b>{offer.sellerName}</b> cède <AmountsText amounts={offer.give} />, contre
+                        :
+                      </span>
+                      <span className="cost-block">
+                        <Cost cost={offer.want} stock={holdings} />
+                        <Affordability cost={offer.want} stock={holdings} rates={rates} />
+                      </span>
+                    </span>
+                    <motion.button
+                      type="button"
+                      onClick={() => acceptOffer(offer.offerId)}
+                      disabled={!canPay(offer.want)}
+                      whileTap={{ scale: 0.95 }}
+                    >
+                      Accepter
+                    </motion.button>
+                  </>,
+                ),
+              )}
+            </AnimatePresence>
+          </ul>
+        </section>
+      </div>
     </>
   )
 }

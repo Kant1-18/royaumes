@@ -1,17 +1,30 @@
 'use client'
 import { hc } from 'hono/client'
 import Link from 'next/link'
-import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  type CSSProperties,
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { useInventory } from '@/modules/forge/ui'
 import type { MapVillage } from '@/modules/map/contracts'
 import { useWorldMap } from '@/modules/map/ui'
 import type { TileDetail } from '@/modules/territory/contracts'
 import { recallGarrison, tileDetail, useTerritory } from '@/modules/territory/ui'
-import { useChannel } from '@/platform/realtime/use-channel'
+import { type ChannelStatus, useChannel } from '@/platform/realtime/use-channel'
+import { Affordability, Cost, compact } from '@/ui/cost'
 import { Entity } from '@/ui/entity'
 import { Icon } from '@/ui/icons'
 import { AnimatedNumber, AnimatePresence, motion, Reveal, rise, SPRING, stagger } from '@/ui/motion'
+import { ResourcesContext, useNow } from '@/ui/resources'
 import { VillageScene } from '@/ui/scene'
+import { type TabItem, Tabs, useHashTab } from '@/ui/tabs'
 import { look } from '@/ui/theme'
 import type { RealmApi } from './api'
 import {
@@ -153,29 +166,39 @@ const STATUS_LABELS = {
 } as const
 
 /** Écran du Village : fondation, stock et bâtiments, mis à jour en temps réel. */
-export function VillageScreen({ userId }: { userId: string }) {
-  // undefined : chargement en cours ; null : aucun village fondé.
+// ---------------------------------------------------------------------------
+// Village partagé par toutes les pages du jeu
+// ---------------------------------------------------------------------------
+
+interface VillageState {
+  /** undefined : chargement en cours ; null : aucun village fondé. */
+  view: VillageView | null | undefined
+  setView: (view: VillageView) => void
+  refresh: () => Promise<void>
+  status: ChannelStatus
+}
+
+const VillageContext = createContext<VillageState | null>(null)
+
+/** Village du joueur, lu et suivi en temps réel une seule fois pour toutes les pages. */
+function useVillage(): VillageState {
+  const village = useContext(VillageContext)
+  if (!village) throw new Error('VillageProvider manquant')
+  return village
+}
+
+/**
+ * Fournit le village du joueur aux pages du jeu, et ses ressources aux autres modules :
+ * une seule lecture, un seul abonnement temps réel, quelle que soit la page.
+ */
+export function VillageProvider({ userId, children }: { userId: string; children: ReactNode }) {
   const [view, setView] = useState<VillageView | null | undefined>(undefined)
-  const [now, setNow] = useState(() => Date.now())
-  const [error, setError] = useState<string | null>(null)
-  // Bâtiment mis en avant, dans la scène 3D comme dans la liste.
-  const [selected, setSelected] = useState<Building | null>(null)
-  // Apparence en cours de choix : la scène la montre avant qu'elle soit enregistrée.
-  const [draft, setDraft] = useState<VillageStyle | null>(null)
-  const [styleError, setStyleError] = useState<string | null>(null)
-  const cards = useRef<Partial<Record<Building, HTMLElement | null>>>({})
-  // Un clic dans la scène 3D amène la fiche du bâtiment à l'écran.
-  function select(building: Building) {
-    setSelected(building)
-    cards.current[building]?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
-  }
 
   // REQUÊTE : lecture de la vue du village.
   const refresh = useCallback(async () => {
     const res = await client.village.$get()
     if (res.ok) setView((await res.json()).view)
   }, [])
-
   useEffect(() => {
     refresh()
   }, [refresh])
@@ -183,13 +206,74 @@ export function VillageScreen({ userId }: { userId: string }) {
   // TEMPS RÉEL : chaque événement du village, y compris s'il provient d'un autre onglet
   // ou d'un autre appareil, provoque une relecture de la vue.
   const status = useChannel(villageChannel(userId), refresh)
+  useCampaignRefresh(view, useNow(1_000), refresh)
 
+  const village = useMemo(() => ({ view, setView, refresh, status }), [view, refresh, status])
+  const resources = useMemo(
+    () => ({
+      stockAt: (now: number) => (view ? stockAt(view, now) : null),
+      rates: view?.ratesPerMinute,
+      refresh: () => void refresh(),
+    }),
+    [view, refresh],
+  )
+  return (
+    <VillageContext.Provider value={village}>
+      <ResourcesContext.Provider value={resources}>{children}</ResourcesContext.Provider>
+    </VillageContext.Provider>
+  )
+}
+
+/**
+ * Bandeau des ressources, collé en haut de l'écran sur toutes les pages du jeu : le stock,
+ * extrapolé en continu, et la production de chaque ressource.
+ */
+export function ResourceBar() {
+  const { view } = useVillage()
+  const now = useNow(500)
+  if (!view) return null
+  const stock = stockAt(view, now)
+  return (
+    <section className="resource-bar" aria-label="Ressources">
+      {RESOURCES.map((r) => (
+        <span
+          key={r}
+          className="resource-chip"
+          style={{ '--tone': `var(--${r})` } as CSSProperties}
+          title={`${look(r).label} : ${Math.floor(stock[r]).toLocaleString('fr-FR')} (+${view.ratesPerMinute[r]} / min)`}
+        >
+          <Icon name={look(r).icon} />
+          <span className="sr-only">{look(r).label} : </span>
+          <span className="resource-amount">{compact(stock[r])}</span>
+          <span className="resource-rate">+{compact(view.ratesPerMinute[r])}/min</span>
+        </span>
+      ))}
+    </section>
+  )
+}
+
+/** Sections de la page du village, chacune dans son onglet. */
+const VILLAGE_TABS = ['batiments', 'caserne', 'colonies', 'blason'] as const
+type VillageTab = (typeof VILLAGE_TABS)[number]
+
+export function VillageScreen({ userId }: { userId: string }) {
+  const { view, setView, status } = useVillage()
   // Le stock est extrapolé localement deux fois par seconde, sans interroger le serveur.
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 500)
-    return () => clearInterval(timer)
-  }, [])
-  useCampaignRefresh(view, now, refresh)
+  const now = useNow(500)
+  const [error, setError] = useState<string | null>(null)
+  // Bâtiment mis en avant, dans la scène 3D comme dans la liste.
+  const [selected, setSelected] = useState<Building | null>(null)
+  // Apparence en cours de choix : la scène la montre avant qu'elle soit enregistrée.
+  const [draft, setDraft] = useState<VillageStyle | null>(null)
+  const [styleError, setStyleError] = useState<string | null>(null)
+  const cards = useRef<Partial<Record<Building, HTMLElement | null>>>({})
+  const [tab, setTab] = useHashTab(VILLAGE_TABS, 'batiments')
+  // Un clic dans la scène 3D amène la fiche du bâtiment à l'écran.
+  function select(building: Building) {
+    setSelected(building)
+    setTab('batiments')
+    cards.current[building]?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+  }
 
   // COMMANDES : chaque réponse contient la vue à jour, ou une erreur.
   async function found(name: string) {
@@ -290,41 +374,34 @@ export function VillageScreen({ userId }: { userId: string }) {
     )
   }
 
-  // Village fondé : stock extrapolé à l'instant courant, puis bâtiments.
+  // Village fondé : stock extrapolé à l'instant courant, puis les sections du village.
   const stock = stockAt(view, now)
+  const army = armyAt(view, now)
+  const tabs: TabItem<VillageTab>[] = [
+    { key: 'batiments', label: 'Bâtiments', icon: 'castle' },
+    {
+      key: 'caserne',
+      label: 'Caserne',
+      icon: 'tent',
+      badge: UNITS.reduce((sum, unit) => sum + army[unit], 0) || undefined,
+    },
+    {
+      key: 'colonies',
+      label: 'Colonies',
+      icon: 'houses',
+      badge: `${view.colonies.length}/${MAX_COLONIES}`,
+    },
+    {
+      key: 'blason',
+      label: 'Blason & terres',
+      icon: 'pennant',
+      badge: view.tiles.length || undefined,
+    },
+  ]
   const labels = Object.fromEntries(BUILDINGS.map((b) => [b, look(b).label]))
   return (
     <>
       {title}
-      <motion.section
-        className="stock"
-        aria-label="Ressources"
-        variants={stagger}
-        initial="hidden"
-        animate="show"
-        style={{ marginTop: 16 }}
-      >
-        {RESOURCES.map((r) => (
-          <motion.div
-            key={r}
-            className="resource"
-            variants={rise}
-            style={{ '--tone': `var(--${r})` } as CSSProperties}
-          >
-            <span className="icon" aria-hidden="true">
-              <Icon name={look(r).icon} />
-            </span>
-            <span className="value">
-              <span className="sr-only">{look(r).label} : </span>
-              <AnimatedNumber value={stock[r]} />
-            </span>
-            <span className="rate">
-              <b>+{view.ratesPerMinute[r]}</b> / min
-            </span>
-          </motion.div>
-        ))}
-      </motion.section>
-
       <VillageScene
         name={view.name}
         look={sceneLook(style ?? view.style)}
@@ -352,124 +429,127 @@ export function VillageScreen({ userId }: { userId: string }) {
         }
       />
 
-      <StylePanel
-        saved={view.style}
-        draft={draft}
-        onChange={setDraft}
-        onSave={customize}
-        error={styleError}
-        lands={view.tiles}
-        seed={view.seed}
-      />
+      <Tabs items={tabs} value={tab} onChange={setTab} label="Sections du village" />
 
-      <section className="panel" aria-label="Bâtiments">
-        <h2>Bâtiments</h2>
-        <motion.div className="buildings" variants={stagger} initial="hidden" animate="show">
-          {BUILDINGS.map((b) => {
-            const cost = view.nextCosts[b]
-            const level = view.levels[b]
-            return (
-              <motion.article
-                key={b}
-                ref={(node: HTMLElement | null) => {
-                  cards.current[b] = node
-                }}
-                className="building"
-                data-selected={selected === b}
-                variants={rise}
-                whileHover={{ y: -4 }}
-                layout
-                onClick={() => setSelected(b)}
-              >
-                <header>
-                  <span className="row" style={{ gap: 10 }}>
-                    <span className="b-icon" aria-hidden="true">
-                      <Icon name={look(b).icon} />
-                    </span>
-                    <span>
-                      <span className="b-name">{look(b).label}</span>
-                      <p className="b-desc">{DESCRIPTIONS[b]}</p>
-                    </span>
-                  </span>
-                  <AnimatePresence mode="popLayout">
-                    <motion.span
-                      key={level}
-                      className="badge"
-                      initial={{ scale: 1.6, opacity: 0 }}
-                      animate={{ scale: 1, opacity: 1 }}
-                      exit={{ scale: 0.6, opacity: 0 }}
-                      transition={SPRING}
-                    >
-                      {level === 0 ? 'À bâtir' : `Niv. ${level} / ${MAX_LEVEL}`}
-                    </motion.span>
-                  </AnimatePresence>
-                </header>
-                <meter className="sr-only" min={0} max={MAX_LEVEL} value={level}>
-                  Niveau {level} sur {MAX_LEVEL}
-                </meter>
-                <div className="level-bar" data-tier={tierOf(level)} aria-hidden="true">
-                  <motion.span
-                    initial={false}
-                    animate={{ scaleX: level / MAX_LEVEL }}
-                    transition={SPRING}
-                  />
-                  {TICKS.map((tick) => (
-                    <i key={tick} style={{ left: `${tick}%` }} />
-                  ))}
-                </div>
-                <footer>
-                  <span className="costs">
-                    {cost ? (
-                      Object.entries(cost).map(([r, n]) => (
-                        <span
-                          key={r}
-                          className="cost"
-                          data-missing={stock[r as keyof Stock] < (n ?? 0)}
-                        >
-                          <Entity kind={r} /> {n}
-                        </span>
-                      ))
-                    ) : (
-                      <span className="badge" data-tone="ok">
-                        Niveau maximum
+      <AnimatePresence>
+        {error && (
+          <motion.p
+            className="error"
+            role="status"
+            initial={{ opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0 }}
+          >
+            {error}
+          </motion.p>
+        )}
+      </AnimatePresence>
+
+      {tab === 'batiments' && (
+        <section className="panel" aria-label="Bâtiments">
+          <motion.div className="buildings" variants={stagger} initial="hidden" animate="show">
+            {BUILDINGS.map((b) => {
+              const cost = view.nextCosts[b]
+              const level = view.levels[b]
+              return (
+                <motion.article
+                  key={b}
+                  ref={(node: HTMLElement | null) => {
+                    cards.current[b] = node
+                  }}
+                  className="building"
+                  data-selected={selected === b}
+                  variants={rise}
+                  whileHover={{ y: -4 }}
+                  layout
+                  onClick={() => setSelected(b)}
+                >
+                  <header>
+                    <span className="row" style={{ gap: 10 }}>
+                      <span className="b-icon" aria-hidden="true">
+                        <Icon name={look(b).icon} />
                       </span>
-                    )}
-                  </span>
-                  <motion.button
-                    type="button"
-                    disabled={!canAfford(stock, cost)}
-                    whileTap={{ scale: 0.94 }}
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      setSelected(b)
-                      upgrade(b)
-                    }}
-                  >
-                    {level === 0 ? 'Construire' : 'Améliorer'}
-                  </motion.button>
-                </footer>
-              </motion.article>
-            )
-          })}
-        </motion.div>
-        <AnimatePresence>
-          {error && (
-            <motion.p
-              className="error"
-              role="status"
-              initial={{ opacity: 0, y: -6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0 }}
-            >
-              {error}
-            </motion.p>
-          )}
-        </AnimatePresence>
-      </section>
+                      <span>
+                        <span className="b-name">{look(b).label}</span>
+                        <p className="b-desc">{DESCRIPTIONS[b]}</p>
+                      </span>
+                    </span>
+                    <AnimatePresence mode="popLayout">
+                      <motion.span
+                        key={level}
+                        className="badge"
+                        initial={{ scale: 1.6, opacity: 0 }}
+                        animate={{ scale: 1, opacity: 1 }}
+                        exit={{ scale: 0.6, opacity: 0 }}
+                        transition={SPRING}
+                      >
+                        {level === 0 ? 'À bâtir' : `Niv. ${level} / ${MAX_LEVEL}`}
+                      </motion.span>
+                    </AnimatePresence>
+                  </header>
+                  <meter className="sr-only" min={0} max={MAX_LEVEL} value={level}>
+                    Niveau {level} sur {MAX_LEVEL}
+                  </meter>
+                  <div className="level-bar" data-tier={tierOf(level)} aria-hidden="true">
+                    <motion.span
+                      initial={false}
+                      animate={{ scaleX: level / MAX_LEVEL }}
+                      transition={SPRING}
+                    />
+                    {TICKS.map((tick) => (
+                      <i key={tick} style={{ left: `${tick}%` }} />
+                    ))}
+                  </div>
+                  <footer>
+                    <span className="cost-block">
+                      {cost ? (
+                        <>
+                          <Cost cost={cost} stock={stock} />
+                          <Affordability cost={cost} stock={stock} rates={view.ratesPerMinute} />
+                        </>
+                      ) : (
+                        <span className="badge" data-tone="ok">
+                          Niveau maximum
+                        </span>
+                      )}
+                    </span>
+                    <motion.button
+                      type="button"
+                      disabled={!canAfford(stock, cost)}
+                      whileTap={{ scale: 0.94 }}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        setSelected(b)
+                        upgrade(b)
+                      }}
+                    >
+                      {level === 0 ? 'Construire' : 'Améliorer'}
+                    </motion.button>
+                  </footer>
+                </motion.article>
+              )
+            })}
+          </motion.div>
+        </section>
+      )}
 
-      <ColoniesPanel view={view} stock={stock} onUpgrade={upgradeColony} />
+      {tab === 'caserne' && (
+        <Barracks userId={userId} view={view} stock={stock} now={now} onTrain={train} />
+      )}
 
-      <Barracks userId={userId} view={view} stock={stock} now={now} onTrain={train} />
+      {tab === 'colonies' && <ColoniesPanel view={view} stock={stock} onUpgrade={upgradeColony} />}
+
+      {tab === 'blason' && (
+        <StylePanel
+          saved={view.style}
+          draft={draft}
+          onChange={setDraft}
+          onSave={customize}
+          error={styleError}
+          lands={view.tiles}
+          seed={view.seed}
+        />
+      )}
     </>
   )
 }
@@ -725,13 +805,10 @@ function ColoniesPanel({
           </span>
         </h2>
         {view.nextColonyCost && (
-          <span className="costs">
+          <span className="cost-block">
             <span className="muted">Prochaine colonie :</span>
-            {Object.entries(view.nextColonyCost).map(([r, n]) => (
-              <span key={r} className="cost" data-missing={stock[r as keyof Stock] < (n ?? 0)}>
-                <Entity kind={r} /> {n}
-              </span>
-            ))}
+            <Cost cost={view.nextColonyCost} stock={stock} />
+            <Affordability cost={view.nextColonyCost} stock={stock} rates={view.ratesPerMinute} />
           </span>
         )}
       </div>
@@ -830,15 +907,7 @@ function ColonyCard({
               </span>
               <span className="costs">
                 {cost ? (
-                  Object.entries(cost).map(([r, n]) => (
-                    <span
-                      key={r}
-                      className="cost"
-                      data-missing={stock[r as keyof Stock] < (n ?? 0)}
-                    >
-                      <Entity kind={r} /> {n}
-                    </span>
-                  ))
+                  <Cost cost={cost} stock={stock} />
                 ) : (
                   <span className="muted" title="Améliorez ce bâtiment au village principal">
                     Plafond atteint
@@ -985,21 +1054,16 @@ function Barracks({
                 </span>
               ) : (
                 <>
-                  <div className="costs">
-                    {Object.entries(cost).map(([r, n]) => (
-                      <span
-                        key={r}
-                        className="cost"
-                        data-missing={stock[r as keyof Stock] < (n ?? 0)}
-                      >
-                        <Entity kind={r} /> {n}
-                      </span>
-                    ))}
-                    {item && (
-                      <span className="cost" data-missing={lacksItems}>
-                        <Entity kind={item} /> {count}
-                      </span>
-                    )}
+                  <div className="cost-block">
+                    <Cost
+                      cost={{ ...cost, ...(item ? { [item]: count } : {}) }}
+                      stock={{ ...stock, ...(item ? { [item]: owned } : {}) }}
+                    />
+                    <Affordability
+                      cost={{ ...cost, ...(item ? { [item]: count } : {}) }}
+                      stock={{ ...stock, ...(item ? { [item]: owned } : {}) }}
+                      rates={view.ratesPerMinute}
+                    />
                   </div>
                   <div className="row">
                     <input
@@ -1105,7 +1169,7 @@ function ArmyPicker({
   if (available.length === 0) {
     return (
       <p className="muted">
-        Aucune unité disponible. Entraînez-en à la <Link href="/village">caserne</Link>.
+        Aucune unité disponible. Entraînez-en à la <Link href="/village#caserne">caserne</Link>.
       </p>
     )
   }
@@ -1143,8 +1207,8 @@ const capped = (units: Army, army: Army) =>
  * administrateur peut y tirer une nouvelle carte.
  */
 export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin?: boolean }) {
-  const [view, setView] = useState<VillageView | null | undefined>(undefined)
-  const [now, setNow] = useState(() => Date.now())
+  const { view, setView, refresh, status } = useVillage()
+  const now = useNow(250)
   const [error, setError] = useState<string | null>(null)
   const [selected, setSelected] = useState<string | null>(null)
   const [units, setUnits] = useState<Army>(NO_UNITS)
@@ -1152,20 +1216,6 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
   const [colonyName, setColonyName] = useState('')
   const { map, refresh: refreshMap } = useWorldMap()
   const { territory, refresh: refreshTerritory } = useTerritory()
-
-  const refresh = useCallback(async () => {
-    const res = await client.village.$get()
-    if (res.ok) setView((await res.json()).view)
-  }, [])
-  useEffect(() => {
-    refresh()
-  }, [refresh])
-  const status = useChannel(villageChannel(userId), refresh)
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 250)
-    return () => clearInterval(timer)
-  }, [])
-  useCampaignRefresh(view, now, refresh)
 
   // Une expédition arrivée change la carte des terres : elle est relue avec le village.
   const arrived = (view?.expeditions ?? []).filter((e) => now >= e.arrivesAt).length
@@ -1528,16 +1578,9 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
             </p>
             {colonyCost ? (
               <>
-                <div className="costs">
-                  {Object.entries(colonyCost).map(([r, n]) => (
-                    <span
-                      key={r}
-                      className="cost"
-                      data-missing={!!stock && stock[r as keyof Stock] < (n ?? 0)}
-                    >
-                      <Entity kind={r} /> {n}
-                    </span>
-                  ))}
+                <div className="cost-block">
+                  <Cost cost={colonyCost} stock={stock} />
+                  <Affordability cost={colonyCost} stock={stock} rates={view?.ratesPerMinute} />
                 </div>
                 <div className="row">
                   <input
@@ -1638,8 +1681,8 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
                   </p>
                   {headcount(army) === 0 && (
                     <p className="muted">
-                      Entraînez des unités à la <Link href="/village">caserne</Link> de votre
-                      village.
+                      Entraînez des unités à la <Link href="/village#caserne">caserne</Link> de
+                      votre village.
                     </p>
                   )}
                 </>

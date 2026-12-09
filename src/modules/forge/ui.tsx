@@ -3,8 +3,10 @@ import { hc } from 'hono/client'
 import Link from 'next/link'
 import { useCallback, useEffect, useState } from 'react'
 import { useChannel } from '@/platform/realtime/use-channel'
+import { Affordability, affordable, Cost } from '@/ui/cost'
 import { Entity } from '@/ui/entity'
 import { AnimatedNumber, AnimatePresence, motion, Reveal, rise, SPRING, stagger } from '@/ui/motion'
+import { useResources } from '@/ui/resources'
 import { type ForgeJob, ForgeScene } from '@/ui/scene'
 import { look } from '@/ui/theme'
 import type { ForgeApi } from './api'
@@ -116,6 +118,7 @@ export function ForgeScreen({ userId }: { userId: string }) {
   // les échéances, fixées par le serveur, sont comparées à l'heure du serveur.
   const [offset, setOffset] = useState(0)
   const [tick, setTick] = useState(() => Date.now())
+  const { stock, rates } = useResources()
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null)
   const now = tick + offset
 
@@ -258,7 +261,7 @@ export function ForgeScreen({ userId }: { userId: string }) {
       {title}
       {scene}
 
-      <section aria-label="Recettes">
+      <section className="panel" aria-label="Recettes">
         <h2>Recettes</h2>
         <motion.div className="recipes" variants={stagger} initial="hidden" animate="show">
           {RECIPES.map((recipe) => (
@@ -277,18 +280,16 @@ export function ForgeScreen({ userId }: { userId: string }) {
                   <span className="muted">{remaining(RECIPE_CATALOG[recipe].durationMs)}</span>
                 </div>
               </header>
-              <div className="costs">
-                {Object.entries(RECIPE_CATALOG[recipe].cost).map(([resource, amount]) => (
-                  <span key={resource} className="cost">
-                    {amount} <Entity kind={resource} />
-                  </span>
-                ))}
+              <div className="cost-block">
+                <Cost cost={RECIPE_CATALOG[recipe].cost} stock={stock} />
+                <Affordability cost={RECIPE_CATALOG[recipe].cost} stock={stock} rates={rates} />
               </div>
               <motion.button
                 type="button"
-                disabled={full}
+                disabled={
+                  full || (stock !== null && !affordable(RECIPE_CATALOG[recipe].cost, stock))
+                }
                 onClick={() => forge(recipe)}
-                whileHover={full ? undefined : { y: -2 }}
                 whileTap={full ? undefined : { scale: 0.95 }}
               >
                 {full ? 'Atelier complet' : 'Forger'}
@@ -312,75 +313,80 @@ export function ForgeScreen({ userId }: { userId: string }) {
         )}
       </AnimatePresence>
 
-      <section className="panel" aria-label="Fabrications en cours">
-        <h2>En cours</h2>
-        {active.length === 0 && <p className="muted">Aucune fabrication en cours.</p>}
-        <ul className="offers">
-          <AnimatePresence initial={false}>
-            {active.map((order) => {
-              const duration = RECIPE_CATALOG[order.recipe].durationMs
-              const progress =
-                order.status === 'forging' && order.readyAt !== null
-                  ? progressOf(order.readyAt - now, duration)
-                  : 0
-              return (
-                <motion.li
-                  key={order.orderId}
+      <div className="duo">
+        <section className="panel" aria-label="Fabrications en cours">
+          <h2>En cours</h2>
+          {active.length === 0 && <p className="muted">Aucune fabrication en cours.</p>}
+          <ul className="offers">
+            <AnimatePresence initial={false}>
+              {active.map((order) => {
+                const duration = RECIPE_CATALOG[order.recipe].durationMs
+                const progress =
+                  order.status === 'forging' && order.readyAt !== null
+                    ? progressOf(order.readyAt - now, duration)
+                    : 0
+                return (
+                  <motion.li
+                    key={order.orderId}
+                    layout
+                    initial={{ opacity: 0, x: -12 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: 12 }}
+                    transition={SPRING}
+                    className="job"
+                  >
+                    <Entity kind={order.recipe} showLabel />
+                    <span className="muted">
+                      {order.status === 'forging' && order.readyAt !== null
+                        ? `Prêt dans ${remaining(order.readyAt - now)}`
+                        : ORDER_STATUS[order.status]}
+                    </span>
+                    {order.status === 'forging' && (
+                      <button type="button" onClick={() => cancel(order.orderId)}>
+                        Annuler
+                      </button>
+                    )}
+                    <span className="progress" data-status={order.status}>
+                      <motion.span
+                        animate={{ scaleX: order.status === 'paying' ? 1 : progress }}
+                        transition={{ duration: 1, ease: 'linear' }}
+                      />
+                    </span>
+                  </motion.li>
+                )
+              })}
+            </AnimatePresence>
+          </ul>
+        </section>
+
+        <section className="panel" aria-label="Inventaire">
+          <h2>Inventaire</h2>
+          <div className="costs">
+            <AnimatePresence initial={false}>
+              {owned.map((recipe) => (
+                <motion.span
+                  key={recipe}
+                  className="cost"
                   layout
-                  initial={{ opacity: 0, x: -12 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  exit={{ opacity: 0, x: 12 }}
+                  initial={{ scale: 0.6, opacity: 0 }}
+                  animate={{ scale: 1, opacity: 1 }}
                   transition={SPRING}
-                  className="job"
                 >
-                  <Entity kind={order.recipe} showLabel />
-                  <span className="muted">
-                    {order.status === 'forging' && order.readyAt !== null
-                      ? `Prêt dans ${remaining(order.readyAt - now)}`
-                      : ORDER_STATUS[order.status]}
-                  </span>
-                  {order.status === 'forging' && (
-                    <button type="button" onClick={() => cancel(order.orderId)}>
-                      Annuler
-                    </button>
-                  )}
-                  <span className="progress" data-status={order.status}>
-                    <motion.span
-                      animate={{ scaleX: order.status === 'paying' ? 1 : progress }}
-                      transition={{ duration: 1, ease: 'linear' }}
-                    />
-                  </span>
-                </motion.li>
-              )
-            })}
-          </AnimatePresence>
-        </ul>
-      </section>
+                  <Entity kind={recipe} showLabel /> ×{' '}
+                  <AnimatedNumber value={view.inventory[recipe]} />
+                </motion.span>
+              ))}
+            </AnimatePresence>
+            {owned.length === 0 && <span className="muted">Aucun objet forgé.</span>}
+          </div>
+        </section>
+      </div>
 
-      <section className="panel" aria-label="Inventaire">
-        <h2>Inventaire</h2>
-        <div className="costs">
-          <AnimatePresence initial={false}>
-            {owned.map((recipe) => (
-              <motion.span
-                key={recipe}
-                className="cost"
-                layout
-                initial={{ scale: 0.6, opacity: 0 }}
-                animate={{ scale: 1, opacity: 1 }}
-                transition={SPRING}
-              >
-                <Entity kind={recipe} showLabel /> ×{' '}
-                <AnimatedNumber value={view.inventory[recipe]} />
-              </motion.span>
-            ))}
-          </AnimatePresence>
-          {owned.length === 0 && <span className="muted">Aucun objet forgé.</span>}
-        </div>
-      </section>
-
-      <section className="panel" aria-label="Historique">
-        <h2>Historique</h2>
+      <details className="panel fold">
+        <summary>
+          <h2>Historique</h2>
+          <span className="badge">{done.length}</span>
+        </summary>
         {done.length === 0 && <p className="muted">Aucune commande terminée.</p>}
         <ul className="offers">
           <AnimatePresence initial={false}>
@@ -410,7 +416,7 @@ export function ForgeScreen({ userId }: { userId: string }) {
             ))}
           </AnimatePresence>
         </ul>
-      </section>
+      </details>
     </>
   )
 }
