@@ -251,6 +251,12 @@ export const SAPPERS_PER_WALL_LEVEL = 10
 
 /** Conquête d'un bourg : sa garnison défend avec une force multipliée d'autant. */
 export const CONQUEST_DEFENSE_FACTOR = 2
+
+/**
+ * Conquête d'un village principal : toute l'armée du défenseur le défend, et les défenses du
+ * village (milice et rempart) comptent d'autant de fois.
+ */
+export const VILLAGE_CONQUEST_FORTIFICATION = 10
 export const SAPPER_MAX_WALL_SHARE = 0.5
 
 /** Nombre maximal d'unités entraînées par une même commande. */

@@ -802,12 +802,15 @@ export function createTerritoryService(
         .flatMap(([site, unification]) => [site, ...unification.tiles]),
     )
     // La case du bourg passe toujours au vainqueur, même au cœur du territoire du village.
-    const lands = [
-      request.site,
-      ...(sites[request.site]?.tiles ?? []).filter(
-        (tileId) => tileId !== request.site && !others.has(tileId),
-      ),
-    ]
+    // Un village principal conquis livre toutes les terres de son joueur.
+    const lands = request.village
+      ? [request.site, ...(await landsOf(request.from)).filter((tileId) => tileId !== request.site)]
+      : [
+          request.site,
+          ...(sites[request.site]?.tiles ?? []).filter(
+            (tileId) => tileId !== request.site && !others.has(tileId),
+          ),
+        ]
     // Le vainqueur d'abord : tant que le vaincu garde le bourg, ses terres restent connues.
     await withOptimisticRetry(async () => {
       const { state, version } = await deps.nobility.load(request.to)
@@ -859,6 +862,15 @@ export function createTerritoryService(
       if (!decision.ok || decision.events.length === 0) return
       await deps.nobility.save(request.from, version, decision.events, [])
     })
+  }
+
+  /** Cases tenues par un joueur, lues dans le journal : à jour, sans attendre la projection. */
+  async function landsOf(playerId: string) {
+    const lands: string[] = []
+    for (const tileId of await repo.heldTiles()) {
+      if ((await repo.load(tileId)).state.owner?.id === playerId) lands.push(tileId)
+    }
+    return lands
   }
 
   /** Terre d'un bourg conquis : elle passe au vainqueur, si le vaincu la tient encore. */

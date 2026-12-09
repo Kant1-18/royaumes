@@ -52,6 +52,7 @@ export const mapProjection: Projection = {
     'ColonyFounded',
     'VillageRelocated',
     'VillageJoined',
+    'VillageConquered',
     'SiteUnified',
     'ColonyLost',
     'ColonyConquered',
@@ -82,6 +83,21 @@ export const mapProjection: Projection = {
           )
           .where(sql`${villages.playerId} = ${playerId}`)
         await tx.delete(colonies).where(sql`${colonies.playerId} = ${playerId}`)
+        return
+      }
+      case 'VillageConquered': {
+        // Village conquis : il quitte la carte (sa case devient un bourg du vainqueur), et perd
+        // le titre de son territoire unifié.
+        const { unified } = event.data as { unified?: boolean }
+        await tx
+          .update(villages)
+          .set({
+            x: null,
+            y: null,
+            placed: false,
+            ...(unified ? { rank: sql`greatest(${villages.rank} - 1, 0)` } : {}),
+          })
+          .where(sql`${villages.playerId} = ${playerId}`)
         return
       }
       case 'VillageJoined': {

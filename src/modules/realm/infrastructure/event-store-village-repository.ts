@@ -3,7 +3,7 @@ import type { VillageRepository } from '../application/village-repository'
 import { VILLAGE_CHANNEL_PREFIX, villageChannel } from '../contracts'
 import { evolve, replay, type VillageEvent, type VillageState } from '../domain/village'
 import { coordinatesOf } from '../domain/war'
-import type { Hex } from '../domain/world'
+import { type Hex, hexOf } from '../domain/world'
 
 /** Nom du flux qui contient les événements du village d'un joueur : celui de son canal. */
 const villageStream = villageChannel
@@ -66,16 +66,44 @@ export function createEventStoreVillageRepository(store: EventStore): VillageRep
     async homes() {
       const events = await store.readAll({
         streamPrefix: VILLAGE_CHANNEL_PREFIX,
-        types: ['VillageFounded', 'VillageRelocated', 'VillageJoined'],
+        types: [
+          'VillageFounded',
+          'VillageRelocated',
+          'VillageJoined',
+          'VillageConquered',
+          'ColonyFounded',
+          'ColonyConquered',
+          'ColonyLost',
+        ],
       })
       const homes = new Map<string, Hex>()
+      // Colonies et bourgs occupent eux aussi leur case : un village ne s'y élève pas.
+      const colonies = new Map<string, { playerId: string; hex: Hex }>()
       for (const e of events) {
+        const data = e.data as { tileId?: string; site?: string }
+        const owner = e.stream.slice(VILLAGE_CHANNEL_PREFIX.length)
+        if (e.type === 'ColonyFounded' || e.type === 'ColonyConquered') {
+          const hex = data.tileId ? hexOf(data.tileId) : null
+          if (hex) colonies.set(data.tileId as string, { playerId: owner, hex })
+          continue
+        }
+        if (e.type === 'ColonyLost') {
+          if (colonies.get(data.site ?? '')?.playerId === owner) colonies.delete(data.site ?? '')
+          continue
+        }
+        if (e.type === 'VillageRelocated') {
+          for (const [tileId, colony] of colonies) {
+            if (colony.playerId === owner) colonies.delete(tileId)
+          }
+        }
         const playerId = e.stream.slice(VILLAGE_CHANNEL_PREFIX.length)
         const home = (e.data as { home?: Hex }).home
-        if (e.type === 'VillageRelocated' && !home) homes.delete(playerId)
-        else homes.set(playerId, home ?? coordinatesOf(playerId))
+        // Un village conquis quitte sa case, devenue le bourg du vainqueur.
+        if (e.type === 'VillageConquered' || (e.type === 'VillageRelocated' && !home)) {
+          homes.delete(playerId)
+        } else homes.set(playerId, home ?? coordinatesOf(playerId))
       }
-      return [...homes.values()]
+      return [...homes.values(), ...[...colonies.values()].map((colony) => colony.hex)]
     },
 
     async players() {

@@ -86,6 +86,7 @@ import {
   UNIT_CATALOG,
   UNITS,
   type Unit,
+  VILLAGE_CONQUEST_FORTIFICATION,
   type VillageStyle,
   type VillageView,
   villageChannel,
@@ -2249,6 +2250,35 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
         >
           <Icon name="swords" /> Piller ce village
         </motion.button>
+        <p className="muted">
+          <b>Conquérir</b> : toute l'armée du seigneur défend, derrière une milice et un rempart qui
+          comptent {VILLAGE_CONQUEST_FORTIFICATION} fois ; rien n'est pillé. Vainqueur, vous prenez
+          toutes ses terres, son village devient votre bourg, gardé par vos survivants, et son armée
+          est anéantie. Il garde ses bâtiments et ses ressources, et replace son village ailleurs.
+        </p>
+        <motion.button
+          type="button"
+          className="attack"
+          disabled={sent === 0 || !route || drawing}
+          whileTap={sent > 0 ? { scale: 0.95 } : undefined}
+          onClick={() => {
+            const sure = window.confirm(
+              `Lancer la conquête de ${target.name} ? Rien ne sera pillé : seule la victoire ` +
+                'compte, et vos survivants resteront en garnison dans le village conquis.',
+            )
+            if (sure) {
+              launch(
+                target.playerId,
+                army,
+                route?.drawn ? route.path.map(tileIdOf) : undefined,
+                undefined,
+                true,
+              )
+            }
+          }}
+        >
+          <Icon name="crown" /> Conquérir ce village
+        </motion.button>
       </>
     )
   }
@@ -2825,15 +2855,31 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
           {unplaced && (
             <div className="join-overlay">
               <div className="join-card panel">
-                <span className="eyebrow">Nouvelle carte</span>
-                <h2>
-                  <Icon name="map" /> Une nouvelle partie commence
-                </h2>
-                <p className="muted">
-                  Votre village, ses bâtiments, ses ressources et son armée vous attendent.
-                  Rejoignez la partie : il sera placé sur un emplacement libre, à l'écart des autres
-                  seigneurs.
-                </p>
+                {view.ousted ? (
+                  <>
+                    <span className="eyebrow">Village conquis</span>
+                    <h2>
+                      <Icon name="flame" /> Votre village est tombé
+                    </h2>
+                    <p className="muted">
+                      Un seigneur rival a pris votre village et vos terres, et votre armée a péri.
+                      Vos bâtiments, vos ressources et vos colonies vous restent : relevez votre
+                      village sur un emplacement libre de la carte, à l'écart des autres seigneurs.
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <span className="eyebrow">Nouvelle carte</span>
+                    <h2>
+                      <Icon name="map" /> Une nouvelle partie commence
+                    </h2>
+                    <p className="muted">
+                      Votre village, ses bâtiments, ses ressources et son armée vous attendent.
+                      Rejoignez la partie : il sera placé sur un emplacement libre, à l'écart des
+                      autres seigneurs.
+                    </p>
+                  </>
+                )}
                 <motion.button
                   type="button"
                   className="join-button"
@@ -2940,7 +2986,9 @@ function Report({ report, seed }: { report: RaidReport; seed: number }) {
     ? tileTitle(report, won, seed)
     : report.role === 'attack'
       ? `${won ? 'Victoire' : 'Défaite'} contre ${report.opponentName}`
-      : `${won ? 'Attaque repoussée' : 'Village pillé'} par ${report.opponentName}`
+      : report.conquest
+        ? `${won ? 'Conquête repoussée' : 'Village conquis'} par ${report.opponentName}`
+        : `${won ? 'Attaque repoussée' : 'Village pillé'} par ${report.opponentName}`
   const lost = UNITS.filter((u) => report.losses[u] > 0)
   const killed = UNITS.filter((u) => report.enemyLosses[u] > 0)
   const loot = Object.entries(report.loot).filter(([, n]) => (n ?? 0) > 0)

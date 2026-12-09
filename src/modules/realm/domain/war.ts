@@ -149,11 +149,21 @@ export function fight(
   defenders: Army,
   wall: number,
   stock: Stock,
-  /** defenseFactor multiplie la défense ; sans pillage (plunder faux), rien n'est emporté. */
-  { defenseFactor = 1, plunder = true }: { defenseFactor?: number; plunder?: boolean } = {},
+  /**
+   * defenseFactor multiplie la défense ; fortify multiplie les seules défenses du village
+   * (milice et rempart) ; sans pillage (plunder faux), rien n'est emporté.
+   */
+  {
+    defenseFactor = 1,
+    fortify = 1,
+    plunder = true,
+  }: { defenseFactor?: number; fortify?: number; plunder?: boolean } = {},
 ): BattleOutcome {
   const attack = attackOf(attackers)
-  const defense = defenseOf(defenders, effectiveWall(attackers, wall)) * defenseFactor
+  const standing = effectiveWall(attackers, wall)
+  const defense =
+    (defenseOf(defenders, standing) + (fortify - 1) * (MILITIA_DEFENSE + WALL_DEFENSE * standing)) *
+    defenseFactor
   const victory = attack > defense
   const ratio = victory ? defense / attack : attack / defense
   // Le vaincu perd toutes ses unités ; le vainqueur une part d'autant plus grande que la

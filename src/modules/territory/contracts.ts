@@ -118,6 +118,8 @@ export const Conquest = z.object({
   from: z.string().min(1),
   to: z.string().min(1),
   toName: z.string(),
+  /** Village principal conquis : toutes les terres du vaincu passent au vainqueur. */
+  village: z.boolean().optional(),
 })
 export type Conquest = z.infer<typeof Conquest>
 

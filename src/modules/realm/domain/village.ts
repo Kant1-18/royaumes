@@ -40,6 +40,7 @@ import {
   UNIT_CATALOG,
   UNITS,
   type Unit,
+  VILLAGE_CONQUEST_FORTIFICATION,
   type VillageStyle,
 } from './catalog'
 import {
@@ -90,6 +91,10 @@ export interface VillageState {
    * choisit de rejoindre la partie, et son village reçoit alors une case.
    */
   unplaced?: true
+  /** Village tombé aux mains d'un autre joueur : son joueur le replace en rejoignant la carte. */
+  ousted?: true
+  /** Territoire du village principal unifié : son titre se perd avec le village conquis. */
+  villageUnified?: true
   /**
    * Carte sur laquelle se trouve le village : son numéro (0 pour la carte d'origine) et sa
    * graine, dont découle le terrain de chaque case. Une nouvelle carte remet le compte à zéro.
@@ -281,6 +286,8 @@ export interface RaidReport {
   tileId?: string
   /** Installation d'un colon : colonie fondée (victoire), ou colon refoulé (défaite). */
   settle?: true
+  /** Tentative de conquête du village principal, en défense. */
+  conquest?: true
 }
 
 /** Issue d'un mouvement de ressources. */
@@ -341,6 +348,15 @@ export type VillageEvent =
     }
   /** Le joueur rejoint la partie en cours : son village reçoit une case de la carte. */
   | { type: 'VillageJoined'; data: { home: Hex; at: number } }
+  /**
+   * Village principal conquis : il devient un bourg du vainqueur, ses terres passent à celui-ci,
+   * et le vaincu, qui garde bâtiments et ressources, devra replacer son village.
+   */
+  | {
+      type: 'VillageConquered'
+      /** unified : le titre du territoire unifié du village se perd avec lui. */
+      data: { raidId: string; site: string; to: string; unified?: true; at: number }
+    }
   | {
       type: 'BuildingUpgraded'
       data: { building: Building; toLevel: number; cost: Partial<Stock>; at: number }
@@ -720,8 +736,13 @@ export type RaidCommand =
       units: Partial<Army>
       /** Bourg attaqué, par sa case ; absent pour le village principal. */
       site?: string
-      /** Conquête du bourg : seule sa garnison le défend. */
+      /**
+       * Conquête : d'un bourg, que seule sa garnison défend ; ou, sans site, du village
+       * principal, défendu par toute l'armée et des défenses décuplées.
+       */
       conquest?: boolean
+      /** Case du village principal, lue par le service : celle que prend le conquérant. */
+      homeTile?: string
     }
   | {
       type: 'ReturnRaid'
@@ -1038,6 +1059,7 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
         ...state,
         territory,
         colonies,
+        ...(data.kind === 'village' ? { villageUnified: true as const } : {}),
         rank: Math.max(state.rank ?? 0, data.rank),
         settled: { ...state.settled, [data.unificationId]: true },
       }
@@ -1145,7 +1167,7 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
         // Un colon en route rentre lui aussi : le coût de sa colonie est rendu.
         if (expedition.settle) stock = addTo(stock, expedition.settle.cost, 1)
       }
-      const { unplaced: _unplaced, ...rest } = current
+      const { unplaced: _unplaced, ousted: _ousted, villageUnified: _unified, ...rest } = current
       return {
         ...rest,
         world: event.data.world,
@@ -1163,8 +1185,22 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
     }
 
     case 'VillageJoined': {
-      const { unplaced: _unplaced, ...rest } = state
+      const { unplaced: _unplaced, ousted: _ousted, ...rest } = state
       return { ...rest, home: event.data.home }
+    }
+
+    case 'VillageConquered': {
+      // La production des terres est acquise jusqu'à la chute ; elles passent au vainqueur.
+      const current = accrue(state, event.data.at)
+      const { villageUnified, ...rest } = current
+      return {
+        ...rest,
+        home: null,
+        unplaced: true,
+        ousted: true,
+        territory: {},
+        rank: Math.max(0, (current.rank ?? 0) - (villageUnified ? 1 : 0)),
+      }
     }
 
     case 'TileUpdated': {
@@ -1319,7 +1355,7 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
       const { data } = event
       // Une conquête n'atteint que la garnison du bourg : l'armée du village est épargnée.
       const colonies = { ...current.colonies }
-      if (data.conquest) {
+      if (data.conquest && data.site) {
         for (const colony of Object.values(colonies)) {
           if (colony.tileId !== data.site) continue
           const left = addUnits({ ...NO_ARMY, ...(colony.garrison ?? {}) }, data.defenderLosses, -1)
@@ -1329,7 +1365,10 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
       return {
         ...current,
         colonies,
-        army: data.conquest ? current.army : addUnits(current.army, data.defenderLosses, -1),
+        army:
+          data.conquest && data.site
+            ? current.army
+            : addUnits(current.army, data.defenderLosses, -1),
         stock: addTo(current.stock, data.loot, -1),
         raids: { ...current.raids, [data.raidId]: true },
         reports: withReport(current.reports, {
@@ -1342,6 +1381,7 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
           enemyLosses: data.attackerLosses,
           loot: data.loot,
           at: data.at,
+          ...(data.conquest && !data.site ? { conquest: true as const } : {}),
         }),
       }
     }
@@ -2140,9 +2180,6 @@ export function decide(state: VillageState, command: VillageCommand, now: number
         return { ok: false, error: { code: 'CANNOT_ATTACK_SELF' } }
       }
       if (command.targetName === null) return { ok: false, error: { code: 'TARGET_NOT_FOUND' } }
-      if (command.conquest && !command.site) {
-        return { ok: false, error: { code: 'TARGET_NOT_FOUND' } }
-      }
       const units = Object.fromEntries(
         Object.entries(command.units).filter(([, count]) => (count ?? 0) > 0),
       ) as Partial<Army>
@@ -2184,7 +2221,7 @@ export function decide(state: VillageState, command: VillageCommand, now: number
               stepMs,
               ...(from ? { from } : {}),
               ...(command.site ? { site: command.site } : {}),
-              ...(command.conquest && command.site ? { conquest: true as const } : {}),
+              ...(command.conquest ? { conquest: true as const } : {}),
             },
           },
         ],
@@ -2197,6 +2234,45 @@ export function decide(state: VillageState, command: VillageCommand, now: number
       if (command.raidId in state.raids) return { ok: true, events: [] }
       if (!state.founded) return { ok: false, error: { code: 'NOT_FOUNDED' } }
       const current = accrue(state, now)
+      const battle0 = {
+        raidId: command.raidId,
+        attackerId: command.attackerId,
+        attackerName: command.attackerName,
+        attackers: command.units,
+      }
+      // Un village qui n'est plus sur la carte (conquis entre-temps) n'oppose rien, et n'a rien
+      // à piller.
+      if (state.unplaced && !command.site) {
+        const none = { victory: true, attackerLosses: NO_ARMY, defenderLosses: NO_ARMY, loot: {} }
+        return {
+          ok: true,
+          events: [{ type: 'RaidDefended', data: { ...battle0, ...none, at: now } }],
+        }
+      }
+      // Conquête du village principal : toute l'armée le défend, derrière des défenses (milice
+      // et rempart) décuplées ; rien n'est pillé. Vainqueur, l'attaquant en fait son bourg.
+      if (command.conquest && !command.site) {
+        const outcome = fight(command.units, current.army, state.levels.wall, current.stock, {
+          fortify: VILLAGE_CONQUEST_FORTIFICATION,
+          plunder: false,
+        })
+        const events: VillageEvent[] = [
+          { type: 'RaidDefended', data: { ...battle0, ...outcome, conquest: true, at: now } },
+        ]
+        if (outcome.victory && command.homeTile) {
+          events.push({
+            type: 'VillageConquered',
+            data: {
+              raidId: command.raidId,
+              site: command.homeTile,
+              to: command.attackerId,
+              ...(state.villageUnified ? { unified: true as const } : {}),
+              at: now,
+            },
+          })
+        }
+        return { ok: true, events }
+      }
       // Un bourg se défend derrière son propre rempart, avec l'armée du joueur.
       const borough = command.site
         ? Object.values(state.colonies).find((c) => c.tileId === command.site && c.borough)
@@ -2296,6 +2372,8 @@ export interface VillageView {
   home: Hex | null
   /** Vrai tant que le joueur n'a pas rejoint la carte courante : son village n'y est pas. */
   unplaced: boolean
+  /** Village conquis par un autre joueur : à replacer en rejoignant la carte. */
+  ousted: boolean
   name: string
   stock: Stock
   levels: Levels
@@ -2393,6 +2471,7 @@ export function toView(state: VillageState, now: number): VillageView {
     name: current.name,
     home: current.home,
     unplaced: current.unplaced === true,
+    ousted: current.ousted === true,
     world: current.world,
     seed: current.seed,
     stock: current.stock,

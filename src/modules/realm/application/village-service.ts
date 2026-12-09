@@ -208,6 +208,7 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
           units: request.units,
           ...(request.site ? { site: request.site } : {}),
           ...(request.conquest ? { conquest: true } : {}),
+          homeTile: tileIdOf(homeOf(state, request.defenderId)),
         },
         clock(),
       )
@@ -217,14 +218,21 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
       const messages: NewMessage[] = []
       // Bourg conquis : il passe à l'attaquant, avec ses terres et son titre.
       const lost = decision.events.find((event) => event.type === 'ColonyLost')
-      const colony = lost?.type === 'ColonyLost' ? state.colonies[lost.data.colonyId] : undefined
-      if (lost?.type === 'ColonyLost') {
+      const borough = lost?.type === 'ColonyLost' ? state.colonies[lost.data.colonyId] : undefined
+      // Village principal conquis : il devient un bourg du vainqueur, qui en prend le nom.
+      const fallen = decision.events.find((event) => event.type === 'VillageConquered')
+      const colony =
+        fallen?.type === 'VillageConquered'
+          ? { tileId: fallen.data.site, name: state.name }
+          : borough
+      if (lost?.type === 'ColonyLost' || fallen?.type === 'VillageConquered') {
         const conquest: Conquest = {
           conquestId: request.raidId,
-          site: lost.data.site,
+          site: colony?.tileId as string,
           from: request.defenderId,
           to: request.attackerId,
           toName: request.attackerName,
+          ...(fallen ? { village: true } : {}),
         }
         messages.push({ topic: TERRITORY_TOPICS.conquest, payload: conquest })
       }

@@ -46,6 +46,7 @@ export const rankingProjection: Projection = {
     'BuildingUpgraded',
     'SiteUnified',
     'ColonyLost',
+    'VillageConquered',
     'VillageRelocated',
     'RaidReturned',
   ],
@@ -73,6 +74,11 @@ export const rankingProjection: Projection = {
         return
       }
       case 'ColonyLost':
+        await upsert(tx, playerId, {}, { nobility: sql`greatest(${players.nobility} - 1, 0)` })
+        return
+      // Village conquis : le titre de son territoire unifié se perd avec lui.
+      case 'VillageConquered':
+        if (!(event.data as { unified?: boolean }).unified) return
         await upsert(tx, playerId, {}, { nobility: sql`greatest(${players.nobility} - 1, 0)` })
         return
       // Nouvelle carte : les titres de la précédente sont effacés.
