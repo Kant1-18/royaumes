@@ -454,6 +454,8 @@ export type VillageEvent =
         /** Colonie fondée par un colon : l'expédition qu'il menait, et sa garnison. */
         expeditionId?: string
         garrison?: Partial<Army>
+        /** Colon pris à l'armée du village, pour une colonie fondée sur une terre déjà tenue. */
+        settler?: true
       }
     }
   /** Le colon n'a pas pu s'installer : le coût de la colonie est rendu, ses troupes rentrent. */
@@ -1049,6 +1051,7 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
           ? { reports: withReport(current.reports, settleReport(expeditionId, tileId, true, at)) }
           : {}),
         stock: addTo(current.stock, event.data.cost, -1),
+        army: event.data.settler ? addUnits(current.army, { settler: 1 }, -1) : current.army,
         expeditions,
         ...(expeditionId
           ? { settled: { ...current.settled, [`${expeditionId}:settle`]: true as const } }
@@ -1822,6 +1825,8 @@ export function decide(state: VillageState, command: VillageCommand, now: number
         return { ok: false, error: { code: 'TILE_NOT_HELD' } }
       }
       const current = accrue(state, now)
+      // Toute colonie se fonde avec un colon : sur une terre déjà tenue, il s'y installe aussitôt.
+      if ((current.army.settler ?? 0) < 1) return { ok: false, error: { code: 'SETTLER_REQUIRED' } }
       const base = colonyCost(plannedColonies(state))
       const cost = command.withGold ? topUpWithGold(current.stock, base).cost : base
       const missing = missingFor(current.stock, cost)
@@ -1834,7 +1839,7 @@ export function decide(state: VillageState, command: VillageCommand, now: number
         events: [
           {
             type: 'ColonyFounded',
-            data: { colonyId, name: command.name.trim(), tileId, cost, at: now },
+            data: { colonyId, name: command.name.trim(), tileId, cost, settler: true, at: now },
           },
         ],
       }
