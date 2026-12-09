@@ -100,3 +100,12 @@ export function returnDelay(march: March, now: number) {
   const total = march.stepMs * march.path.length
   return Math.min(total, Math.max(1_000, now - march.startedAt))
 }
+
+/**
+ * Délai avant le pas de rang donné : son échéance est le départ plus autant de pas que son
+ * rang, quel que soit l'instant où le pas précédent a été traité. Une marche en retard
+ * rattrape ainsi tous ses pas échus d'un coup.
+ */
+export function stepDelay(march: March, index: number, now: number) {
+  return Math.max(0, march.startedAt + (index + 1) * march.stepMs - now)
+}

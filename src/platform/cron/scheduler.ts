@@ -51,3 +51,41 @@ export function scheduleDailyTasks({
   }
   plan()
 }
+
+export interface PulseSchedule {
+  /** Adresse de la route du battement, par exemple http://127.0.0.1:3000/api/cron/pulse. */
+  url: string
+  secret: string
+  /** Intervalle entre la fin d'un battement et le début du suivant (2 s par défaut). */
+  everyMs?: number
+  /** Pour les tests : minuterie, requête HTTP et journal. */
+  setTimer?: (run: () => void, ms: number) => unknown
+  fetcher?: typeof fetch
+  log?: (message: string) => void
+}
+
+/**
+ * Battement régulier : le processus appelle sa route /api/cron/pulse, qui distribue la boîte
+ * d'envoi. Les marches avancent ainsi case par case en temps réel. Un battement ne commence
+ * qu'à la fin du précédent : ils ne se chevauchent jamais. Seuls les échecs sont journalisés.
+ */
+export function schedulePulse({
+  url,
+  secret,
+  everyMs = 2_000,
+  setTimer = (run, ms) => setTimeout(run, ms).unref(),
+  fetcher = fetch,
+  log = console.log,
+}: PulseSchedule): void {
+  const run = async () => {
+    try {
+      const response = await fetcher(url, { headers: { authorization: `Bearer ${secret}` } })
+      if (!response.ok) log(`Battement : ${response.status}`)
+      else await response.body?.cancel()
+    } catch (error) {
+      log(`Battement en échec : ${error instanceof Error ? error.message : error}`)
+    }
+    setTimer(() => void run(), everyMs)
+  }
+  setTimer(() => void run(), everyMs)
+}

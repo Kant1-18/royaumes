@@ -38,4 +38,16 @@ describe('Tâches planifiées', () => {
     expect(reports.broken).toEqual({ ok: false, error: 'base indisponible' })
     expect(ran).toBe(true)
   })
+
+  it('bat sur /pulse avec le secret seulement, sans lancer les tâches quotidiennes', async () => {
+    let daily = 0
+    let pulses = 0
+    const api = createCronApi({ daily: async () => daily++ }, 'secret', async () => ({
+      delivered: ++pulses,
+    }))
+    expect((await api.request('/pulse')).status).toBe(401)
+    const res = await api.request('/pulse', { headers: { authorization: 'Bearer secret' } })
+    expect(await res.json()).toEqual({ ok: true, result: { delivered: 1 } })
+    expect(daily).toBe(0)
+  })
 })

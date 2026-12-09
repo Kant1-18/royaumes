@@ -205,6 +205,8 @@ export function createApi({
         ...(remoteRealm ? { realm: remoteRealm.dailyTask } : {}),
       },
       cronSecret,
+      // Battement : distribution des messages arrivés à échéance (pas des marches, batailles).
+      () => dispatcher.dispatch(),
     ),
   )
 

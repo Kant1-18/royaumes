@@ -24,7 +24,7 @@ import {
   type TileDetail,
   type WorldReset,
 } from '../contracts'
-import { type March, returnDelay, stepOutcome } from '../domain/march'
+import { type March, returnDelay, stepDelay, stepOutcome } from '../domain/march'
 import { decide, headcount, type Rules, type TileEvent, type Units } from '../domain/tile'
 import type { MarchRepository, TerritoryReader, TileRepository, VillageLocator } from './ports'
 
@@ -73,9 +73,14 @@ function tileUpdate(
   return { topic: REALM_TOPICS.tileUpdate, payload }
 }
 
-/** Prochain pas d'une marche, programmé à la durée d'un pas. */
-function stepMessage(expeditionId: string, index: number, delayMs: number): NewMessage {
-  const payload: MarchStep = { expeditionId, index }
+/**
+ * Pas d'une marche, programmé à son échéance : le départ plus autant de pas que son rang. Les
+ * échéances ne dépendent pas de l'instant où le pas précédent a été traité : une marche en
+ * retard rattrape tous ses pas échus en une seule distribution.
+ */
+function stepMessage(march: March, index: number, now: number): NewMessage {
+  const payload: MarchStep = { expeditionId: march.expeditionId, index }
+  const delayMs = stepDelay(march, index, now)
   return { topic: TERRITORY_TOPICS.step, payload, delayMs }
 }
 
@@ -333,7 +338,7 @@ export function createTerritoryService(
         request.expeditionId,
         version,
         [{ type: 'MarchStarted', data: { ...march, at: clock() } }],
-        [stepMessage(request.expeditionId, 0, request.stepMs)],
+        [stepMessage(march, 0, clock())],
       )
     })
   }
@@ -404,7 +409,7 @@ export function createTerritoryService(
             expeditionId,
             version,
             [{ type: 'MarchAdvanced', data: { index, at } }],
-            [stepMessage(expeditionId, index + 1, march.stepMs)],
+            [stepMessage(march, index + 1, at)],
           )
           return null
         }
@@ -451,7 +456,7 @@ export function createTerritoryService(
         expeditionId,
         version,
         [{ type: 'MarchFought', data: { index, units: survivors, at } }],
-        [stepMessage(expeditionId, index + 1, march.stepMs)],
+        [stepMessage(march, index + 1, at)],
       )
     })
   }
