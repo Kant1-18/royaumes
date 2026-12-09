@@ -137,16 +137,10 @@ const DEFAULT_RATIO = 0.72
 const HEIGHT = 1.5 * (MAP_SIZE - 1) + 2
 
 /**
- * Relief de la carte : il ne change jamais, et n'est redessiné que lorsque les symboles
- * apparaissent ou disparaissent avec le zoom.
+ * Relief de la carte : il ne change jamais, et n'est dessiné qu'une fois. Les symboles des
+ * terrains et de leurs ressources restent visibles à tous les niveaux de zoom.
  */
-const TerrainLayer = memo(function TerrainLayer({
-  glyphs,
-  hexes,
-}: {
-  glyphs: boolean
-  hexes: MapHex[]
-}) {
+const TerrainLayer = memo(function TerrainLayer({ hexes }: { hexes: MapHex[] }) {
   return (
     <g>
       {hexes.map((hex) => (
@@ -160,30 +154,28 @@ const TerrainLayer = memo(function TerrainLayer({
           strokeWidth="0.05"
         />
       ))}
-      {glyphs && (
-        <g color="#2b1d10" opacity="0.6" pointerEvents="none">
-          {/* Chaque icône de terrain est dessinée une fois, puis reprise sur chaque case. */}
-          <defs>
-            {TERRAINS.map((terrain) => (
-              <symbol key={terrain} id={`terrain-${terrain}`} viewBox="0 0 24 24">
-                <IconPaths name={TERRAIN_ICONS[terrain]} />
-              </symbol>
-            ))}
-          </defs>
-          {hexes.map((hex) => (
-            <use
-              key={hex.id}
-              href={`#terrain-${hex.terrain}`}
-              // Les terrains sans ressource restent discrets : les gisements ressortent.
-              opacity={hex.terrain === 'plains' || hex.terrain === 'water' ? 0.45 : 1}
-              x={hex.cx - TERRAIN_ICON_SIZE / 2}
-              y={hex.cy - TERRAIN_ICON_SIZE / 2}
-              width={TERRAIN_ICON_SIZE}
-              height={TERRAIN_ICON_SIZE}
-            />
+      <g color="#2b1d10" opacity="0.6" pointerEvents="none">
+        {/* Chaque icône de terrain est dessinée une fois, puis reprise sur chaque case. */}
+        <defs>
+          {TERRAINS.map((terrain) => (
+            <symbol key={terrain} id={`terrain-${terrain}`} viewBox="0 0 24 24">
+              <IconPaths name={TERRAIN_ICONS[terrain]} />
+            </symbol>
           ))}
-        </g>
-      )}
+        </defs>
+        {hexes.map((hex) => (
+          <use
+            key={hex.id}
+            href={`#terrain-${hex.terrain}`}
+            // Les terrains sans ressource restent discrets : les gisements ressortent.
+            opacity={hex.terrain === 'plains' || hex.terrain === 'water' ? 0.45 : 1}
+            x={hex.cx - TERRAIN_ICON_SIZE / 2}
+            y={hex.cy - TERRAIN_ICON_SIZE / 2}
+            width={TERRAIN_ICON_SIZE}
+            height={TERRAIN_ICON_SIZE}
+          />
+        ))}
+      </g>
     </g>
   )
 })
@@ -564,7 +556,7 @@ export function HexMap({
           <polygon id="hex" points={HEX_POINTS} />
         </defs>
         <rect x={-50} y={-50} width={WIDTH + 100} height={HEIGHT + 100} fill="#5b8fb3" />
-        <TerrainLayer glyphs={view.w < 46} hexes={hexes} />
+        <TerrainLayer hexes={hexes} />
         <RangeLayer settlements={settlements} hexes={hexes} seed={seed} />
 
         {/* Terres tenues, aux couleurs de la bannière de leur seigneur. */}
