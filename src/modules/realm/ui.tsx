@@ -152,13 +152,14 @@ const unitsOf = (n: number) => Object.fromEntries(UNITS.map((unit) => [unit, n])
 /** Village vierge, montré avant la fondation. */
 const EMPTY_LEVELS = Object.fromEntries(BUILDINGS.map((b) => [b, 0])) as Record<Building, number>
 
-/** Durée lisible : « 1 min 05 s », ou « 12 s ». */
+/** Durée lisible : « 2 h 05 min 30 s », « 1 min 05 s », ou « 12 s ». */
 function duration(ms: number) {
   const seconds = Math.max(0, Math.ceil(ms / 1000))
-  const minutes = Math.floor(seconds / 60)
-  return minutes > 0
-    ? `${minutes} min ${String(seconds % 60).padStart(2, '0')} s`
-    : `${seconds % 60} s`
+  const hours = Math.floor(seconds / 3600)
+  const minutes = Math.floor((seconds % 3600) / 60)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  if (hours > 0) return `${hours} h ${pad(minutes)} min ${pad(seconds % 60)} s`
+  return minutes > 0 ? `${minutes} min ${pad(seconds % 60)} s` : `${seconds % 60} s`
 }
 
 /** Graduations de la barre de niveau, tous les dix niveaux. */
@@ -992,6 +993,56 @@ function useCampaignRefresh(
   }, [due, refresh])
 }
 
+/** Champ de quantité, avec un bouton moins et un bouton plus ; la valeur reste entre min et max. */
+function AmountStepper({
+  value,
+  min,
+  max,
+  label,
+  onChange,
+}: {
+  value: number
+  min: number
+  max: number
+  label: string
+  onChange: (value: number) => void
+}) {
+  const set = (n: number) => onChange(Math.max(min, Math.min(max, n)))
+  return (
+    <div className="amount-stepper">
+      <button
+        type="button"
+        className="ghost stepper"
+        aria-label={`Une unité de moins : ${label}`}
+        disabled={value <= min}
+        onClick={() => set(value - 1)}
+      >
+        −
+      </button>
+      <input
+        className="amount"
+        type="number"
+        inputMode="numeric"
+        min={min}
+        max={max}
+        aria-label={`Nombre d'unités : ${label}`}
+        value={value}
+        onFocus={(e) => e.target.select()}
+        onChange={(e) => set(Number(e.target.value) || min)}
+      />
+      <button
+        type="button"
+        className="ghost stepper"
+        aria-label={`Une unité de plus : ${label}`}
+        disabled={value >= max}
+        onClick={() => set(value + 1)}
+      >
+        +
+      </button>
+    </div>
+  )
+}
+
 /** Caserne : armée du village, file d'entraînement et recrutement. */
 function Barracks({
   userId,
@@ -1104,19 +1155,12 @@ function Barracks({
                     />
                   </div>
                   <div className="row">
-                    <input
-                      className="amount"
-                      type="number"
+                    <AmountStepper
+                      value={count}
                       min={1}
                       max={MAX_BATCH}
-                      aria-label={`Nombre d'unités : ${look(unit).label}`}
-                      value={count}
-                      onChange={(e) =>
-                        setCounts({
-                          ...counts,
-                          [unit]: Math.max(1, Math.min(MAX_BATCH, Number(e.target.value) || 1)),
-                        })
-                      }
+                      label={look(unit).label}
+                      onChange={(n) => setCounts({ ...counts, [unit]: n })}
                     />
                     <motion.button
                       type="button"

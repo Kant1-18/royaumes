@@ -75,13 +75,14 @@ const ERRORS: Record<WorkshopError['code'] | 'INVALID_INPUT', string> = {
   NOT_CANCELLABLE: 'Seule une fabrication en cours peut être annulée.',
 }
 
-/** Durée restante, au format « 1 min 05 s ». */
+/** Durée restante, au format « 2 h 05 min 30 s », « 1 min 05 s » ou « 12 s ». */
 function remaining(ms: number) {
   const seconds = Math.max(0, Math.ceil(ms / 1000))
-  const minutes = Math.floor(seconds / 60)
-  return minutes > 0
-    ? `${minutes} min ${String(seconds % 60).padStart(2, '0')} s`
-    : `${seconds % 60} s`
+  const hours = Math.floor(seconds / 3600)
+  const minutes = Math.floor((seconds % 3600) / 60)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  if (hours > 0) return `${hours} h ${pad(minutes)} min ${pad(seconds % 60)} s`
+  return minutes > 0 ? `${minutes} min ${pad(seconds % 60)} s` : `${seconds % 60} s`
 }
 
 /** Avancement d'une fabrication, de 0 à 1, d'après le temps restant et sa durée. */
