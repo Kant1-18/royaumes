@@ -100,7 +100,7 @@ describe('API du territoire', () => {
     expect(nina.reports[0]).toMatchObject({ tileId: TILE, role: 'attack', outcome: 'victory' })
   })
 
-  it('rappelle une garnison, dont les unités rentrent au village', async () => {
+  it('rappelle une garnison, dont les unités sont aussitôt disponibles au village', async () => {
     const api = await createTestApi()
     await arm(api, 'alice', 'Valombre', 4)
     api.advance(5)
@@ -112,7 +112,7 @@ describe('API du territoire', () => {
     expect((await api.post(`/api/territory/tiles/${TILE}/recall`, {})).status).toBe(200)
     expect((await mapOf(api)).tiles).toEqual([])
 
-    api.advance(10)
+    // Sans attendre : la garnison a rejoint l'armée, prête à repartir.
     const alice = await villageOf(api)
     expect(alice.army.soldier).toBe(4)
     expect(alice.tiles).toEqual([])

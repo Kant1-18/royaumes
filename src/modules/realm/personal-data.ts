@@ -57,5 +57,11 @@ export function createRealmPersonalData(service: VillageService): PersonalDataCo
     },
 
     redact: redactVillageEvent,
+
+    // Le journal vient d'être réécrit : les états de village gardés en mémoire portent encore
+    // l'ancien nom, et sont oubliés.
+    async erase() {
+      service.forget()
+    },
   }
 }

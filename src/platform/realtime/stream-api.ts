@@ -69,6 +69,60 @@ function sourceOf(store: EventStore, channel: string, policy: ChannelPolicy): Id
   }
 }
 
+/** Événement nouvellement écrit dans le journal : son flux et son type. */
+interface Change {
+  stream: string
+  type: string
+}
+
+/**
+ * Veille partagée du journal : une seule lecture par intervalle, pour tout le processus, au
+ * lieu d'une par flux ouvert. Elle annonce aux flux les événements apparus depuis la lecture
+ * précédente ; chaque flux ne relit sa source que si l'un d'eux le concerne. Elle ne tourne
+ * que tant qu'un flux l'écoute.
+ */
+function createJournalWatcher(store: EventStore, pollMs: number) {
+  const listeners = new Set<(changes: Change[]) => void>()
+  let last: number | null = null
+  let timer: ReturnType<typeof setTimeout> | null = null
+
+  async function tick() {
+    try {
+      if (last === null) {
+        last = await store.lastPosition()
+      } else {
+        const fresh = await store.readAll({ afterPosition: last })
+        const newest = fresh.at(-1)
+        if (newest) {
+          last = newest.position
+          const changes = fresh.map(({ stream, type }) => ({ stream, type }))
+          for (const listener of listeners) listener(changes)
+        }
+      }
+    } catch {
+      // Une lecture manquée sera rattrapée à la suivante.
+    }
+    timer = listeners.size > 0 ? setTimeout(tick, pollMs) : null
+  }
+
+  return {
+    subscribe(listener: (changes: Change[]) => void) {
+      listeners.add(listener)
+      if (!timer) timer = setTimeout(tick, 0)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+  }
+}
+
+/** Vrai si l'un des événements apparus concerne le canal. */
+function concerns(changes: Change[], channel: string, policy: ChannelPolicy) {
+  const global = policy.global
+  if (global) return changes.some((change) => global.types.includes(change.type))
+  return changes.some((change) => change.stream === channel)
+}
+
 /** Identifiant de reprise fourni par le navigateur (en-tête ou paramètre), ou celui de départ. */
 async function startFrom(given: string | undefined, source: IdentifiedSource) {
   return given === undefined ? source.start() : Number(given) || 0
@@ -87,6 +141,8 @@ export function createRealtimeApi({
   retryMs = 1_000,
   pingMs = 15_000,
 }: RealtimeOptions) {
+  // Une seule veille du journal pour tous les flux ouverts par ce processus.
+  const watcher = createJournalWatcher(store, pollMs)
   return (
     new Hono<AppEnv>()
       // Flux SSE d'un canal.
@@ -102,11 +158,19 @@ export function createRealtimeApi({
 
         return streamSSE(c, async (stream) => {
           let aborted = false
+          // La source n'est relue que lorsque la veille annonce un événement qui la concerne,
+          // et, par sûreté, au moins à chaque signe de vie.
+          let dirty = true
+          const unsubscribe = watcher.subscribe((changes) => {
+            if (concerns(changes, channel, policy)) dirty = true
+          })
           stream.onAbort(() => {
             aborted = true
+            unsubscribe()
           })
           const deadline = Date.now() + maxStreamMs
           let lastWrite = Date.now()
+          let lastRead = 0
 
           // Premier message : le flux est ouvert, et le délai de reconnexion est communiqué.
           await stream.writeSSE({ event: 'ready', data: String(lastId), retry: retryMs })
@@ -114,6 +178,13 @@ export function createRealtimeApi({
           // Tant que le navigateur est connecté et que la durée maximale n'est pas atteinte,
           // le journal est relu et chaque nouvel événement est transmis.
           while (!aborted && Date.now() < deadline) {
+            // Une source propre au module n'est pas dans le journal : elle est relue à chaque fois.
+            if (!policy.source && !dirty && Date.now() - lastRead < pingMs) {
+              await stream.sleep(pollMs)
+              continue
+            }
+            dirty = false
+            lastRead = Date.now()
             const fresh = await source.read(lastId)
             for (const event of fresh) {
               // L'identifiant SSE de l'événement est celui que le navigateur renverra
@@ -135,6 +206,7 @@ export function createRealtimeApi({
             await stream.sleep(pollMs)
           }
           // À la sortie de la boucle, la réponse se termine : le navigateur se reconnectera.
+          unsubscribe()
         })
       })
 

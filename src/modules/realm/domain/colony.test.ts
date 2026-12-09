@@ -284,3 +284,21 @@ describe('Village - conquête et garnisons de bourg', () => {
     expect(send(unified)).toMatchObject({ ok: true })
   })
 })
+
+describe('Village - rappel de garnison', () => {
+  it('rend aussitôt la garnison du bourg à l’armée', () => {
+    const state = apply(rich, found(rich))
+    const colony = state.colonies.c1
+    if (!colony) throw new Error('colonie absente')
+    const borough: VillageState = {
+      ...state,
+      colonies: { c1: { ...colony, borough: true, garrison: { soldier: 4 } } },
+    }
+    const after = apply(
+      borough,
+      decide(borough, { type: 'RecallGarrison', colonyId: 'c1', returnId: 'g1' }, T0),
+    )
+    expect(after.army.soldier).toBe(rich.army.soldier + 4)
+    expect(after.colonies.c1?.garrison).toEqual({})
+  })
+})

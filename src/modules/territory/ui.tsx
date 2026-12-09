@@ -1,6 +1,6 @@
 'use client'
 import { hc } from 'hono/client'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useChannel } from '@/platform/realtime/use-channel'
 import type { TerritoryApi } from './api'
 import {
@@ -34,9 +34,15 @@ export function useTerritory() {
     return () => clearInterval(timer)
   }, [refresh])
 
+  // Une rafale d'événements (une unification touche des dizaines de cases) ne provoque
+  // qu'une relecture : elle attend un court instant de calme.
+  const pending = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => () => clearTimeout(pending.current ?? undefined), [])
   const status = useChannel(TERRITORY_CHANNEL, (event) => {
     // Un événement déjà pris en compte par la dernière lecture ne demande rien.
-    if (!territory || event.position > territory.position) refresh()
+    if (territory && event.position <= territory.position) return
+    clearTimeout(pending.current ?? undefined)
+    pending.current = setTimeout(refresh, 300)
   })
 
   return { territory, refresh, status }

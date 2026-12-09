@@ -28,6 +28,12 @@ export interface VillageRepository {
     messages?: NewMessage[],
   ): Promise<void>
 
+  /**
+   * Oublie les états gardés en mémoire : après une réécriture du journal (effacement d'un
+   * joueur), les prochains chargements relisent les flux en entier.
+   */
+  forget?(): void
+
   /** Cases de tous les villages déjà fondés, pour placer les suivants à l'écart. */
   homes(): Promise<Hex[]>
 

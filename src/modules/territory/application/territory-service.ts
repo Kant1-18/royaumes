@@ -124,11 +124,12 @@ function unitsReturn(
   units: Units,
   tileId: string,
   returnTo: string | undefined,
+  immediate = false,
 ): NewMessage {
   const hex = hexOf(tileId)
   // Un trajet ancien, sans case de retour, rentre à la case que donne l'identifiant du joueur.
   const home = (returnTo && hexOf(returnTo)) || coordinatesOf(playerId)
-  const delayMs = hex ? travelBetweenMs(units, hex, home) : 0
+  const delayMs = hex && !immediate ? travelBetweenMs(units, hex, home) : 0
   const payload: UnitsReturnRequest = { playerId, returnId, units }
   return { topic: REALM_TOPICS.unitsReturn, payload, delayMs }
 }
@@ -296,9 +297,10 @@ function messagesOf(map: World, tileId: string, event: TileEvent): NewMessage[] 
     }
     case 'GarrisonRecalled': {
       const { data } = event
+      // Une garnison rappelée est aussitôt disponible au village.
       return [
         tileUpdate(map, data.playerId, tileId, data.seq, false),
-        unitsReturn(data.playerId, data.returnId, data.units, tileId, data.returnTo),
+        unitsReturn(data.playerId, data.returnId, data.units, tileId, data.returnTo, true),
       ]
     }
   }

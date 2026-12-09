@@ -952,11 +952,14 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
     }
 
     case 'GarrisonRecalled': {
-      const colony = state.colonies[event.data.colonyId]
-      if (!colony) return state
+      // La garnison rappelée rejoint aussitôt l'armée du village.
+      const current = accrue(state, event.data.at)
+      const colony = current.colonies[event.data.colonyId]
+      if (!colony) return current
       return {
-        ...state,
-        colonies: { ...state.colonies, [colony.colonyId]: { ...colony, garrison: {} } },
+        ...current,
+        army: addUnits(current.army, event.data.units),
+        colonies: { ...current.colonies, [colony.colonyId]: { ...colony, garrison: {} } },
       }
     }
 

@@ -225,7 +225,14 @@ export function VillageProvider({ userId, children }: { userId: string; children
 
   // TEMPS RÉEL : chaque événement du village, y compris s'il provient d'un autre onglet
   // ou d'un autre appareil, provoque une relecture de la vue.
-  const status = useChannel(villageChannel(userId), refresh)
+  // Une rafale d'événements (une unification annonce des dizaines de cases) ne provoque
+  // qu'une relecture, après un court instant de calme.
+  const pending = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => () => clearTimeout(pending.current ?? undefined), [])
+  const status = useChannel(villageChannel(userId), () => {
+    clearTimeout(pending.current ?? undefined)
+    pending.current = setTimeout(refresh, 250)
+  })
   useCampaignRefresh(view, useNow(1_000), refresh)
 
   const village = useMemo(() => ({ view, setView, refresh, status }), [view, refresh, status])
@@ -1740,6 +1747,8 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
       setError(null)
       refreshTerritory()
       refresh()
+      // Le retour est distribué en arrière-plan : la vue est relue un instant plus tard.
+      setTimeout(refresh, 1_500)
     } else {
       setError("Cette case n'est plus à vous.")
     }

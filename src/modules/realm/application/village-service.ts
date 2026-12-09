@@ -506,7 +506,7 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
     })
   }
 
-  /** Rappelle la garnison d'un bourg : elle rentre au village, le temps du trajet. */
+  /** Rappelle la garnison d'un bourg : elle rejoint aussitôt l'armée du village. */
   function recallGarrison(userId: string, colonyId: string) {
     return withOptimisticRetry(async (): Promise<CommandResult> => {
       const { state, version } = await repo.load(userId)
@@ -514,22 +514,15 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
       const returnId = `garrison-${crypto.randomUUID()}`
       const decision = decide(state, { type: 'RecallGarrison', colonyId, returnId }, now)
       if (!decision.ok) return decision
-      const messages: NewMessage[] = []
-      for (const event of decision.events) {
-        if (event.type !== 'GarrisonRecalled') continue
-        const colony = state.colonies[event.data.colonyId]
-        const from = colony ? hexOf(colony.tileId) : null
-        const payload: UnitsReturnRequest = { playerId: userId, returnId, units: event.data.units }
-        const delayMs = from ? travelBetweenMs(event.data.units, from, homeOf(state, userId)) : 0
-        messages.push({ topic: REALM_TOPICS.unitsReturn, payload, delayMs })
-      }
-      await repo.save(userId, version, decision.events, messages)
+      await repo.save(userId, version, decision.events)
       const updated = await repo.load(userId)
       return { ok: true, view: toView(updated.state, now) }
     })
   }
 
   return {
+    /** Oublie les états de village gardés en mémoire (après une réécriture du journal). */
+    forget: () => repo.forget?.(),
     execute,
     foundVillage,
     sendGarrison,
