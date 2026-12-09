@@ -135,6 +135,7 @@ export const LaunchRaidInput = z.object({
 export const CustomizeVillageInput = z.object({
   banner: z.enum(Object.keys(BANNER_COLORS) as [keyof typeof BANNER_COLORS]),
   roof: z.enum(Object.keys(ROOF_COLORS) as [keyof typeof ROOF_COLORS]),
+  roof2: z.enum(Object.keys(ROOF_COLORS) as [keyof typeof ROOF_COLORS]).optional(),
   emblem: z.enum(Object.keys(EMBLEMS) as [keyof typeof EMBLEMS]),
   season: z.enum(SEASONS),
   motto: z.string().trim().max(MOTTO_MAX),

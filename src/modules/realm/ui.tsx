@@ -621,6 +621,7 @@ const SEASON_ICONS: Record<Season, string> = {
 /** Couleurs de la scène 3D, déduites de l'apparence choisie. */
 const sceneLook = (style: VillageStyle) => ({
   roof: ROOF_COLORS[style.roof],
+  roof2: ROOF_COLORS[style.roof2 ?? 'blue'],
   banner: BANNER_COLORS[style.banner],
   ...SEASON_LOOK[style.season],
 })
@@ -688,6 +689,22 @@ function StylePanel({
                 aria-pressed={style.roof === color}
                 style={{ background: ROOF_COLORS[color] }}
                 onClick={() => set({ roof: color })}
+              />
+            ))}
+          </fieldset>
+          <fieldset className="swatches">
+            <legend>Toits secondaires</legend>
+            {(Object.keys(ROOF_COLORS) as (keyof typeof ROOF_COLORS)[]).map((color) => (
+              <button
+                key={color}
+                type="button"
+                className="swatch"
+                data-shape="roof"
+                aria-label={`Toits secondaires ${COLOR_LABELS[color]}`}
+                title={`${COLOR_LABELS[color]} : tours du donjon, forge et caserne`}
+                aria-pressed={(style.roof2 ?? 'blue') === color}
+                style={{ background: ROOF_COLORS[color] }}
+                onClick={() => set({ roof2: color })}
               />
             ))}
           </fieldset>

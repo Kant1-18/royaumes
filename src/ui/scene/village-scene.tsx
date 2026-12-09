@@ -49,6 +49,8 @@ export interface VillageSceneProps {
 /** Couleurs personnalisables du village : toits, bannière, herbe et feuillage. */
 export interface SceneLook {
   roof: string
+  /** Toits secondaires : tours du donjon, forge et caserne. */
+  roof2: string
   banner: string
   grass: string
   leaf: string
@@ -57,6 +59,7 @@ export interface SceneLook {
 
 const DEFAULT_LOOK: SceneLook = {
   roof: PALETTE.roof,
+  roof2: PALETTE.roofBlue,
   banner: PALETTE.gold,
   grass: PALETTE.grass,
   leaf: PALETTE.leaf,
@@ -96,10 +99,10 @@ const scaleOf = (level: number) =>
   level === 0 ? 0.85 : 0.78 + Math.min(0.42, Math.log2(level + 1) * 0.085)
 
 export function VillageScene(props: VillageSceneProps) {
-  const { roof, banner, grass, leaf, leafLight } = { ...DEFAULT_LOOK, ...props.look }
+  const { roof, roof2, banner, grass, leaf, leafLight } = { ...DEFAULT_LOOK, ...props.look }
   const look = useMemo(
-    () => ({ roof, banner, grass, leaf, leafLight }),
-    [roof, banner, grass, leaf, leafLight],
+    () => ({ roof, roof2, banner, grass, leaf, leafLight }),
+    [roof, roof2, banner, grass, leaf, leafLight],
   )
   return (
     <Stage
@@ -287,7 +290,7 @@ function Keep({ name }: { name?: string }) {
           </mesh>
           <mesh castShadow position={[0, 1.9, 0]}>
             <coneGeometry args={[0.5, 0.75, 24]} />
-            <Mat color={PALETTE.roofBlue} />
+            <Mat color={look.roof2} />
             <Ink />
           </mesh>
           <mesh position={[0, 2.32, 0]}>
@@ -874,13 +877,14 @@ function Mine({ level }: { level: number }) {
 
 /** Forge : atelier de pierre, cheminée qui fume, foyer incandescent et enclume. */
 function Forge({ level }: { level: number }) {
+  const look = useLook()
   return (
     <group>
       <RBox args={[1.4, 1, 1.1]} castShadow receiveShadow position={[0, 0.5, 0]}>
         <Mat color={PALETTE.rock} />
         <Ink />
       </RBox>
-      <GableRoof width={1.6} depth={1.3} height={0.5} color={PALETTE.roofBlue} y={1} />
+      <GableRoof width={1.6} depth={1.3} height={0.5} color={look.roof2} y={1} />
       <RBox args={[0.3, 1, 0.3]} castShadow position={[0.45, 1.5, -0.25]}>
         <Mat color={PALETTE.rockDark} />
         <Ink />
@@ -1028,7 +1032,7 @@ function Barracks({ level }: { level: number }) {
         <Mat color={PALETTE.stone} />
         <Ink />
       </RBox>
-      <GableRoof width={1.45} depth={1.05} height={0.45} color={PALETTE.roofBlue} y={0.7} />
+      <GableRoof width={1.45} depth={1.05} height={0.45} color={look.roof2} y={0.7} />
       {Array.from({ length: tents }, (_, i) => (
         <mesh key={`tent-${i.toString()}`} castShadow position={[-0.55 + i * 0.55, 0.28, 0.55]}>
           <coneGeometry args={[0.24, 0.56, 4]} />

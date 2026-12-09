@@ -1058,6 +1058,7 @@ export function decide(state: VillageState, command: VillageCommand, now: number
       const valid =
         style.banner in BANNER_COLORS &&
         style.roof in ROOF_COLORS &&
+        (style.roof2 === undefined || style.roof2 in ROOF_COLORS) &&
         style.emblem in EMBLEMS &&
         SEASONS.includes(style.season) &&
         style.motto.length <= MOTTO_MAX

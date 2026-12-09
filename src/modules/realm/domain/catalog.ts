@@ -320,6 +320,11 @@ export const MOTTO_MAX = 40
 export interface VillageStyle {
   banner: BannerColor
   roof: RoofColor
+  /**
+   * Couleur secondaire : les toits qui ne prennent pas la couleur principale (tours du donjon,
+   * forge, caserne). Absente d'une apparence enregistrée avant son ajout : bleue alors.
+   */
+  roof2?: RoofColor
   emblem: Emblem
   season: Season
   motto: string
@@ -329,6 +334,7 @@ export interface VillageStyle {
 export const DEFAULT_STYLE: VillageStyle = {
   banner: 'gold',
   roof: 'red',
+  roof2: 'blue',
   emblem: 'castle',
   season: 'spring',
   motto: '',

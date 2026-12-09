@@ -42,6 +42,16 @@ describe('Village - apparence', () => {
     expect(decide(village, { type: 'CustomizeVillage', style }, T0).ok).toBe(true)
   })
 
+  it('enregistre une couleur secondaire des toits, et refuse une couleur inconnue', () => {
+    const style: VillageStyle = { ...DEFAULT_STYLE, roof2: 'purple' }
+    const decision = decide(village, { type: 'CustomizeVillage', style }, T0)
+    expect(decision.ok).toBe(true)
+    if (!decision.ok) return
+    expect(toView(replay([founded, ...decision.events]), T0).style.roof2).toBe('purple')
+    const wrong = { ...DEFAULT_STYLE, roof2: 'fuchsia' } as unknown as VillageStyle
+    expect(decide(village, { type: 'CustomizeVillage', style: wrong }, T0).ok).toBe(false)
+  })
+
   it('refuse une couleur inconnue', () => {
     const style = { ...DEFAULT_STYLE, banner: 'fuchsia' } as unknown as VillageStyle
     expect(decide(village, { type: 'CustomizeVillage', style }, T0)).toEqual({
