@@ -76,6 +76,25 @@ export type TileEvent =
       }
     }
   | {
+      /**
+       * Raid victorieux sur une case qu'il traverse : la garnison est défaite, la case libérée,
+       * et les survivants poursuivent leur marche.
+       */
+      type: 'TileRaided'
+      data: {
+        expeditionId: string
+        playerId: string
+        playerName: string
+        previousId: string
+        previousName: string
+        attackerLosses: Units
+        defenderLosses: Units
+        survivors: Units
+        seq: number
+        at: number
+      }
+    }
+  | {
       type: 'AssaultRepelled'
       data: {
         expeditionId: string
@@ -85,6 +104,8 @@ export type TileEvent =
         ownerName: string
         attackerLosses: Units
         defenderLosses: Units
+        /** Vrai pour un raid de passage, dont la marche s'arrête là. */
+        passing?: true
         at: number
       }
     }
@@ -95,6 +116,7 @@ export type TileEvent =
         playerId: string
         units: Units
         returnTo?: string
+        passing?: true
         at: number
       }
     }
@@ -130,6 +152,11 @@ export type TileCommand =
       returnTo?: string
       /** Vrai si un village occupe la case : l'expédition ne peut pas s'y établir. */
       blocked: boolean
+      /**
+       * Raid qui traverse la case en route vers un village : vainqueur, il libère la case et
+       * poursuit sa marche au lieu de s'y établir.
+       */
+      passing?: boolean
     }
   | { type: 'Recall'; playerId: string; returnId: string }
   | { type: 'Clear'; world: number }
@@ -181,6 +208,13 @@ export function evolve(state: TileState, event: TileEvent): TileState {
         handled: { ...state.handled, [data.expeditionId]: true },
       }
     }
+    case 'TileRaided':
+      return {
+        owner: null,
+        garrison: {},
+        seq: event.data.seq,
+        handled: { ...state.handled, [event.data.expeditionId]: true },
+      }
     case 'AssaultRepelled':
       return {
         ...state,
@@ -231,6 +265,7 @@ export function decide(
     case 'Arrive': {
       const { expeditionId, playerId, playerName } = command
       const returnTo = command.returnTo ? { returnTo: command.returnTo } : {}
+      const passing = command.passing ? { passing: true as const } : {}
       const units = positive(command.units)
       if (command.blocked) {
         return {
@@ -238,7 +273,7 @@ export function decide(
           events: [
             {
               type: 'ExpeditionBlocked',
-              data: { expeditionId, playerId, units, ...returnTo, at: now },
+              data: { expeditionId, playerId, units, ...returnTo, ...passing, at: now },
             },
           ],
         }
@@ -281,6 +316,29 @@ export function decide(
                 ownerName: state.owner.name,
                 attackerLosses: battle.attackerLosses,
                 defenderLosses: battle.defenderLosses,
+                ...passing,
+                at: now,
+              },
+            },
+          ],
+        }
+      }
+      if (command.passing) {
+        return {
+          ok: true,
+          events: [
+            {
+              type: 'TileRaided',
+              data: {
+                expeditionId,
+                playerId,
+                playerName,
+                previousId: state.owner.id,
+                previousName: state.owner.name,
+                attackerLosses: battle.attackerLosses,
+                defenderLosses: battle.defenderLosses,
+                survivors: positive(addUnits(units, battle.attackerLosses, -1)),
+                seq: state.seq + 1,
                 at: now,
               },
             },

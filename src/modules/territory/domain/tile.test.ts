@@ -68,6 +68,19 @@ describe('Territoire - case', () => {
     expect(state.garrison).toEqual({ soldier: 4 })
   })
 
+  it('libère la case traversée par un raid vainqueur, qui garde ses survivants', () => {
+    const held = run(initialState, arrive('e1', 'alice', 4)).state
+    const { events, state } = run(held, { ...arrive('r1', 'bob', 10), passing: true })
+    expect(events).toMatchObject([
+      { type: 'TileRaided', data: { previousId: 'alice', survivors: { soldier: 8 }, seq: 2 } },
+    ])
+    expect(state.owner).toBeNull()
+    expect(state.garrison).toEqual({})
+
+    const repelled = run(held, { ...arrive('r2', 'bob', 3), passing: true })
+    expect(repelled.events).toMatchObject([{ type: 'AssaultRepelled', data: { passing: true } }])
+  })
+
   it("bloque l'expédition qui vise un village", () => {
     const { events, state } = run(initialState, arrive('e1', 'alice', 3, true))
     expect(events).toMatchObject([{ type: 'ExpeditionBlocked', data: { units: { soldier: 3 } } }])

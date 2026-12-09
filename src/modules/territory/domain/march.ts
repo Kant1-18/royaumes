@@ -27,7 +27,7 @@ export interface MarchState {
   march: March | null
   /** Indice de la dernière case atteinte ; -1 tant que l'armée n'a pas quitté son lieu. */
   index: number
-  status: 'none' | 'marching' | 'recalled' | 'ended'
+  status: 'none' | 'marching' | 'halted' | 'recalled' | 'ended'
 }
 
 export const initialMarch: MarchState = { march: null, index: -1, status: 'none' }
@@ -35,6 +35,10 @@ export const initialMarch: MarchState = { march: null, index: -1, status: 'none'
 export type MarchEvent =
   | { type: 'MarchStarted'; data: March & { at: number } }
   | { type: 'MarchAdvanced'; data: { index: number; at: number } }
+  /** L'armée s'arrête sur une case pour y combattre ou s'y établir : on ne la rappelle plus. */
+  | { type: 'MarchHalted'; data: { index: number; at: number } }
+  /** Raid vainqueur d'un combat en chemin : ses survivants poursuivent la marche. */
+  | { type: 'MarchFought'; data: { index: number; units: Units; at: number } }
   | { type: 'MarchRecalled'; data: { index: number; at: number; returnsAt: number } }
   | { type: 'MarchEnded'; data: { index: number; at: number } }
 
@@ -46,6 +50,17 @@ export function evolveMarch(state: MarchState, event: MarchEvent): MarchState {
     }
     case 'MarchAdvanced':
       return { ...state, index: event.data.index }
+    case 'MarchHalted':
+      return { ...state, index: event.data.index, status: 'halted' }
+    case 'MarchFought':
+      return state.march
+        ? {
+            ...state,
+            index: event.data.index,
+            status: 'marching',
+            march: { ...state.march, units: event.data.units },
+          }
+        : state
     case 'MarchRecalled':
       return { ...state, index: event.data.index, status: 'recalled' }
     case 'MarchEnded':
@@ -58,7 +73,8 @@ export const replayMarch = (events: MarchEvent[]) => events.reduce(evolveMarch, 
 /**
  * Ce que l'armée trouve en atteignant une case de son chemin :
  * - une case libre, ou à elle, ou un lieu à elle, qu'elle traverse ;
- * - une case tenue par un autre joueur, qu'elle assaille, ce qui arrête sa marche ;
+ * - une case tenue par un autre joueur, qu'elle assaille, ce qui arrête sa marche (un raid
+ *   vainqueur la libère et poursuit sa route) ;
  * - un village ou une colonie d'un autre joueur, qui l'arrête : elle fait demi-tour ;
  * - au bout du chemin, la case visée, qu'elle occupe, renforce ou assaille.
  */

@@ -495,6 +495,8 @@ export interface TerritoryReport {
   outcome: RaidOutcome
   losses: Army
   enemyLosses: Army
+  /** Combat livré en chemin par un raid vainqueur, qui poursuit sa marche avec ses survivants. */
+  continues?: boolean
 }
 
 /** Commandes de territoire reçues du module Territoire, par la boîte d'envoi. */
@@ -783,10 +785,18 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
     case 'TerritoryReported': {
       const current = accrue(state, event.data.at)
       const { data } = event
-      // Une bataille de case clôt l'expédition, ou le raid arrêté en chemin.
+      // Une bataille de case clôt l'expédition, ou le raid arrêté en chemin ; un raid vainqueur
+      // en chemin poursuit sa marche, avec ses seuls survivants.
       const expeditions = { ...current.expeditions }
       const campaigns = { ...current.campaigns }
-      if (data.expeditionId) {
+      const raid = data.expeditionId ? campaigns[data.expeditionId] : undefined
+      if (data.continues && raid) {
+        const units = addUnits({ ...NO_ARMY, ...raid.units }, data.losses, -1)
+        campaigns[raid.raidId] = {
+          ...raid,
+          units: Object.fromEntries(Object.entries(units).filter(([, n]) => n > 0)),
+        }
+      } else if (data.expeditionId) {
         delete expeditions[data.expeditionId]
         delete campaigns[data.expeditionId]
       }

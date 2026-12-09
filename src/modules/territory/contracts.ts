@@ -30,6 +30,8 @@ export const TERRITORY_TOPICS = {
   march: 'territory.march',
   /** Pas d'une marche : l'armée atteint la case suivante de son chemin. */
   step: 'territory.step',
+  /** Issue d'un combat livré en chemin par un raid : il poursuit sa marche, ou s'arrête. */
+  engaged: 'territory.engaged',
 } as const
 
 /** Contenu du message de nouvelle carte, envoyé par le Village : son numéro et sa graine. */
@@ -73,6 +75,17 @@ export type ExpeditionMarch = z.infer<typeof ExpeditionMarch>
 /** Pas d'une marche : l'indice, dans le chemin, de la case atteinte. */
 export const MarchStep = z.object({ expeditionId: z.string().min(1), index: z.number().int() })
 export type MarchStep = z.infer<typeof MarchStep>
+
+/**
+ * Issue du combat d'un raid sur une case de son chemin : ses survivants, qui poursuivent leur
+ * marche, ou null si le raid s'arrête là (repoussé, ou arrêté par un village).
+ */
+export const MarchEngaged = z.object({
+  expeditionId: z.string().min(1),
+  tileId: z.string().min(1),
+  survivors: z.record(z.string(), z.number().int().nonnegative()).nullable(),
+})
+export type MarchEngaged = z.infer<typeof MarchEngaged>
 
 /** Case tenue par un joueur, telle que la carte la présente. */
 export interface OwnedTile {

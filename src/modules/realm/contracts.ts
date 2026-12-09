@@ -346,6 +346,8 @@ export const TerritoryReportRequest = z.object({
   outcome: z.enum(['victory', 'defeat']),
   losses: FullArmy,
   enemyLosses: FullArmy,
+  /** Combat livré en chemin par un raid vainqueur, qui poursuit sa marche. */
+  continues: z.boolean().optional(),
 })
 export type TerritoryReportRequest = z.infer<typeof TerritoryReportRequest>
 

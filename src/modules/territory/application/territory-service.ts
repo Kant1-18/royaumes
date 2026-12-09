@@ -18,6 +18,7 @@ import type { NewMessage } from '@/platform/outbox/outbox'
 import {
   type ExpeditionArrival,
   type ExpeditionMarch,
+  type MarchEngaged,
   type MarchStep,
   TERRITORY_TOPICS,
   type TileDetail,
@@ -76,6 +77,12 @@ function tileUpdate(
 function stepMessage(expeditionId: string, index: number, delayMs: number): NewMessage {
   const payload: MarchStep = { expeditionId, index }
   return { topic: TERRITORY_TOPICS.step, payload, delayMs }
+}
+
+/** Issue du combat d'un raid en chemin, annoncée à sa marche : elle reprend, ou s'arrête. */
+function engagedMessage(expeditionId: string, tileId: string, survivors: Units | null): NewMessage {
+  const payload: MarchEngaged = { expeditionId, tileId, survivors }
+  return { topic: TERRITORY_TOPICS.engaged, payload }
 }
 
 /** Message de rapport de bataille, pour l'un des deux camps. */
@@ -157,11 +164,48 @@ function messagesOf(map: World, tileId: string, event: TileEvent): NewMessage[] 
         }),
       ]
     }
+    case 'TileRaided': {
+      // Le raid a défait la garnison : la case est libérée, et il poursuit sa marche.
+      const { data } = event
+      const attackerLosses = full(data.attackerLosses)
+      const defenderLosses = full(data.defenderLosses)
+      const continues = headcount(data.survivors) > 0
+      return [
+        tileUpdate(map, data.previousId, tileId, data.seq, false),
+        report({
+          playerId: data.playerId,
+          reportId: `${data.expeditionId}:attack:${tileId}`,
+          expeditionId: data.expeditionId,
+          tileId,
+          role: 'attack',
+          opponentId: data.previousId,
+          opponentName: data.previousName,
+          outcome: 'victory',
+          losses: attackerLosses,
+          enemyLosses: defenderLosses,
+          continues,
+        }),
+        report({
+          playerId: data.previousId,
+          reportId: `${data.expeditionId}:defense:${tileId}`,
+          expeditionId: null,
+          tileId,
+          role: 'defense',
+          opponentId: data.playerId,
+          opponentName: data.playerName,
+          outcome: 'defeat',
+          losses: defenderLosses,
+          enemyLosses: attackerLosses,
+        }),
+        engagedMessage(data.expeditionId, tileId, continues ? data.survivors : null),
+      ]
+    }
     case 'AssaultRepelled': {
       const { data } = event
       const attackerLosses = full(data.attackerLosses)
       const defenderLosses = full(data.defenderLosses)
       return [
+        ...(data.passing ? [engagedMessage(data.expeditionId, tileId, null)] : []),
         report({
           playerId: data.playerId,
           reportId: `${data.expeditionId}:attack`,
@@ -192,6 +236,7 @@ function messagesOf(map: World, tileId: string, event: TileEvent): NewMessage[] 
       // L'expédition n'a pas pu s'établir : elle est close, et ses troupes font demi-tour.
       const { data } = event
       return [
+        ...(data.passing ? [engagedMessage(data.expeditionId, tileId, null)] : []),
         report({
           playerId: data.playerId,
           reportId: `${data.expeditionId}:attack`,
@@ -240,7 +285,7 @@ export function createTerritoryService(
   }: { dispatch?: () => Promise<unknown>; clock?: () => number; marches?: MarchRepository },
 ) {
   /** Arrivée d'une expédition, remise par la boîte d'envoi à l'échéance de son trajet. */
-  function arrive(request: ExpeditionArrival) {
+  function arrive(request: ExpeditionArrival, passing = false) {
     return withOptimisticRetry(async () => {
       // Une expédition partie sur une carte précédente s'efface : ses troupes sont déjà rentrées
       // au village lors du changement de carte. Une expédition d'une carte que le Territoire
@@ -252,7 +297,12 @@ export function createTerritoryService(
       }
       const blocked = (await villageOwner(request.tileId)) !== null
       const { state, version } = await repo.load(request.tileId)
-      const decision = decide(state, { type: 'Arrive', ...request, blocked }, clock(), rules)
+      const decision = decide(
+        state,
+        { type: 'Arrive', ...request, blocked, passing },
+        clock(),
+        rules,
+      )
       if (!decision.ok) throw new Error(`Arrivée ${request.expeditionId} impossible`)
       const messages = decision.events.flatMap((event) => messagesOf(map, request.tileId, event))
       await repo.save(request.tileId, version, decision.events, messages)
@@ -295,70 +345,113 @@ export function createTerritoryService(
    */
   async function step({ expeditionId, index }: MarchStep) {
     const store = marchRepository()
-    const engaged = await withOptimisticRetry(async (): Promise<ExpeditionArrival | null> => {
-      const { state, version } = await store.load(expeditionId)
-      const { march } = state
-      if (!march || state.status !== 'marching' || index !== state.index + 1) return null
-      const at = clock()
-      // Une marche d'une carte précédente s'efface : ses troupes sont déjà rentrées.
-      if (march.world < (await repo.world()).world) {
-        await store.save(expeditionId, version, [{ type: 'MarchEnded', data: { index, at } }], [])
-        return null
-      }
-      const tileId = march.path[index] as string
-      const owner = await villageOwner(tileId)
-      const holder = (await repo.load(tileId)).state.owner?.id ?? null
-      const outcome = stepOutcome(march, index, holder, owner)
-      // Un raid arrivé au bout de son chemin : la bataille est livrée au village visé, par le
-      // Village, et la marche est close dans la même transaction.
-      if (outcome === 'arrive' && march.raid) {
-        const raid: RaidRequest = {
-          raidId: expeditionId,
-          attackerId: march.playerId,
-          attackerName: march.playerName,
-          defenderId: march.raid.defenderId,
-          units: full(march.units),
-          returnMs: march.stepMs * march.path.length,
+    const engaged = await withOptimisticRetry(
+      async (): Promise<{
+        arrival: ExpeditionArrival
+        passing: boolean
+      } | null> => {
+        const { state, version } = await store.load(expeditionId)
+        const { march } = state
+        if (!march) return null
+        const arrival = (tileId: string) => ({
+          arrival: {
+            expeditionId,
+            playerId: march.playerId,
+            playerName: march.playerName,
+            tileId,
+            units: march.units,
+            world: march.world,
+            returnTo: march.returnTo,
+          },
+          passing: march.raid !== undefined,
+        })
+        // Un pas rejoué sur une armée déjà arrêtée reprend son arrivée, qui est idempotente.
+        if (state.status === 'halted' && index === state.index) {
+          return arrival(march.path[index] as string)
         }
-        await store.save(
-          expeditionId,
-          version,
-          [{ type: 'MarchEnded', data: { index, at } }],
-          [{ topic: REALM_TOPICS.raid, payload: raid }],
-        )
-        return null
-      }
-      if (outcome === 'pass') {
-        await store.save(
-          expeditionId,
-          version,
-          [{ type: 'MarchAdvanced', data: { index, at } }],
-          [stepMessage(expeditionId, index + 1, march.stepMs)],
-        )
-        return null
-      }
-      return {
-        expeditionId,
-        playerId: march.playerId,
-        playerName: march.playerName,
-        tileId,
-        units: march.units,
-        world: march.world,
-        returnTo: march.returnTo,
-      }
-    })
+        if (state.status !== 'marching' || index !== state.index + 1) return null
+        const at = clock()
+        // Une marche d'une carte précédente s'efface : ses troupes sont déjà rentrées.
+        if (march.world < (await repo.world()).world) {
+          await store.save(expeditionId, version, [{ type: 'MarchEnded', data: { index, at } }], [])
+          return null
+        }
+        const tileId = march.path[index] as string
+        const owner = await villageOwner(tileId)
+        const holder = (await repo.load(tileId)).state.owner?.id ?? null
+        const outcome = stepOutcome(march, index, holder, owner)
+        // Un raid arrivé au bout de son chemin : la bataille est livrée au village visé, par le
+        // Village, et la marche est close dans la même transaction.
+        if (outcome === 'arrive' && march.raid) {
+          const raid: RaidRequest = {
+            raidId: expeditionId,
+            attackerId: march.playerId,
+            attackerName: march.playerName,
+            defenderId: march.raid.defenderId,
+            units: full(march.units),
+            returnMs: march.stepMs * march.path.length,
+          }
+          await store.save(
+            expeditionId,
+            version,
+            [{ type: 'MarchEnded', data: { index, at } }],
+            [{ topic: REALM_TOPICS.raid, payload: raid }],
+          )
+          return null
+        }
+        if (outcome === 'pass') {
+          await store.save(
+            expeditionId,
+            version,
+            [{ type: 'MarchAdvanced', data: { index, at } }],
+            [stepMessage(expeditionId, index + 1, march.stepMs)],
+          )
+          return null
+        }
+        // L'armée s'arrête sur la case : elle ne peut plus être rappelée avant l'issue.
+        await store.save(expeditionId, version, [{ type: 'MarchHalted', data: { index, at } }], [])
+        return arrival(tileId)
+      },
+    )
     if (!engaged) return
-    // L'armée s'arrête sur la case : la case décide (occupation, assaut ou demi-tour), puis la
-    // marche est close. L'arrivée est idempotente : un nouvel essai ne la rejoue pas.
-    await arrive(engaged)
+    // L'armée s'arrête sur la case : la case décide (occupation, assaut ou demi-tour). L'arrivée
+    // est idempotente : un nouvel essai ne la rejoue pas. Un raid apprend l'issue du combat par
+    // un message de la case (engaged) ; toute autre marche est close ici.
+    await arrive(engaged.arrival, engaged.passing)
+    if (engaged.passing) return
     await withOptimisticRetry(async () => {
       const { state, version } = await store.load(expeditionId)
-      if (state.status !== 'marching') return
+      if (state.status !== 'halted') return
       await store.save(
         expeditionId,
         version,
         [{ type: 'MarchEnded', data: { index, at: clock() } }],
         [],
+      )
+    })
+  }
+
+  /**
+   * Issue du combat d'un raid sur une case de son chemin : vainqueur, il reprend sa marche avec
+   * ses survivants ; sinon sa marche est close. Une issue en double ne produit rien.
+   */
+  function engaged({ expeditionId, tileId, survivors }: MarchEngaged) {
+    const store = marchRepository()
+    return withOptimisticRetry(async () => {
+      const { state, version } = await store.load(expeditionId)
+      const { march } = state
+      const { index } = state
+      if (!march || state.status !== 'halted' || march.path[index] !== tileId) return
+      const at = clock()
+      if (!survivors || headcount(survivors) === 0) {
+        await store.save(expeditionId, version, [{ type: 'MarchEnded', data: { index, at } }], [])
+        return
+      }
+      await store.save(
+        expeditionId,
+        version,
+        [{ type: 'MarchFought', data: { index, units: survivors, at } }],
+        [stepMessage(expeditionId, index + 1, march.stepMs)],
       )
     })
   }
@@ -461,6 +554,7 @@ export function createTerritoryService(
     arrive,
     startMarch,
     step,
+    engaged,
     recallMarch,
     recall,
     reset,

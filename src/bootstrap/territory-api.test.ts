@@ -187,7 +187,7 @@ describe('API du territoire', () => {
     })
   })
 
-  it('arrête un raid sur une case tenue rencontrée en chemin, avant le village visé', async () => {
+  it('livre combat sur une case tenue rencontrée en chemin, puis poursuit le raid', async () => {
     const api = await createTestApi()
     await arm(api, 'alice', 'Valombre', 3)
     await arm(api, NINA, 'Brumeval', 8)
@@ -214,13 +214,20 @@ describe('API du territoire', () => {
     ])
     api.advance(30)
 
-    // Le combat a eu lieu sur la case : Nina la prend, et le village d'Alice n'est pas pillé.
-    expect((await mapOf(api)).tiles).toMatchObject([{ tileId: TILE, ownerId: NINA }])
+    // Le combat a eu lieu sur la case : la garnison d'Alice est défaite et la case libérée,
+    // puis les survivants de Nina poursuivent leur marche jusqu'au village d'Alice.
+    expect((await mapOf(api)).tiles).toEqual([])
+    expect((await villageOf(api)).tiles).toEqual([])
     const after = await villageOf(api, NINA)
+    const onTile = after.reports.find((r) => r.tileId === TILE)
+    expect(onTile).toMatchObject({ role: 'attack', outcome: 'victory' })
+    expect(onTile?.losses.soldier).toBeLessThan(8)
+    const atVillage = after.reports.find((r) => r.role === 'attack' && !r.tileId)
+    expect(atVillage).toMatchObject({ opponentId: 'alice' })
+    expect(atVillage?.losses.soldier).toBeLessThanOrEqual(8 - (onTile?.losses.soldier ?? 0))
     expect(after.campaigns).toEqual([])
-    expect(after.reports[0]).toMatchObject({ tileId: TILE, outcome: 'victory' })
     const defender = await villageOf(api)
-    expect(defender.reports.some((r) => r.role === 'defense' && !r.tileId)).toBe(false)
+    expect(defender.reports.some((r) => r.role === 'defense' && !r.tileId)).toBe(true)
   })
 
   it('refuse une case hors de portée (422)', async () => {

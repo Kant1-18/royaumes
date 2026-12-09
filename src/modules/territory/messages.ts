@@ -3,6 +3,7 @@ import type { TerritoryService } from './application/territory-service'
 import {
   ExpeditionArrival,
   ExpeditionMarch,
+  MarchEngaged,
   MarchStep,
   TERRITORY_TOPICS,
   WorldReset,
@@ -21,5 +22,6 @@ export function createTerritoryHandlers(service: TerritoryService): Record<strin
     [TERRITORY_TOPICS.march]: (message) =>
       service.startMarch(ExpeditionMarch.parse(message.payload)),
     [TERRITORY_TOPICS.step]: (message) => service.step(MarchStep.parse(message.payload)),
+    [TERRITORY_TOPICS.engaged]: (message) => service.engaged(MarchEngaged.parse(message.payload)),
   }
 }
