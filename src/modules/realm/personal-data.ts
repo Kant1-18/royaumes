@@ -15,6 +15,12 @@ export function redactVillageEvent(event: StoredEvent, playerId: string) {
     const style = event.data.style as Record<string, unknown>
     return style.motto === '' ? null : { ...event.data, style: { ...style, motto: '' } }
   }
+  // Le nom de la colonie qu'un colon part fonder, dans le flux du joueur.
+  if (event.type === 'ExpeditionSent' && event.stream === villageChannel(playerId)) {
+    const settle = event.data.settle as Record<string, unknown> | undefined
+    if (!settle || settle.name === ERASED_VILLAGE) return null
+    return { ...event.data, settle: { ...settle, name: ERASED_VILLAGE } }
+  }
   // Champ du nom à effacer, selon l'événement : null si l'événement ne nomme pas ce joueur.
   const field = (() => {
     if (event.type === 'VillageFounded' && event.stream === villageChannel(playerId)) return 'name'

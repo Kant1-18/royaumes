@@ -273,21 +273,37 @@ describe('Nouvelle carte', () => {
     const alice = await villageOf(api)
     expect(alice).toMatchObject({ world: 1, seed: reset.seed, tiles: [], colonies: [] })
     expect(alice.army.soldier).toBe(0)
-    expect(alice.home).not.toEqual(before.home)
     expect(alice.ratesPerMinute.wood).toBeLessThan(before.ratesPerMinute.wood)
+
+    // Les villages ont quitté la carte : chaque joueur doit rejoindre la partie.
+    expect(alice).toMatchObject({ unplaced: true, home: null })
+    expect(((await (await api.get('/api/map')).json()) as WorldMap).villages).toEqual([])
+    const blocked = await api.post('/api/realm/village/expeditions', {
+      tileId: TILE,
+      units: { soldier: 1 },
+    })
+    expect(blocked.status).toBe(409)
 
     // L'armée restée au village de Nina est intacte.
     expect((await villageOf(api, NINA)).army.soldier).toBe(8)
 
+    // Chaque joueur rejoint la partie : son village est placé, loin de l'autre.
+    expect((await api.post('/api/realm/village/join', {})).status).toBe(200)
+    expect((await api.post('/api/realm/village/join', {}, NINA)).status).toBe(200)
+    expect((await api.post('/api/realm/village/join', {})).status).toBe(409)
+    const joined = await villageOf(api)
+    expect(joined.unplaced).toBe(false)
+    expect(joined.home).not.toEqual(before.home)
+
     // La carte présente les villages à leur nouvelle case, loin l'un de l'autre.
     const world = (await (await api.get('/api/map')).json()) as WorldMap
     const nina = await villageOf(api, NINA)
-    expect(world.villages.find((v) => v.playerId === 'alice')).toMatchObject(alice.home ?? {})
+    expect(world.villages.find((v) => v.playerId === 'alice')).toMatchObject(joined.home ?? {})
     expect(world.villages.find((v) => v.playerId === NINA)).toMatchObject(nina.home ?? {})
-    expect(hexDistance(alice.home as Hex, nina.home as Hex)).toBeGreaterThanOrEqual(8)
+    expect(hexDistance(joined.home as Hex, nina.home as Hex)).toBeGreaterThanOrEqual(8)
 
     // Une expédition sur la nouvelle carte s'établit sur une case productive de ce terrain.
-    const home = alice.home as Hex
+    const home = joined.home as Hex
     let target: Hex | null = null
     for (let y = home.y - 3; y <= home.y + 3 && !target; y++) {
       for (let x = home.x - 3; x <= home.x + 3 && !target; x++) {

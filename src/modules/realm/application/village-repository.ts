@@ -43,6 +43,15 @@ export interface VillageRepository {
   /** Carte courante : son numéro, sa graine (0 et 0 pour la carte d'origine), et la version. */
   world(): Promise<World & { version: number }>
 
+  /** Joueurs qui votent pour une nouvelle carte, depuis le dernier tirage, et la version. */
+  votes(): Promise<{ voters: string[]; version: number }>
+
+  /**
+   * Enregistre un vote (cast) ou son retrait ; une ConcurrencyError est levée si le flux des
+   * cartes a changé entre-temps.
+   */
+  saveVote(expectedVersion: number, playerId: string, cast: boolean, at: number): Promise<void>
+
   /**
    * Enregistre une nouvelle carte, avec les messages qui l'annoncent aux autres modules.
    * Une ConcurrencyError est levée si une autre carte a été tirée entre-temps.

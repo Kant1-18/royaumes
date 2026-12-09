@@ -577,6 +577,12 @@ a.button {
 @media (min-width: 1240px) {
   .war-stage { position: relative; left: 50%; width: min(1760px, calc(100vw - 48px)); margin-left: calc(-1 * min(880px, 50vw - 24px)); }
 }
+.war-map { position: relative; min-width: 0; }
+.join-overlay { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; padding: 20px; border-radius: var(--radius); background: rgba(10, 14, 22, 0.58); backdrop-filter: blur(3px); }
+.join-card { max-width: 420px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.join-card h2 { margin: 0; font-family: var(--font-display); }
+.join-button { font-size: 1.1rem; padding: 14px 22px; }
+.reset-vote { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .war-side { height: var(--map-height); overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 10px; }
 .war-side h2 { margin: 4px 0; font-family: var(--font-display); }
 .war-side > div > button.ghost { width: 100%; margin-top: 10px; }

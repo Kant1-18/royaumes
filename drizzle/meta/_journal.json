@@ -148,6 +148,13 @@
       "when": 1796833113772,
       "tag": "0020_retrait_donjon_taverne",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796837416576,
+      "tag": "0021_villages_places",
+      "breakpoints": true
     }
   ]
 }

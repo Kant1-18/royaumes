@@ -85,6 +85,11 @@ export interface VillageState {
    */
   home: Hex | null
   /**
+   * Village pas encore placé sur la carte courante : après une nouvelle carte, le joueur
+   * choisit de rejoindre la partie, et son village reçoit alors une case.
+   */
+  unplaced?: true
+  /**
    * Carte sur laquelle se trouve le village : son numéro (0 pour la carte d'origine) et sa
    * graine, dont découle le terrain de chaque case. Une nouvelle carte remet le compte à zéro.
    */
@@ -164,6 +169,11 @@ export interface Expedition {
   path?: string[]
   /** Renfort de la garnison d'un bourg du joueur : la case visée est celle du bourg. */
   garrison?: true
+  /**
+   * Colon en route pour fonder une colonie sur la case visée : la colonie à fonder, et son
+   * coût, payé au départ et rendu si le colon ne peut pas s'installer.
+   */
+  settle?: SettlerMission
   /** Durée de chaque pas de la marche. */
   stepMs?: number
   units: Partial<Army>
@@ -172,6 +182,13 @@ export interface Expedition {
   /** Rappel : instant où l'armée a fait demi-tour, et instant de son retour au village. */
   recalledAt?: number
   returnsAt?: number
+}
+
+/** Colonie qu'un colon part fonder. */
+export interface SettlerMission {
+  colonyId: string
+  name: string
+  cost: Partial<Stock>
 }
 
 /** Case annoncée par le Territoire. */
@@ -259,6 +276,8 @@ export interface RaidReport {
   at: number
   /** Case disputée, pour une bataille de territoire ; absente pour l'attaque d'un village. */
   tileId?: string
+  /** Installation d'un colon : colonie fondée (victoire), ou colon refoulé (défaite). */
+  settle?: true
 }
 
 /** Issue d'un mouvement de ressources. */
@@ -312,7 +331,13 @@ export type VillageEvent =
    * Nouvelle carte : le village est replacé, ses colonies et ses terres disparaissent, et ses
    * expéditions en route rentrent au village.
    */
-  | { type: 'VillageRelocated'; data: { world: number; seed: MapSeed; home: Hex; at: number } }
+  | {
+      type: 'VillageRelocated'
+      /** home absent : le village attend que son joueur rejoigne la partie (VillageJoined). */
+      data: { world: number; seed: MapSeed; home?: Hex; at: number }
+    }
+  /** Le joueur rejoint la partie en cours : son village reçoit une case de la carte. */
+  | { type: 'VillageJoined'; data: { home: Hex; at: number } }
   | {
       type: 'BuildingUpgraded'
       data: { building: Building; toLevel: number; cost: Partial<Stock>; at: number }
@@ -374,7 +399,21 @@ export type VillageEvent =
   // comme ceux du village principal.
   | {
       type: 'ColonyFounded'
-      data: { colonyId: string; name: string; tileId: string; cost: Partial<Stock>; at: number }
+      data: {
+        colonyId: string
+        name: string
+        tileId: string
+        cost: Partial<Stock>
+        at: number
+        /** Colonie fondée par un colon : l'expédition qu'il menait, et sa garnison. */
+        expeditionId?: string
+        garrison?: Partial<Army>
+      }
+    }
+  /** Le colon n'a pas pu s'installer : le coût de la colonie est rendu, ses troupes rentrent. */
+  | {
+      type: 'SettlementFailed'
+      data: { expeditionId: string; tileId: string; refund: Partial<Stock>; at: number }
     }
   /** Territoire unifié autour du village ou d'une colonie : le joueur monte d'un rang. */
   | {
@@ -413,6 +452,8 @@ export type VillageEvent =
         arrivesAt: number
         /** Renfort de la garnison d'un bourg du joueur. */
         garrison?: true
+        /** Colon en route pour fonder une colonie. */
+        settle?: SettlerMission
       }
     }
   /** Rappel d'une expédition en marche : l'armée fait demi-tour. */
@@ -511,7 +552,25 @@ export type VillageEvent =
 export type VillageCommand =
   /** home : case choisie par le service parmi les emplacements libres de la carte courante. */
   | { type: 'FoundVillage'; name: string; home?: Hex; world?: number; seed?: MapSeed }
-  | { type: 'RelocateVillage'; world: number; seed: MapSeed; home: Hex }
+  /** home absent : le village quitte la carte, jusqu'à ce que son joueur rejoigne la partie. */
+  | { type: 'RelocateVillage'; world: number; seed: MapSeed; home?: Hex }
+  /** Rejoint la partie en cours : home, case choisie par le service parmi les emplacements libres. */
+  | { type: 'JoinWorld'; home: Hex }
+  /**
+   * Envoie un colon fonder une colonie sur une case lointaine, escorté de troupes qui en
+   * deviendront la garnison.
+   */
+  | {
+      type: 'SendSettler'
+      expeditionId: string
+      colonyId: string
+      playerId: string
+      tileId: string
+      name: string
+      /** Escorte du colon. */
+      units: Partial<Army>
+      path?: string[]
+    }
   | { type: 'UpgradeBuilding'; building: Building }
   | {
       type: 'TrainUnits'
@@ -616,6 +675,19 @@ export type TerritoryCommand =
   | { type: 'RecordRecall'; expeditionId: string; returnsAt: number }
   /** Le Territoire remet au bourg les troupes de renfort arrivées à sa case. */
   | { type: 'RecordGarrison'; expeditionId: string; site: string; units: Partial<Army> }
+  /** Le Territoire annonce l'issue de l'installation d'un colon. */
+  | {
+      type: 'RecordSettlement'
+      expeditionId: string
+      tileId: string
+      outcome: 'founded' | 'failed'
+      colonyId: string
+      name: string
+      /** Escorte du colon, qui devient la garnison de la colonie. */
+      garrison: Partial<Army>
+      /** Coût payé au départ, rendu en cas d'échec. */
+      cost: Partial<Stock>
+    }
   /** Le Territoire annonce l'unification du territoire autour d'un lieu du joueur. */
   | {
       type: 'RecordUnification'
@@ -683,6 +755,13 @@ export type DomainError =
   | { code: 'TILE_ALREADY_SETTLED' }
   | { code: 'COLONY_NOT_FOUND' }
   | { code: 'COLONY_LEVEL_CAP'; building: ColonyBuilding | 'wall'; max: number }
+  /** Le village n'est pas encore placé sur la carte courante : le joueur doit la rejoindre. */
+  | { code: 'NOT_PLACED' }
+  | { code: 'ALREADY_PLACED' }
+  /** Il faut un colon pour fonder une colonie lointaine. */
+  | { code: 'SETTLER_REQUIRED' }
+  /** Le colon ne part qu'en colonisation : ni expédition, ni raid, ni garnison. */
+  | { code: 'SETTLER_RESERVED' }
 
 export type Decision = { ok: true; events: VillageEvent[] } | { ok: false; error: DomainError }
 
@@ -743,6 +822,26 @@ export function accrue(state: VillageState, at: number): VillageState {
   for (const batch of done) army = addUnits(army, { [batch.unit]: batch.count })
   return { ...current, army, training: current.training.filter((batch) => batch.readyAt > at) }
 }
+
+/** Rapport de l'installation d'un colon : colonie fondée, ou colon refoulé. */
+const settleReport = (
+  expeditionId: string,
+  tileId: string,
+  founded: boolean,
+  at: number,
+): RaidReport => ({
+  raidId: `${expeditionId}:settle`,
+  role: 'attack',
+  opponentId: '',
+  opponentName: '',
+  outcome: founded ? 'victory' : 'defeat',
+  losses: NO_ARMY,
+  enemyLosses: NO_ARMY,
+  loot: {},
+  at,
+  tileId,
+  settle: true,
+})
 
 /** Ajoute un rapport en tête de la liste, et ne conserve que les plus récents. */
 const withReport = (reports: RaidReport[], report: RaidReport) =>
@@ -859,15 +958,48 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
 
     case 'ColonyFounded': {
       const current = accrue(state, event.data.at)
-      const { colonyId, name, tileId, at } = event.data
+      const { colonyId, name, tileId, at, expeditionId, garrison } = event.data
       const levels = Object.fromEntries(BUILDINGS.map((b) => [b, 0])) as Levels
+      // Colonie d'un colon : son expédition s'achève, et son escorte y reste en garnison.
+      const expeditions = { ...current.expeditions }
+      if (expeditionId) delete expeditions[expeditionId]
+      const kept = garrison ? positiveUnits(garrison) : {}
       return {
         ...current,
+        ...(expeditionId
+          ? { reports: withReport(current.reports, settleReport(expeditionId, tileId, true, at)) }
+          : {}),
         stock: addTo(current.stock, event.data.cost, -1),
+        expeditions,
+        ...(expeditionId
+          ? { settled: { ...current.settled, [`${expeditionId}:settle`]: true as const } }
+          : {}),
         colonies: {
           ...current.colonies,
-          [colonyId]: { colonyId, name, tileId, levels, foundedAt: at },
+          [colonyId]: {
+            colonyId,
+            name,
+            tileId,
+            levels,
+            foundedAt: at,
+            ...(Object.keys(kept).length > 0 ? { garrison: kept } : {}),
+          },
         },
+      }
+    }
+
+    case 'SettlementFailed': {
+      const current = accrue(state, event.data.at)
+      const { [event.data.expeditionId]: _failed, ...expeditions } = current.expeditions
+      return {
+        ...current,
+        stock: addTo(current.stock, event.data.refund, 1),
+        expeditions,
+        reports: withReport(
+          current.reports,
+          settleReport(event.data.expeditionId, event.data.tileId, false, event.data.at),
+        ),
+        settled: { ...current.settled, [`${event.data.expeditionId}:settle`]: true },
       }
     }
 
@@ -984,6 +1116,8 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
       return {
         ...current,
         army: addUnits(current.army, data.units, -1),
+        // Le colon emporte le coût de sa colonie, payé au départ.
+        stock: data.settle ? addTo(current.stock, data.settle.cost, -1) : current.stock,
         expeditions: { ...current.expeditions, [data.expeditionId]: { ...data } },
       }
     }
@@ -992,14 +1126,20 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
       // La production des terres et des colonies est acquise jusqu'à cet instant.
       const current = accrue(state, event.data.at)
       let army = current.army
+      let stock = current.stock
       for (const expedition of Object.values(current.expeditions)) {
         army = addUnits(army, { ...NO_ARMY, ...expedition.units })
+        // Un colon en route rentre lui aussi : le coût de sa colonie est rendu.
+        if (expedition.settle) stock = addTo(stock, expedition.settle.cost, 1)
       }
+      const { unplaced: _unplaced, ...rest } = current
       return {
-        ...current,
+        ...rest,
         world: event.data.world,
         seed: event.data.seed,
-        home: event.data.home,
+        home: event.data.home ?? null,
+        ...(event.data.home ? {} : { unplaced: true as const }),
+        stock,
         army,
         expeditions: {},
         territory: {},
@@ -1007,6 +1147,11 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
         colonies: {},
         rank: 0,
       }
+    }
+
+    case 'VillageJoined': {
+      const { unplaced: _unplaced, ...rest } = state
+      return { ...rest, home: event.data.home }
     }
 
     case 'TileUpdated': {
@@ -1066,12 +1211,17 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
       const expeditions = { ...current.expeditions }
       const campaigns = { ...current.campaigns }
       const [marchId, kind] = event.data.returnId.split(':')
+      let stock = current.stock
       if (kind === 'recall' && marchId) {
+        // Un colon rappelé rentre avec le coût de sa colonie, qui est rendu.
+        const settle = expeditions[marchId]?.settle
+        if (settle) stock = addTo(stock, settle.cost, 1)
         delete expeditions[marchId]
         delete campaigns[marchId]
       }
       return {
         ...current,
+        stock,
         army: addUnits(current.army, event.data.units),
         expeditions,
         campaigns,
@@ -1249,6 +1399,11 @@ export function colonyCost(founded: number): Partial<Stock> {
   }
   return cost
 }
+
+/** Colonies fondées, et celles que des colons en route vont fonder : elles fixent le coût. */
+export const plannedColonies = (state: VillageState) =>
+  Object.keys(state.colonies).length +
+  Object.values(state.expeditions).filter((expedition) => expedition.settle).length
 
 /** Niveau maximal d'un bâtiment de colonie : une part du niveau du village principal. */
 export const colonyCap = (mainLevel: number) => Math.floor(mainLevel * COLONY_LEVEL_RATIO)
@@ -1516,6 +1671,7 @@ export function decide(state: VillageState, command: VillageCommand, now: number
 
     case 'FoundColony': {
       if (!state.founded) return { ok: false, error: { code: 'NOT_FOUNDED' } }
+      if (state.unplaced) return { ok: false, error: { code: 'NOT_PLACED' } }
       const colonies = Object.values(state.colonies)
       if (colonies.some((colony) => colony.tileId === command.tileId)) {
         return { ok: false, error: { code: 'TILE_ALREADY_SETTLED' } }
@@ -1525,7 +1681,7 @@ export function decide(state: VillageState, command: VillageCommand, now: number
         return { ok: false, error: { code: 'TILE_NOT_HELD' } }
       }
       const current = accrue(state, now)
-      const cost = colonyCost(colonies.length)
+      const cost = colonyCost(plannedColonies(state))
       const missing = missingFor(current.stock, cost)
       if (Object.keys(missing).length > 0) {
         return { ok: false, error: { code: 'INSUFFICIENT_RESOURCES', missing } }
@@ -1577,6 +1733,10 @@ export function decide(state: VillageState, command: VillageCommand, now: number
 
     case 'SendExpedition': {
       if (!state.founded) return { ok: false, error: { code: 'NOT_FOUNDED' } }
+      if (state.unplaced) return { ok: false, error: { code: 'NOT_PLACED' } }
+      if ((command.units.settler ?? 0) > 0) {
+        return { ok: false, error: { code: 'SETTLER_RESERVED' } }
+      }
       const tile = hexOf(command.tileId)
       if (!tile || !isClaimable(tile, state.seed)) {
         return { ok: false, error: { code: 'TILE_NOT_CLAIMABLE' } }
@@ -1626,6 +1786,10 @@ export function decide(state: VillageState, command: VillageCommand, now: number
 
     case 'SendGarrison': {
       if (!state.founded) return { ok: false, error: { code: 'NOT_FOUNDED' } }
+      if (state.unplaced) return { ok: false, error: { code: 'NOT_PLACED' } }
+      if ((command.units.settler ?? 0) > 0) {
+        return { ok: false, error: { code: 'SETTLER_RESERVED' } }
+      }
       const colony = state.colonies[command.colonyId]
       const tile = colony ? hexOf(colony.tileId) : null
       if (!colony?.borough || !tile) return { ok: false, error: { code: 'COLONY_NOT_FOUND' } }
@@ -1734,7 +1898,116 @@ export function decide(state: VillageState, command: VillageCommand, now: number
       const { world, seed, home } = command
       return {
         ok: true,
-        events: [{ type: 'VillageRelocated', data: { world, seed, home, at: now } }],
+        events: [
+          { type: 'VillageRelocated', data: { world, seed, ...(home ? { home } : {}), at: now } },
+        ],
+      }
+    }
+
+    case 'JoinWorld': {
+      if (!state.founded) return { ok: false, error: { code: 'NOT_FOUNDED' } }
+      if (!state.unplaced) return { ok: false, error: { code: 'ALREADY_PLACED' } }
+      return {
+        ok: true,
+        events: [{ type: 'VillageJoined', data: { home: command.home, at: now } }],
+      }
+    }
+
+    case 'SendSettler': {
+      if (!state.founded) return { ok: false, error: { code: 'NOT_FOUNDED' } }
+      if (state.unplaced) return { ok: false, error: { code: 'NOT_PLACED' } }
+      const tile = hexOf(command.tileId)
+      if (!tile || !isClaimable(tile, state.seed)) {
+        return { ok: false, error: { code: 'TILE_NOT_CLAIMABLE' } }
+      }
+      const home = homeOf(state, command.playerId)
+      if (
+        sameHex(tile, home) ||
+        Object.values(state.colonies).some((colony) => colony.tileId === command.tileId)
+      ) {
+        return { ok: false, error: { code: 'TILE_ALREADY_SETTLED' } }
+      }
+      const escort = positiveUnits({ ...command.units, settler: 0 })
+      const units = { ...escort, settler: 1 }
+      const current = accrue(state, now)
+      if ((current.army.settler ?? 0) < 1) return { ok: false, error: { code: 'SETTLER_REQUIRED' } }
+      const missingTroops = missingUnits(current.army, units)
+      if (Object.keys(missingTroops).length > 0) {
+        return { ok: false, error: { code: 'NOT_ENOUGH_UNITS', missing: missingTroops } }
+      }
+      const sappers = escort.sapper ?? 0
+      const needed = SAPPERS_REQUIRED[terrainOf(tile, state.seed)] ?? 0
+      if (sappers < needed) return { ok: false, error: { code: 'SAPPERS_REQUIRED', count: needed } }
+      const cost = colonyCost(plannedColonies(state))
+      const missing = missingFor(current.stock, cost)
+      if (Object.keys(missing).length > 0) {
+        return { ok: false, error: { code: 'INSUFFICIENT_RESOURCES', missing } }
+      }
+      // Le colon part de n'importe quel lieu du joueur, et traverse la carte s'il le faut.
+      const march = marchOf(
+        settlementsOf(state, command.playerId),
+        tile,
+        sappers,
+        state.seed,
+        command.path,
+        () => MAX_RAID_MARCH,
+      )
+      if (!march) return { ok: false, error: { code: 'INVALID_PATH' } }
+      const from = sameHex(march.origin, home) ? undefined : tileIdOf(march.origin)
+      const stepMs = marchStepMs(units, march.path.length)
+      return {
+        ok: true,
+        events: [
+          {
+            type: 'ExpeditionSent',
+            data: {
+              expeditionId: command.expeditionId,
+              tileId: command.tileId,
+              ...(from ? { from } : {}),
+              path: march.path.map(tileIdOf),
+              stepMs,
+              units,
+              at: now,
+              arrivesAt: now + stepMs * march.path.length,
+              settle: { colonyId: command.colonyId, name: command.name.trim(), cost },
+            },
+          },
+        ],
+      }
+    }
+
+    case 'RecordSettlement': {
+      const key = `${command.expeditionId}:settle`
+      if (key in state.settled) return { ok: true, events: [] }
+      if (!state.founded) return { ok: false, error: { code: 'NOT_FOUNDED' } }
+      const { expeditionId, tileId } = command
+      if (command.outcome === 'failed') {
+        return {
+          ok: true,
+          events: [
+            {
+              type: 'SettlementFailed',
+              data: { expeditionId, tileId, refund: command.cost, at: now },
+            },
+          ],
+        }
+      }
+      return {
+        ok: true,
+        events: [
+          {
+            type: 'ColonyFounded',
+            data: {
+              colonyId: command.colonyId,
+              name: command.name,
+              tileId,
+              cost: {},
+              at: now,
+              expeditionId,
+              garrison: positiveUnits(command.garrison),
+            },
+          },
+        ],
       }
     }
 
@@ -1818,6 +2091,10 @@ export function decide(state: VillageState, command: VillageCommand, now: number
 
     case 'LaunchRaid': {
       if (!state.founded) return { ok: false, error: { code: 'NOT_FOUNDED' } }
+      if (state.unplaced) return { ok: false, error: { code: 'NOT_PLACED' } }
+      if ((command.units.settler ?? 0) > 0) {
+        return { ok: false, error: { code: 'SETTLER_RESERVED' } }
+      }
       if (command.targetId === command.attackerId) {
         return { ok: false, error: { code: 'CANNOT_ATTACK_SELF' } }
       }
@@ -1976,6 +2253,8 @@ export interface VillageView {
   seed: MapSeed
   /** Case du village ; null pour un village plus ancien, placé d'après son identifiant. */
   home: Hex | null
+  /** Vrai tant que le joueur n'a pas rejoint la carte courante : son village n'y est pas. */
+  unplaced: boolean
   name: string
   stock: Stock
   levels: Levels
@@ -2072,6 +2351,7 @@ export function toView(state: VillageState, now: number): VillageView {
   return {
     name: current.name,
     home: current.home,
+    unplaced: current.unplaced === true,
     world: current.world,
     seed: current.seed,
     stock: current.stock,
@@ -2099,7 +2379,7 @@ export function toView(state: VillageState, now: number): VillageView {
     colonies: Object.values(current.colonies)
       .sort((a, b) => a.foundedAt - b.foundedAt)
       .map((colony) => colonyView(colony, current.levels)),
-    nextColonyCost: colonyCost(Object.keys(current.colonies).length),
+    nextColonyCost: colonyCost(plannedColonies(current)),
     rank: current.rank ?? 0,
     asOf: now,
   }

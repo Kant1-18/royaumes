@@ -8,6 +8,7 @@ import {
   RaidRequest,
   RaidReturnRequest,
   REALM_TOPICS,
+  SettlementRequest,
   SiteUnifiedRequest,
   TerritoryReportRequest,
   TileUpdateRequest,
@@ -50,6 +51,8 @@ export function createRealmHandlers(service: VillageService): Record<string, Mes
       service.fromTerritory(ExpeditionRecallRequest.parse(message.payload), 'recall'),
     [REALM_TOPICS.garrisonArrived]: (message) =>
       service.fromTerritory(GarrisonArrivedRequest.parse(message.payload), 'garrison'),
+    [REALM_TOPICS.settlement]: (message) =>
+      service.fromTerritory(SettlementRequest.parse(message.payload), 'settlement'),
     [REALM_TOPICS.siteUnified]: (message) =>
       service.fromTerritory(SiteUnifiedRequest.parse(message.payload), 'unify'),
     // Réponse de la Forge au retrait des objets forgés qui équipent un lot d'élite.

@@ -61,15 +61,19 @@ export function createEventStoreVillageRepository(store: EventStore): VillageRep
 
     // La case d'un village est la dernière enregistrée : à sa fondation, ou lors d'une nouvelle
     // carte. Un village fondé avant l'enregistrement des cases occupe celle de son identifiant.
+    // Un village replacé sans case attend que son joueur rejoigne la partie : il n'occupe
+    // aucune case tant qu'il ne l'a pas fait.
     async homes() {
       const events = await store.readAll({
         streamPrefix: VILLAGE_CHANNEL_PREFIX,
-        types: ['VillageFounded', 'VillageRelocated'],
+        types: ['VillageFounded', 'VillageRelocated', 'VillageJoined'],
       })
       const homes = new Map<string, Hex>()
       for (const e of events) {
         const playerId = e.stream.slice(VILLAGE_CHANNEL_PREFIX.length)
-        homes.set(playerId, (e.data as { home?: Hex }).home ?? coordinatesOf(playerId))
+        const home = (e.data as { home?: Hex }).home
+        if (e.type === 'VillageRelocated' && !home) homes.delete(playerId)
+        else homes.set(playerId, home ?? coordinatesOf(playerId))
       }
       return [...homes.values()]
     },
@@ -82,11 +86,30 @@ export function createEventStoreVillageRepository(store: EventStore): VillageRep
       return [...new Set(founded.map((e) => e.stream.slice(VILLAGE_CHANNEL_PREFIX.length)))]
     },
 
+    // Le flux des cartes contient aussi les votes : la carte courante est la dernière tirée.
     async world() {
       const events = await store.read(WORLD_STREAM)
-      const last = events.at(-1)
-      const data = (last?.data ?? { world: 0, seed: 0 }) as { world: number; seed: number }
-      return { world: data.world, seed: data.seed, version: last?.version ?? 0 }
+      const drawn = events.filter((e) => e.type === 'WorldRegenerated').at(-1)
+      const data = (drawn?.data ?? { world: 0, seed: 0 }) as { world: number; seed: number }
+      return { world: data.world, seed: data.seed, version: events.at(-1)?.version ?? 0 }
+    },
+
+    // Votes pour une nouvelle carte : ceux exprimés depuis le dernier tirage.
+    async votes() {
+      const events = await store.read(WORLD_STREAM)
+      const voters = new Set<string>()
+      for (const e of events) {
+        const { playerId } = e.data as { playerId?: string }
+        if (e.type === 'WorldRegenerated') voters.clear()
+        else if (e.type === 'ResetVoteCast' && playerId) voters.add(playerId)
+        else if (e.type === 'ResetVoteWithdrawn' && playerId) voters.delete(playerId)
+      }
+      return { voters: [...voters], version: events.at(-1)?.version ?? 0 }
+    },
+
+    async saveVote(expectedVersion, playerId, cast, at) {
+      const event = { type: cast ? 'ResetVoteCast' : 'ResetVoteWithdrawn', data: { playerId, at } }
+      await store.append(WORLD_STREAM, expectedVersion, [event as unknown as NewEvent])
     },
 
     async saveWorld(expectedVersion, world, at, messages) {

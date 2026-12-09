@@ -9,8 +9,10 @@ import {
   FoundVillageInput,
   HastenTrainingInput,
   LaunchRaidInput,
+  ResetVoteInput,
   SendExpeditionInput,
   SendGarrisonInput,
+  SendSettlerInput,
   TrainUnitsInput,
   UpgradeBuildingInput,
   UpgradeColonyInput,
@@ -38,6 +40,10 @@ const STATUS: Record<DomainError['code'], 404 | 409 | 422> = {
   TILE_ALREADY_SETTLED: 409,
   COLONY_NOT_FOUND: 404,
   COLONY_LEVEL_CAP: 409,
+  NOT_PLACED: 409,
+  ALREADY_PLACED: 409,
+  SETTLER_REQUIRED: 422,
+  SETTLER_RESERVED: 422,
 }
 
 /**
@@ -79,6 +85,34 @@ export function createRealmApi(
         const result = await service.regenerateWorld()
         await dispatch?.()
         return c.json(result)
+      })
+
+      // Vote pour une nouvelle carte : le premier vote ouvre le scrutin, la majorité stricte
+      // des joueurs fait tirer la carte.
+      .get('/world/vote', async (c) => c.json(await service.resetVote(c.var.userId)))
+      .post('/world/vote', validateJson(ResetVoteInput), async (c) => {
+        const result = await service.voteReset(c.var.userId, c.req.valid('json').vote)
+        if (!result) return c.json({ error: { code: 'NOT_FOUNDED' as const } }, 404)
+        if (result.reset) await dispatch?.()
+        return c.json(result)
+      })
+
+      // Rejoindre la partie en cours, après une nouvelle carte : le village y est placé.
+      .post('/village/join', async (c) => {
+        const result = await service.joinWorld(c.var.userId)
+        return result.ok
+          ? c.json({ view: result.view })
+          : c.json({ error: result.error }, STATUS[result.error.code])
+      })
+
+      // Colon : il part fonder une colonie loin des terres du village.
+      .post('/village/settlers', validateJson(SendSettlerInput), async (c) => {
+        const { tileId, name, units, path } = c.req.valid('json')
+        const result = await service.sendSettler(c.var.userId, tileId, name, units, path)
+        if (result.ok) await nudge()
+        return result.ok
+          ? c.json({ view: result.view }, 201)
+          : c.json({ error: result.error }, STATUS[result.error.code])
       })
 
       .post('/village', validateJson(FoundVillageInput), async (c) => {

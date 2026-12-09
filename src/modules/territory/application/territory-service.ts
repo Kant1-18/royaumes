@@ -13,6 +13,8 @@ import {
   NO_ARMY,
   type RaidRequest,
   REALM_TOPICS,
+  SETTLE_CLEARANCE,
+  type SettlementRequest,
   type SiteUnifiedRequest,
   type TerritoryReportRequest,
   type TileUpdateRequest,
@@ -347,6 +349,24 @@ export function createTerritoryService(
     nobility?: NobilityRepository
   },
 ) {
+  /**
+   * Vrai si un colon peut s'installer sur la case : ni village ni colonie dessus, et aucun lieu
+   * ni aucune terre d'un autre joueur à moins de SETTLE_CLEARANCE cases.
+   */
+  async function settleable(playerId: string, tileId: string) {
+    const center = hexOf(tileId)
+    if (!center || (await villageOwner(tileId)) !== null) return false
+    const near = [center, ...hexesWithin(center, SETTLE_CLEARANCE)]
+    const ids = new Set(near.map(tileIdOf))
+    const places = sites ? await sites() : []
+    if (places.some((place) => place.playerId !== playerId && ids.has(place.tileId))) return false
+    for (const id of ids) {
+      const owner = (await repo.load(id)).state.owner
+      if (owner && owner.id !== playerId) return false
+    }
+    return true
+  }
+
   /** Arrivée d'une expédition, remise par la boîte d'envoi à l'échéance de son trajet. */
   function arrive(request: ExpeditionArrival, passing = false) {
     return withOptimisticRetry(async () => {
@@ -445,6 +465,42 @@ export function createTerritoryService(
         const tile = (await repo.load(tileId)).state
         const holder = tile.unified ? null : (tile.owner?.id ?? null)
         const outcome = stepOutcome(march, index, holder, owner)
+        // Un colon ne combat pas : une route barrée, ou un voisin trop proche à l'arrivée, le
+        // fait rentrer avec son escorte. Sinon, la colonie est fondée, l'escorte en garnison.
+        if (march.settle && outcome !== 'pass') {
+          const founded = outcome === 'arrive' && (await settleable(march.playerId, tileId))
+          const { settler: _settler, ...escort } = march.units
+          const payload: SettlementRequest = {
+            playerId: march.playerId,
+            expeditionId,
+            tileId,
+            outcome: founded ? 'founded' : 'failed',
+            colonyId: march.settle.colonyId,
+            name: march.settle.name,
+            garrison: escort,
+            cost: march.settle.cost,
+          }
+          await store.save(
+            expeditionId,
+            version,
+            [{ type: 'MarchEnded', data: { index, at } }],
+            [
+              { topic: REALM_TOPICS.settlement, payload },
+              ...(founded
+                ? []
+                : [
+                    unitsReturn(
+                      march.playerId,
+                      `${expeditionId}:settler-back`,
+                      march.units,
+                      tileId,
+                      march.returnTo,
+                    ),
+                  ]),
+            ],
+          )
+          return null
+        }
         // Un raid arrivé au bout de son chemin : la bataille est livrée au village visé, par le
         // Village, et la marche est close dans la même transaction.
         if (outcome === 'arrive' && march.raid) {

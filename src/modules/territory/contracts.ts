@@ -4,7 +4,7 @@
  * validation et des fonctions pures, sans aucun code propre au serveur.
  */
 import { z } from 'zod'
-import { ArmyInput } from '@/modules/realm/contracts'
+import { ArmyInput, SettlerMissionInput } from '@/modules/realm/contracts'
 
 export type { TileError } from './domain/tile'
 
@@ -83,6 +83,8 @@ export const ExpeditionMarch = ExpeditionArrival.extend({
     .optional(),
   /** Renfort de la garnison d'un bourg du joueur, à la case visée. */
   garrison: z.boolean().optional(),
+  /** Colon qui part fonder une colonie à la case visée. */
+  settle: SettlerMissionInput.optional(),
 })
 export type ExpeditionMarch = z.infer<typeof ExpeditionMarch>
 

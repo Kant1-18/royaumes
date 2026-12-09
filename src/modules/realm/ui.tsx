@@ -68,9 +68,11 @@ import {
   marchStepMs,
   type RaidReport,
   RESOURCES,
+  type ResetVoteStatus,
   ROOF_COLORS,
   SAPPERS_REQUIRED,
   SEASONS,
+  SETTLE_CLEARANCE,
   type Season,
   type Settlement,
   type Stock,
@@ -122,6 +124,10 @@ const ERRORS: Record<ApiError['code'], string> = {
   TILE_ALREADY_SETTLED: 'Une colonie occupe déjà cette case.',
   COLONY_NOT_FOUND: "Cette colonie n'existe pas.",
   COLONY_LEVEL_CAP: 'Améliorez d’abord ce bâtiment au village principal.',
+  NOT_PLACED: 'Rejoignez d’abord la partie en cours depuis la carte.',
+  ALREADY_PLACED: 'Votre village est déjà sur la carte.',
+  SETTLER_REQUIRED: 'Il faut un colon, entraîné à la caserne, pour fonder une colonie lointaine.',
+  SETTLER_RESERVED: 'Le colon ne part que pour fonder une colonie.',
 }
 
 /** Indique si le stock couvre un coût ; faux si le coût est absent (niveau maximal). */
@@ -152,6 +158,7 @@ const UNIT_DESCRIPTIONS: Record<Unit, string> = {
   sapper: 'Dix sapeurs abattent un niveau du rempart adverse, jusqu’à la moitié',
   champion: "L'élite de l'armée, en attaque comme en défense",
   warlord: `+${Math.round(WARLORD_AURA * 100)} % à son armée (${WARLORD_MAX} au plus)`,
+  settler: 'Fonde une colonie loin de vos terres, à l’écart des autres seigneurs',
 }
 
 /** Quantité nulle de chaque sorte d'unités. */
@@ -1227,6 +1234,7 @@ function Barracks({
     knight: 2,
     champion: 2,
     warlord: 1,
+    settler: 1,
   }))
   // Objets forgés de l'atelier : ils équipent les unités d'élite.
   const { inventory } = useInventory(userId)
@@ -1432,7 +1440,7 @@ function marchOf(campaign: Campaign, from: Hex, to: Hex, now: number) {
 
 /** Curseurs de composition d'une armée, limités aux unités présentes au village. */
 function ArmyPicker({
-  army,
+  army: present,
   units,
   onChange,
 }: {
@@ -1440,6 +1448,8 @@ function ArmyPicker({
   units: Army
   onChange: (units: Army) => void
 }) {
+  // Le colon ne marche qu'en colonisation : il n'est jamais choisi ici.
+  const army = { ...present, settler: 0 }
   const available = UNITS.filter((unit) => army[unit] > 0)
   // Toute l'armée présente est-elle déjà choisie ?
   const whole = available.length > 0 && available.every((unit) => units[unit] >= army[unit])
@@ -1518,9 +1528,11 @@ function ArmyPicker({
   )
 }
 
-/** Unités réellement envoyées : jamais plus que l'armée présente. */
+/** Unités réellement envoyées : jamais plus que l'armée présente, et jamais le colon. */
 const capped = (units: Army, army: Army) =>
-  Object.fromEntries(UNITS.map((unit) => [unit, Math.min(units[unit], army[unit])])) as Army
+  Object.fromEntries(
+    UNITS.map((unit) => [unit, unit === 'settler' ? 0 : Math.min(units[unit], army[unit])]),
+  ) as Army
 
 /**
  * Écran de la Carte : carte hexagonale du royaume, terres, raids et expéditions. Un
@@ -1541,6 +1553,26 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
   const [drawing, setDrawing] = useState(false)
   // Cases qui manquent à l'unification du territoire choisi, signalées sur la carte.
   const [missing, setMissing] = useState<string[]>([])
+  // Départ d'un colon en préparation, vers la case choisie : la marche n'a pas de portée.
+  const [settling, setSettling] = useState(false)
+  // Vote pour une nouvelle carte, relu régulièrement : les autres joueurs y prennent part.
+  const [vote, setVote] = useState<ResetVoteStatus | null>(null)
+  const [joining, setJoining] = useState(false)
+  const founded = !!view
+  useEffect(() => {
+    if (!founded) return
+    let live = true
+    const read = async () => {
+      const res = await client.world.vote.$get()
+      if (live && res.ok) setVote((await res.json()) as ResetVoteStatus)
+    }
+    read()
+    const timer = setInterval(read, 15_000)
+    return () => {
+      live = false
+      clearInterval(timer)
+    }
+  }, [founded])
   const { map, refresh: refreshMap } = useWorldMap()
   const { territory, refresh: refreshTerritory } = useTerritory()
 
@@ -1572,7 +1604,10 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
     .filter((tile) => tile.unified && tile.ownerId === userId)
     .map((tile) => tile.tileId)
     .join(',')
+  const unplaced = view?.unplaced === true
   const settlements = useMemo<Settlement[]>(() => {
+    // Un village qui n'a pas encore rejoint la carte n'a aucun lieu d'où partir.
+    if (unplaced) return []
     const at = (ids: string) =>
       ids
         .split(',')
@@ -1583,7 +1618,7 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
       ...at(colonyTiles).map((hex) => ({ hex, range: COLONY_RANGE })),
       ...at(unifiedTiles).map((hex) => ({ hex, range: UNIFIED_REACH })),
     ]
-  }, [homeAt, colonyTiles, unifiedTiles])
+  }, [homeAt, colonyTiles, unifiedTiles, unplaced])
 
   const villages = map?.villages ?? []
   /** Case du village d'un joueur, telle que la carte la donne. */
@@ -1624,6 +1659,7 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
     }
     setSelected(tileId)
     setDrawn(null)
+    setSettling(false)
   }
 
   /** Ouvre un menu dans le panneau de droite. */
@@ -1632,6 +1668,7 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
     setSelected(null)
     setDrawing(false)
     setDrawn(null)
+    setSettling(false)
     setMenu(next)
   }
 
@@ -1641,6 +1678,7 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
     setSelected(null)
     setDrawing(false)
     setDrawn(null)
+    setSettling(false)
   }
 
   /**
@@ -1776,6 +1814,62 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
     }
   }
 
+  /** Relit tout ce que change une nouvelle carte, le temps que la projection la rattrape. */
+  async function reloadWorld() {
+    setSelected(null)
+    const votes = client.world.vote.$get().then(async (res) => {
+      if (res.ok) setVote((await res.json()) as ResetVoteStatus)
+    })
+    await Promise.all([refresh(), refreshMap(), refreshTerritory(), votes])
+    for (const delay of [1_500, 4_000, 7_000]) setTimeout(refreshMap, delay)
+  }
+
+  /** Rejoint la partie en cours : le village reçoit sa case sur la carte. */
+  async function join() {
+    setJoining(true)
+    const res = await client.village.join.$post()
+    const body = (await res.json()) as { view: VillageView } | { error: ApiError }
+    setJoining(false)
+    if (answer(body)) await reloadWorld()
+  }
+
+  /**
+   * Vote pour une nouvelle carte, ou retrait du vote. Le premier vote ouvre le scrutin ; quand
+   * plus de la moitié des joueurs ont voté, la carte est tirée.
+   */
+  async function castVote(value: boolean) {
+    if (value) {
+      const sure = window.confirm(
+        `${vote && vote.votes > 0 ? 'Voter pour' : 'Proposer'} une nouvelle carte ?\n\n` +
+          'Si plus de la moitié des joueurs votent, toutes les colonies, terres et garnisons ' +
+          'seront effacées, le terrain sera régénéré, et chacun rejoindra la nouvelle partie. ' +
+          'Bâtiments, ressources et armées sont conservés.',
+      )
+      if (!sure) return
+    }
+    const res = await client.world.vote.$post({ json: { vote: value } })
+    if (!res.ok) {
+      setError('Votre vote n’a pas pu être enregistré.')
+      return
+    }
+    const status = (await res.json()) as ResetVoteStatus
+    setVote(status)
+    if (status.reset) await reloadWorld()
+  }
+
+  /** Envoie un colon fonder une colonie sur la case, avec l'escorte choisie. */
+  async function sendSettler(tileId: string, army: Army, path?: string[]) {
+    const res = await client.village.settlers.$post({
+      json: { tileId, name: colonyName, units: capped(units, army), ...(path ? { path } : {}) },
+    })
+    if (answer((await res.json()) as { view: VillageView } | { error: ApiError })) {
+      setColonyName('')
+      setSettling(false)
+      setDrawn(null)
+      setDrawing(false)
+    }
+  }
+
   /**
    * Nouvelle carte, après confirmation : colonies, terres et garnisons disparaissent, le
    * terrain change, et chaque village est replacé.
@@ -1783,7 +1877,7 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
   async function regenerate() {
     const sure = window.confirm(
       'Tirer une nouvelle carte ?\n\nToutes les colonies, terres et garnisons seront effacées, ' +
-        'le terrain sera régénéré, et chaque village sera replacé. Cette action est définitive.',
+        'le terrain sera régénéré, et chaque joueur rejoindra la nouvelle partie. Cette action est définitive.',
     )
     if (!sure) return
     setResetting(true)
@@ -1794,11 +1888,8 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
       setError('La nouvelle carte n’a pas pu être tirée.')
       return
     }
-    setSelected(null)
-    await Promise.all([refresh(), refreshMap(), refreshTerritory()])
-    // La carte des villages est une projection : elle rattrape les villages replacés en
-    // quelques secondes, et elle est relue le temps qu'elle le fasse.
-    for (const delay of [1_500, 4_000, 7_000]) setTimeout(refreshMap, delay)
+    // La carte des villages est une projection : elle est relue le temps qu'elle rattrape.
+    await reloadWorld()
   }
 
   const title = (
@@ -1810,6 +1901,23 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
         </h1>
       </div>
       <span className="row">
+        {view && vote && (
+          <span className="reset-vote">
+            {vote.votes > 0 && (
+              <span className="badge" data-tone="warn" title="Plus de la moitié des joueurs">
+                <Icon name="map" /> Nouvelle carte : {vote.votes}/{vote.needed} vote
+                {vote.needed > 1 ? 's' : ''}
+              </span>
+            )}
+            <button type="button" className="ghost" onClick={() => castVote(!vote.mine)}>
+              {vote.mine
+                ? 'Retirer mon vote'
+                : vote.votes > 0
+                  ? 'Voter pour une nouvelle carte'
+                  : 'Proposer une nouvelle carte'}
+            </button>
+          </span>
+        )}
         {isAdmin && (
           <button
             type="button"
@@ -1876,12 +1984,14 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
   function shortestRoute(at: Hex) {
     let best: { origin: Hex; path: Hex[]; drawn: boolean } | null = null
     for (const place of settlements) {
-      if (!raidTarget && hexDistance(place.hex, at) > place.range) continue
+      // Un raid, ou un colon, n'a pas de portée : il traverse la carte s'il le faut.
+      const far = raidTarget || settling
+      if (!far && hexDistance(place.hex, at) > place.range) continue
       const path = shortestPath(
         place.hex,
         at,
         (h) => canEnter(h, sappers, seed),
-        raidTarget ? MAX_RAID_MARCH : Math.min(MAX_MARCH, place.range * 2),
+        far ? MAX_RAID_MARCH : Math.min(MAX_MARCH, place.range * 2),
       )
       if (path && (!best || path.length < best.path.length)) {
         best = { origin: place.hex, path, drawn: false }
@@ -2265,7 +2375,7 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
             {routeBlock}
           </>
         )}
-        {claimable && inRange && !owned?.unified && (
+        {claimable && inRange && !owned?.unified && !settling && (
           <>
             <ArmyPicker army={army} units={units} onChange={setUnits} />
             <dl className="stats">
@@ -2295,6 +2405,98 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
               <Icon name={actionIcon} /> {action}
             </motion.button>
           </>
+        )}
+        {claimable && !colonyHere && !(owned && !isMine) && army.settler > 0 && (
+          <div className="found-colony">
+            <h3>
+              <Entity kind="settler" /> Envoyer un colon
+            </h3>
+            <p className="muted">
+              Le colon fonde une colonie aussi loin qu'il le faut, à plus de {SETTLE_CLEARANCE}{' '}
+              cases des lieux et des terres des autres seigneurs. Son escorte en devient la
+              garnison. S'il trouve la route barrée ou un voisin trop proche, il rentre, et le coût
+              de la colonie est rendu.
+            </p>
+            {neighbourOf(at) && (
+              <p className="afford" data-state="missing">
+                <span>
+                  Trop près des terres de {neighbourOf(at)} : le colon ne pourrait pas s'y
+                  installer.
+                </span>
+              </p>
+            )}
+            {!settling ? (
+              <button
+                type="button"
+                disabled={!!neighbourOf(at)}
+                onClick={() => {
+                  setError(null)
+                  setSettling(true)
+                  setDrawn(null)
+                  setDrawing(false)
+                }}
+              >
+                <Icon name="houses" /> Préparer le départ
+              </button>
+            ) : (
+              <>
+                <p className="muted">Escorte, qui restera en garnison (facultative) :</p>
+                <ArmyPicker army={army} units={units} onChange={setUnits} />
+                {colonyCost && (
+                  <div className="cost-block">
+                    <Cost cost={colonyCost} stock={stock} />
+                    <Affordability cost={colonyCost} stock={stock} rates={view?.ratesPerMinute} />
+                  </div>
+                )}
+                <dl className="stats">
+                  <div>
+                    <dt>Escorte</dt>
+                    <dd>{sent}</dd>
+                  </div>
+                  <div>
+                    <dt>Trajet</dt>
+                    <dd>
+                      {route
+                        ? duration(
+                            marchStepMs({ ...sending, settler: 1 }, route.path.length) *
+                              route.path.length,
+                          )
+                        : '—'}
+                    </dd>
+                  </div>
+                </dl>
+                {routeBlock}
+                <div className="row">
+                  <input
+                    aria-label="Nom de la colonie"
+                    placeholder="Nom de la colonie"
+                    value={colonyName}
+                    minLength={2}
+                    maxLength={30}
+                    onChange={(e) => setColonyName(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    disabled={
+                      colonyName.trim().length < 2 ||
+                      !route ||
+                      drawing ||
+                      !stock ||
+                      !canAfford(stock, colonyCost)
+                    }
+                    onClick={() =>
+                      sendSettler(tileId, army, route?.drawn ? route.path.map(tileIdOf) : undefined)
+                    }
+                  >
+                    Fonder
+                  </button>
+                </div>
+                <button type="button" className="ghost" onClick={() => setSettling(false)}>
+                  Annuler
+                </button>
+              </>
+            )}
+          </div>
         )}
         {isMine && !colonyHere && (
           <div className="found-colony">
@@ -2341,6 +2543,20 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
         )}
       </>
     )
+  }
+
+  /**
+   * Seigneur dont un lieu ou une terre est trop proche de la case pour qu'un colon s'y
+   * installe ; null si la voie est libre.
+   */
+  function neighbourOf(at: Hex): string | null {
+    const near = (hex: Hex | null) => !!hex && hexDistance(hex, at) <= SETTLE_CLEARANCE
+    const village = villages.find((v) => !v.me && near(v))
+    if (village) return village.name
+    const colony = colonies.find((c) => !c.me && near(hexOf(c.tileId)))
+    if (colony) return villages.find((v) => v.playerId === colony.playerId)?.name ?? colony.name
+    const tile = tiles.find((t) => t.ownerId !== userId && near(hexOf(t.tileId)))
+    return tile ? tile.ownerName : null
   }
 
   function bannerOf(playerId: string) {
@@ -2396,6 +2612,13 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
           Choisissez une case pour y envoyer une expédition : chaque terre tenue ajoute sa
           production à celle de votre village. Choisissez un village rival pour le piller.
         </p>
+        {army.settler > 0 && (
+          <p className="muted">
+            <Entity kind="settler" />{' '}
+            {army.settler > 1 ? `${army.settler} colons attendent` : 'Un colon attend'} : choisissez
+            une case lointaine, à l'écart des autres seigneurs, pour y fonder une colonie.
+          </p>
+        )}
         {headcount(army) === 0 && (
           <p className="muted">
             Entraînez des unités à la <Link href="/village#caserne">caserne</Link> de votre village.
@@ -2428,11 +2651,15 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
                   transition={SPRING}
                 >
                   <span>
-                    <Icon name={expedition.garrison ? 'shield' : 'flag'} />{' '}
+                    <Icon
+                      name={expedition.settle ? 'houses' : expedition.garrison ? 'shield' : 'flag'}
+                    />{' '}
                     <b>
-                      {expedition.garrison
-                        ? `Renfort · ${view.colonies.find((c) => c.tileId === expedition.tileId)?.name ?? 'bourg'}`
-                        : `${at ? TERRAIN_LABELS[terrainOf(at, seed)] : 'Case'} ${expedition.tileId}`}
+                      {expedition.settle
+                        ? `Colon · ${expedition.settle.name}`
+                        : expedition.garrison
+                          ? `Renfort · ${view.colonies.find((c) => c.tileId === expedition.tileId)?.name ?? 'bourg'}`
+                          : `${at ? TERRAIN_LABELS[terrainOf(at, seed)] : 'Case'} ${expedition.tileId}`}
                     </b>{' '}
                     {UNITS.filter((u) => (expedition.units[u] ?? 0) > 0).map((u) => (
                       <span key={u} className="cost">
@@ -2540,27 +2767,56 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
     <>
       {title}
       <div className="war-stage">
-        <HexMap
-          villages={villages}
-          colonies={colonies}
-          settlements={settlements}
-          tiles={tiles}
-          campaigns={view.campaigns}
-          expeditions={view.expeditions}
-          me={userId}
-          now={now}
-          seed={seed}
-          route={route ? { origin: route.origin, path: route.path } : null}
-          selected={selected}
-          onSelect={choose}
-          highlight={missing}
-        />
+        <div className="war-map">
+          <HexMap
+            villages={villages}
+            colonies={colonies}
+            settlements={settlements}
+            tiles={tiles}
+            campaigns={view.campaigns}
+            expeditions={view.expeditions}
+            me={userId}
+            now={now}
+            seed={seed}
+            route={route ? { origin: route.origin, path: route.path } : null}
+            selected={selected}
+            onSelect={choose}
+            highlight={missing}
+          />
+          {/* Nouvelle carte : le village n'y est pas encore, le joueur choisit de la rejoindre. */}
+          {unplaced && (
+            <div className="join-overlay">
+              <div className="join-card panel">
+                <span className="eyebrow">Nouvelle carte</span>
+                <h2>
+                  <Icon name="map" /> Une nouvelle partie commence
+                </h2>
+                <p className="muted">
+                  Votre village, ses bâtiments, ses ressources et son armée vous attendent.
+                  Rejoignez la partie : il sera placé sur un emplacement libre, à l'écart des autres
+                  seigneurs.
+                </p>
+                <motion.button
+                  type="button"
+                  className="join-button"
+                  disabled={joining}
+                  whileTap={{ scale: 0.95 }}
+                  onClick={join}
+                >
+                  <Icon name="castle" /> {joining ? 'Placement…' : 'Rejoindre la partie en cours'}
+                </motion.button>
+                {errorLine}
+              </div>
+            </div>
+          )}
+        </div>
 
         {/* Panneau des menus, à droite de la carte : un menu, ou la case choisie. */}
         <aside className="panel war-side" aria-label="Panneau de la carte">
           <nav className="war-menu" aria-label="Menus de la carte">
             <button
               type="button"
+              disabled={unplaced}
               aria-label="Mon village"
               aria-pressed={selected === tileIdOf(home)}
               onClick={() => choose(tileIdOf(home))}
@@ -2625,6 +2881,11 @@ function tileTitle(report: RaidReport, won: boolean, seed: number) {
     return won
       ? `${tile} : la garnison a tenu face à ${report.opponentName}`
       : `${tile} perdue face à ${report.opponentName}`
+  }
+  if (report.settle) {
+    return won
+      ? `${tile} : le colon a fondé sa colonie`
+      : `${tile} : un seigneur est trop proche, le colon rentre`
   }
   if (!report.opponentId) {
     return won ? `${tile} revendiquée` : `${tile} : un village barre la route, l'expédition rentre`

@@ -23,6 +23,11 @@ export const villages = map.table('villages', {
   y: integer('y'),
   /** Rang de noblesse : nombre de territoires unifiés (1 baron … 6 roi). */
   rank: integer('rank').notNull().default(0),
+  /**
+   * Faux après une nouvelle carte, tant que le joueur ne l'a pas rejointe : son village n'est
+   * alors sur aucune case.
+   */
+  placed: boolean('placed').notNull().default(true),
 })
 
 /** Colonies fondées, tenues à jour par la projection de la carte : une par case. */

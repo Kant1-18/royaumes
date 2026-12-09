@@ -14,6 +14,7 @@ import {
   type RaidRequest,
   type RaidReturnRequest,
   REALM_TOPICS,
+  type SettlementRequest,
   type SiteUnifiedRequest,
   type TerritoryReportRequest,
   type TileUpdateRequest,
@@ -32,7 +33,7 @@ import {
   type VillageView,
 } from '../domain/village'
 import { addUnits, coordinatesOf, NO_ARMY, travelBetweenMs } from '../domain/war'
-import { chooseHome, type Hex, hexOf, tileIdOf } from '../domain/world'
+import { chooseHome, hexOf, tileIdOf } from '../domain/world'
 import type { VillageRepository } from './village-repository'
 
 /** Résultat d'une commande : la vue mise à jour, ou l'erreur métier. */
@@ -130,13 +131,15 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
         ? Object.values(target.state.colonies).find((c) => c.tileId === site && c.borough)
         : undefined
       const boroughHome = borough ? hexOf(borough.tileId) : null
-      const targetName = !target.state.founded
-        ? null
-        : site
-          ? borough
-            ? `${borough.name} (${target.state.name})`
-            : null
-          : target.state.name
+      // Un village qui n'a pas rejoint la carte courante ne s'attaque pas.
+      const targetName =
+        !target.state.founded || target.state.unplaced
+          ? null
+          : site
+            ? borough
+              ? `${borough.name} (${target.state.name})`
+              : null
+            : target.state.name
       const decision = decide(
         state,
         {
@@ -382,8 +385,9 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
       | UnitsReturnRequest
       | ExpeditionRecallRequest
       | SiteUnifiedRequest
-      | GarrisonArrivedRequest,
-    kind: 'tile' | 'report' | 'return' | 'recall' | 'unify' | 'garrison',
+      | GarrisonArrivedRequest
+      | SettlementRequest,
+    kind: 'tile' | 'report' | 'return' | 'recall' | 'unify' | 'garrison' | 'settlement',
   ) {
     return withOptimisticRetry(async () => {
       const { playerId, ...data } = request
@@ -397,17 +401,22 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
               }
             : kind === 'recall'
               ? { type: 'RecordRecall', ...(data as Omit<ExpeditionRecallRequest, 'playerId'>) }
-              : kind === 'garrison'
+              : kind === 'settlement'
                 ? {
-                    type: 'RecordGarrison',
-                    ...(data as Omit<GarrisonArrivedRequest, 'playerId'>),
+                    type: 'RecordSettlement',
+                    ...(data as Omit<SettlementRequest, 'playerId'>),
                   }
-                : kind === 'unify'
+                : kind === 'garrison'
                   ? {
-                      type: 'RecordUnification',
-                      ...(data as Omit<SiteUnifiedRequest, 'playerId'>),
+                      type: 'RecordGarrison',
+                      ...(data as Omit<GarrisonArrivedRequest, 'playerId'>),
                     }
-                  : { type: 'ReturnUnits', ...(data as Omit<UnitsReturnRequest, 'playerId'>) }
+                  : kind === 'unify'
+                    ? {
+                        type: 'RecordUnification',
+                        ...(data as Omit<SiteUnifiedRequest, 'playerId'>),
+                      }
+                    : { type: 'ReturnUnits', ...(data as Omit<UnitsReturnRequest, 'playerId'>) }
       const { state, version } = await repo.load(playerId)
       const decision = decide(state, command, clock())
       if (!decision.ok) {
@@ -445,22 +454,124 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
    * garnisons. Chaque village est ensuite replacé sur la nouvelle carte, à l'écart des autres,
    * sans ses colonies ni ses terres ; ses bâtiments, son stock et son armée sont conservés.
    */
-  async function regenerateWorld(seed = 1 + Math.floor(Math.random() * 1_000_000)) {
+  async function regenerateWorld(
+    seed = 1 + Math.floor(Math.random() * 1_000_000),
+    /** Carte à remplacer : si une autre l'a déjà remplacée, rien n'est tiré une seconde fois. */
+    expected?: number,
+  ) {
     const current = await repo.world()
+    if (expected !== undefined && current.world !== expected) return null
     const next = { world: current.world + 1, seed }
     const announce: WorldReset = next
     await repo.saveWorld(current.version, next, clock(), [
       { topic: TERRITORY_TOPICS.reset, payload: announce },
     ])
-    const occupied: Hex[] = []
+    // Chaque village quitte la carte : son joueur la rejoindra depuis l'onglet Carte.
     const players = await repo.players()
     for (const playerId of players) {
-      const home = chooseHome(occupied, playerId, next.seed) ?? coordinatesOf(playerId)
-      occupied.push(home)
-      const result = await execute(playerId, { type: 'RelocateVillage', ...next, home })
+      const result = await execute(playerId, { type: 'RelocateVillage', ...next })
       if (!result.ok) throw new Error(`Village ${playerId} non replacé : ${result.error.code}`)
     }
     return { ...next, villages: players.length }
+  }
+
+  /**
+   * Le joueur rejoint la partie en cours : son village reçoit un emplacement libre de la carte
+   * courante, à l'écart des villages déjà placés.
+   */
+  async function joinWorld(userId: string): Promise<CommandResult> {
+    const { seed } = await repo.world()
+    const home = chooseHome(await repo.homes(), userId, seed) ?? coordinatesOf(userId)
+    return execute(userId, { type: 'JoinWorld', home })
+  }
+
+  /** État du vote pour une nouvelle carte, vu par un joueur. */
+  async function resetVote(userId: string) {
+    const [{ voters }, players] = await Promise.all([repo.votes(), repo.players()])
+    return {
+      votes: voters.length,
+      players: players.length,
+      // Plus de la moitié des joueurs : la majorité stricte.
+      needed: Math.floor(players.length / 2) + 1,
+      mine: voters.includes(userId),
+    }
+  }
+
+  /**
+   * Vote (cast) pour une nouvelle carte, ou retire son vote. Le premier vote ouvre le scrutin ;
+   * dès que plus de la moitié des joueurs ont voté, la carte est tirée et les votes s'effacent.
+   * Null si le joueur n'a pas de village.
+   */
+  async function voteReset(userId: string, cast: boolean) {
+    if (!(await repo.load(userId)).state.founded) return null
+    const passed = await withOptimisticRetry(async () => {
+      const [{ voters, version }, players, { world }] = await Promise.all([
+        repo.votes(),
+        repo.players(),
+        repo.world(),
+      ])
+      const has = voters.includes(userId)
+      if (has !== cast) await repo.saveVote(version, userId, cast, clock())
+      const count = voters.length + (has === cast ? 0 : cast ? 1 : -1)
+      return cast && count * 2 > players.length ? world : null
+    })
+    const reset = passed === null ? null : await regenerateWorld(undefined, passed)
+    return { ...(await resetVote(userId)), reset: reset !== null }
+  }
+
+  /**
+   * Envoie un colon fonder une colonie sur une case lointaine. Il marche sur la carte, escorté ;
+   * à son arrivée, le Territoire vérifie qu'aucun autre seigneur n'est proche, puis la colonie
+   * est fondée et l'escorte y reste en garnison.
+   */
+  function sendSettler(
+    userId: string,
+    tileId: string,
+    name: string,
+    units: Partial<Army>,
+    path?: string[],
+  ) {
+    return withOptimisticRetry(async (): Promise<CommandResult> => {
+      const { state, version } = await repo.load(userId)
+      const now = clock()
+      const decision = decide(
+        state,
+        {
+          type: 'SendSettler',
+          expeditionId: crypto.randomUUID(),
+          colonyId: crypto.randomUUID(),
+          playerId: userId,
+          tileId,
+          name,
+          units,
+          path,
+        },
+        now,
+      )
+      if (!decision.ok) return decision
+      const messages: NewMessage[] = []
+      for (const event of decision.events) {
+        if (event.type !== 'ExpeditionSent' || !event.data.settle) continue
+        const { data } = event
+        const payload: ExpeditionMarch = {
+          expeditionId: data.expeditionId,
+          playerId: userId,
+          playerName: state.name,
+          tileId,
+          units: data.units,
+          world: state.world,
+          returnTo: data.from ?? tileIdOf(homeOf(state, userId)),
+          path: data.path ?? [tileId],
+          stepMs: data.stepMs ?? data.arrivesAt - now,
+          startedAt: now,
+          settle: data.settle,
+        }
+        messages.push({ topic: TERRITORY_TOPICS.march, payload })
+      }
+      await repo.save(userId, version, decision.events, messages)
+      const updated = await repo.load(userId)
+      return { ok: true, view: toView(updated.state, now) }
+    })
   }
 
   /**
@@ -525,6 +636,10 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
     forget: () => repo.forget?.(),
     execute,
     foundVillage,
+    joinWorld,
+    resetVote,
+    voteReset,
+    sendSettler,
     sendGarrison,
     recallGarrison,
     currentWorld,

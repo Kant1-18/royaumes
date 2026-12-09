@@ -51,6 +51,7 @@ export {
   SAPPER_MAX_WALL_SHARE,
   SAPPERS_PER_WALL_LEVEL,
   SEASONS,
+  SETTLE_CLEARANCE,
   UNIT_CATALOG,
   UNITS,
   WARLORD_AURA,
@@ -201,6 +202,33 @@ export const FoundColonyInput = z.object({
   name: FoundVillageInput.shape.name,
 })
 
+/** Corps attendu pour envoyer un colon fonder une colonie lointaine, avec son escorte. */
+export const SendSettlerInput = z.object({
+  tileId: z.string().regex(/^\d{1,3}-\d{1,3}$/),
+  name: FoundVillageInput.shape.name,
+  units: ArmyInput,
+  path: z
+    .array(z.string().regex(/^\d{1,3}-\d{1,3}$/))
+    .min(1)
+    .max(MAX_RAID_MARCH)
+    .optional(),
+})
+
+/** Corps attendu pour voter pour une nouvelle carte (vote vrai), ou retirer son vote. */
+export const ResetVoteInput = z.object({ vote: z.boolean() })
+
+/** État du vote pour une nouvelle carte. */
+export interface ResetVoteStatus {
+  votes: number
+  players: number
+  /** Votes nécessaires : plus de la moitié des joueurs. */
+  needed: number
+  /** Vrai si le joueur a voté. */
+  mine: boolean
+  /** Vrai si ce vote vient de faire tirer une nouvelle carte. */
+  reset?: boolean
+}
+
 /** Corps attendu pour améliorer un bâtiment de colonie. */
 export const UpgradeColonyInput = z.object({
   // Le rempart ne se bâtit qu'au bourg : le domaine le refuse à une simple colonie.
@@ -245,6 +273,8 @@ export const REALM_TOPICS = {
   siteUnified: 'realm.site-unified',
   /** Renforts arrivés à la case d'un bourg du joueur : ils rejoignent sa garnison. */
   garrisonArrived: 'realm.garrison-arrived',
+  /** Issue de l'installation d'un colon : colonie fondée, ou colon refoulé. */
+  settlement: 'realm.settlement',
 } as const
 
 /** Préfixe des mouvements d'objets demandés à la Forge pour équiper des unités. */
@@ -428,3 +458,28 @@ export const GarrisonArrivedRequest = z.object({
   units: ArmyInput,
 })
 export type GarrisonArrivedRequest = z.infer<typeof GarrisonArrivedRequest>
+
+/** Quantités de ressources d'un coût : chaque ressource est facultative. */
+const CostAmounts = Loot
+
+/** Issue de l'installation d'un colon, annoncée par le Territoire au village du joueur. */
+export const SettlementRequest = z.object({
+  playerId: z.string().min(1),
+  expeditionId: z.string().min(1),
+  tileId: z.string().min(1),
+  outcome: z.enum(['founded', 'failed']),
+  colonyId: z.string().min(1),
+  name: z.string(),
+  /** Escorte du colon, qui devient la garnison de la colonie. */
+  garrison: ArmyInput,
+  /** Coût de la colonie, rendu en cas d'échec. */
+  cost: CostAmounts,
+})
+export type SettlementRequest = z.infer<typeof SettlementRequest>
+
+/** Colonie qu'un colon part fonder : transmise au Territoire avec sa marche. */
+export const SettlerMissionInput = z.object({
+  colonyId: z.string().min(1),
+  name: z.string(),
+  cost: CostAmounts,
+})

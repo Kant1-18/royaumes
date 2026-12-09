@@ -23,6 +23,8 @@ export interface March {
   raid?: { defenderId: string; site?: string; conquest?: boolean }
   /** Renfort de la garnison d'un bourg du joueur, au bout du chemin. */
   garrison?: boolean
+  /** Colon qui va fonder une colonie au bout du chemin, et le coût payé pour elle. */
+  settle?: { colonyId: string; name: string; cost: Record<string, number | undefined> }
 }
 
 export interface MarchState {

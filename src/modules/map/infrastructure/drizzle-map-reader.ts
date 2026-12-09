@@ -43,6 +43,8 @@ export function createDrizzleMapReader(db: Db, projections: ProjectionRunner): M
         })
         .from(villages)
         .leftJoin(presence, eq(presence.playerId, villages.playerId))
+        // Un village qui n'a pas rejoint la carte courante n'y figure pas.
+        .where(eq(villages.placed, true))
         .orderBy(
           desc(sql`${villages.playerId} = ${playerId}`),
           sql`${presence.lastSeen} desc nulls last`,
@@ -80,6 +82,7 @@ export function createDrizzleMapReader(db: Db, projections: ProjectionRunner): M
       const rows = await db
         .select({ playerId: villages.playerId, x: villages.x, y: villages.y })
         .from(villages)
+        .where(eq(villages.placed, true))
       return rows.find((row) => tileIdOf(homeOf(row)) === tileId)?.playerId ?? null
     },
 
@@ -88,6 +91,7 @@ export function createDrizzleMapReader(db: Db, projections: ProjectionRunner): M
       const rows = await db
         .select({ playerId: villages.playerId, x: villages.x, y: villages.y })
         .from(villages)
+        .where(eq(villages.placed, true))
       const settled = await db
         .select({ tileId: colonies.tileId, playerId: colonies.playerId })
         .from(colonies)

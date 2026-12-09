@@ -12,6 +12,10 @@ interface VillageFoundedData {
   home?: { x: number; y: number }
 }
 interface VillageRelocatedData {
+  /** Absente : le village attend que son joueur rejoigne la nouvelle carte. */
+  home?: { x: number; y: number }
+}
+interface VillageJoinedData {
   home: { x: number; y: number }
 }
 interface ColonyFoundedData {
@@ -47,6 +51,7 @@ export const mapProjection: Projection = {
     'VillageCustomized',
     'ColonyFounded',
     'VillageRelocated',
+    'VillageJoined',
     'SiteUnified',
     'ColonyLost',
     'ColonyConquered',
@@ -70,9 +75,22 @@ export const mapProjection: Projection = {
         const { home } = event.data as unknown as VillageRelocatedData
         await tx
           .update(villages)
-          .set({ x: home.x, y: home.y, rank: 0 })
+          .set(
+            home
+              ? { x: home.x, y: home.y, rank: 0, placed: true }
+              : { x: null, y: null, rank: 0, placed: false },
+          )
           .where(sql`${villages.playerId} = ${playerId}`)
         await tx.delete(colonies).where(sql`${colonies.playerId} = ${playerId}`)
+        return
+      }
+      case 'VillageJoined': {
+        // Le joueur rejoint la carte : son village y reçoit sa case.
+        const { home } = event.data as unknown as VillageJoinedData
+        await tx
+          .update(villages)
+          .set({ x: home.x, y: home.y, placed: true })
+          .where(sql`${villages.playerId} = ${playerId}`)
         return
       }
       case 'VillageCustomized': {

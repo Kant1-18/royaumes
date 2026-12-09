@@ -93,6 +93,7 @@ export const UNITS = [
   'sapper',
   'champion',
   'warlord',
+  'settler',
 ] as const
 export type Unit = (typeof UNITS)[number]
 
@@ -215,7 +216,25 @@ export const UNIT_CATALOG: Record<
     barracks: 10,
     equipment: 'crown',
   },
+  // Colon : il ne combat pas, et ne sert qu'à fonder une colonie loin du territoire du
+  // village. Coûteux et tardif, il empêche un joueur de s'étendre sur toute la carte d'un coup.
+  settler: {
+    cost: { food: 6000, wood: 5000, stone: 5000, gold: 3000, iron: 1500 },
+    trainMs: 1_800_000,
+    attack: 0,
+    defense: 2,
+    carry: 0,
+    msPerTile: 9_000,
+    barracks: 20,
+    equipment: null,
+  },
 }
+
+/**
+ * Écart minimal, en cases, entre la colonie d'un colon et tout lieu ou toute terre d'un autre
+ * joueur : un colon ne s'installe pas chez ses voisins.
+ */
+export const SETTLE_CLEARANCE = 3
 
 /**
  * Seigneur de guerre : chacun renforce de WARLORD_AURA l'attaque de l'armée qu'il mène, et la

@@ -1,0 +1,1 @@
+ALTER TABLE "map"."villages" ADD COLUMN "placed" boolean DEFAULT true NOT NULL;
