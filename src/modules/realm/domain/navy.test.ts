@@ -108,7 +108,7 @@ describe('Titres', () => {
 })
 
 /** Première case de la carte qui satisfait le test. */
-function findHex(seed: number, test: (hex: Hex) => boolean): Hex {
+function findHex(_seed: number, test: (hex: Hex) => boolean): Hex {
   for (let y = 0; y < 64; y++) {
     for (let x = 0; x < 64; x++) if (test({ x, y })) return { x, y }
   }
