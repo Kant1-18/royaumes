@@ -49,9 +49,8 @@ export function AccountScreen() {
       <section className="panel" aria-label="Supprimer mon compte">
         <h2>Supprimer mon compte</h2>
         <p>
-          Votre compte, vos messages et votre présence dans la Taverne sont supprimés. Votre nom et
-          celui de votre village sont remplacés partout ailleurs par une mention neutre. Cette
-          opération est irréversible.
+          Votre compte est supprimé. Votre nom et celui de votre village sont remplacés partout
+          ailleurs par une mention neutre. Cette opération est irréversible.
         </p>
         <div className="row">
           <label htmlFor="confirmation">Saisissez {CONFIRMATION} pour confirmer</label>

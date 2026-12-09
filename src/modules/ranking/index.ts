@@ -25,8 +25,7 @@ export function createRankingModule({ db, projections }: RankingModuleDeps) {
 
   // Canal du classement : tout joueur connecté peut l'écouter. C'est un canal global, qui
   // annonce les événements appliqués par la projection, tous flux confondus. Il est discret :
-  // les événements du Donjon contiennent la graine de l'expédition, qui ne doit jamais
-  // être transmise, et l'interface n'a besoin que de leur position.
+  // l'interface n'a besoin que de leur position, pas du contenu des villages des autres.
   const channelPolicy: ChannelPolicy = {
     prefix: RANKING_CHANNEL,
     canSubscribe: (channel) => channel === RANKING_CHANNEL,

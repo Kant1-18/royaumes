@@ -23,10 +23,6 @@ interface RaidReturnedData {
 interface RaidDefendedData {
   victory: boolean
 }
-interface GameEndedData {
-  result: 'won' | 'lost'
-  heroIds: string[]
-}
 interface OfferPublishedData {
   sellerId: string
 }
@@ -36,9 +32,6 @@ interface OfferAcceptedData {
 
 /** Identifiant tiré du nom d'un flux : « village-7f3a » donne « 7f3a ». */
 const idFrom = (event: StoredEvent, prefix: string) => event.stream.slice(prefix.length)
-
-/** Les compagnons du Donjon sont identifiés par ce préfixe : ce ne sont pas des joueurs. */
-const COMPANION_PREFIX = 'companion-'
 
 /**
  * Fait évoluer un compteur d'un joueur, puis enregistre les succès que ce changement débloque,
@@ -74,14 +67,13 @@ async function bump(
 /** Projection des succès : compteurs des joueurs et succès débloqués, à partir du journal. */
 export const achievementsProjection: Projection = {
   name: 'achievements',
-  version: 3,
+  version: 4,
   eventTypes: [
     'VillageFounded',
     'BuildingUpgraded',
     'UnitsTrainingStarted',
     'RaidReturned',
     'RaidDefended',
-    'GameEnded',
     'ForgingStarted',
     'OfferPublished',
     'OfferAccepted',
@@ -122,15 +114,6 @@ export const achievementsProjection: Projection = {
         // L'événement est enregistré dans le flux du défenseur ; victory désigne l'attaquant.
         const { victory } = event.data as unknown as RaidDefendedData
         if (!victory) await bump(tx, village(), 'raidsRepelled', 1, at)
-        return
-      }
-
-      case 'GameEnded': {
-        const { result, heroIds } = event.data as unknown as GameEndedData
-        if (result !== 'won') return
-        for (const id of heroIds.filter((id) => !id.startsWith(COMPANION_PREFIX))) {
-          await bump(tx, id, 'expeditionsWon', 1, at)
-        }
         return
       }
 

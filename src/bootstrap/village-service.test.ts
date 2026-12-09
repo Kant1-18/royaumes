@@ -58,7 +58,7 @@ describe("Village extrait - contrat avec l'application", () => {
 
     const res = await api.get('/api/ranking/players', 'bob')
     const { entries } = (await res.json()) as { entries: RankingEntry[] }
-    expect(entries).toMatchObject([{ playerId: 'alice', label: 'Seigneur de Valombre' }])
+    expect(entries).toMatchObject([{ playerId: 'alice', label: 'Valombre' }])
   })
 
   it("réalise l'échange du Marché avec le Village extrait, sans créer ni perdre de ressource", async () => {

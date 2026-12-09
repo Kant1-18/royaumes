@@ -1,6 +1,7 @@
 'use client'
 import { hc } from 'hono/client'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { titleOf } from '@/modules/territory/contracts'
 import { type ChannelEvent, useChannel } from '@/platform/realtime/use-channel'
 import { Entity } from '@/ui/entity'
 import type { RankingApi } from './api'
@@ -87,16 +88,12 @@ export function RankingScreen({ userId }: { userId: string }) {
               <thead>
                 <tr>
                   <th>Rang</th>
-                  <th>Joueur</th>
-                  <th>Victoires</th>
-                  <th className="secondary">Expéditions</th>
-                  <th className="secondary">
-                    <Entity kind="gold" />
-                  </th>
-                  <th className="secondary">Meilleur butin</th>
+                  <th>Village</th>
+                  <th>Titre</th>
                   <th>
-                    <abbr title="Améliorations">Amélio.</abbr>
+                    <abbr title="Améliorations de bâtiments">Amélio.</abbr>
                   </th>
+                  <th className="secondary">Raids gagnés</th>
                 </tr>
               </thead>
               <tbody>
@@ -107,11 +104,9 @@ export function RankingScreen({ userId }: { userId: string }) {
                   >
                     <td>{entry.rank}</td>
                     <td>{entry.label}</td>
-                    <td>{entry.gamesWon}</td>
-                    <td className="secondary">{entry.gamesPlayed}</td>
-                    <td className="secondary">{entry.gold}</td>
-                    <td className="secondary">{entry.bestLoot}</td>
+                    <td>{titleOf(entry.nobility) ?? '—'}</td>
                     <td>{entry.upgrades}</td>
+                    <td className="secondary">{entry.raidsWon}</td>
                   </tr>
                 ))}
               </tbody>

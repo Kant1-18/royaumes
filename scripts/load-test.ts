@@ -51,25 +51,23 @@ async function signUp(n: number) {
   return (res.headers.get('set-cookie') ?? '').split(';')[0]
 }
 
-// 1. Jeu de données : chaque joueur fonde un village, ouvre une expédition, publie une offre
-//    et écrit un message. Les mesures portent ainsi sur des tables et un journal non vides.
+// 1. Jeu de données : chaque joueur fonde un village et publie une offre. Les mesures portent
+//    ainsi sur des tables et un journal non vides.
 const cookies: string[] = []
 for (let n = 0; n < PLAYERS; n++) {
   const cookie = await signUp(n)
   cookies.push(cookie)
   await call('/api/realm/village', 'POST', cookie, { name: `Village ${n}` })
-  await call('/api/dungeon/games', 'POST', cookie, { difficulty: 'easy' })
   await call('/api/market/offers', 'POST', cookie, { give: { wood: 10 }, want: { stone: 5 } })
-  await call('/api/tavern/messages', 'POST', cookie, { body: `Bonjour de ${n}` })
 }
 
 // 2. Scénarios : des lectures, celles que chaque joueur déclenche le plus souvent.
 const scenarios = [
   { name: 'Village', path: '/api/realm/village' },
-  { name: 'Expéditions ouvertes', path: '/api/dungeon/games' },
+  { name: 'Carte', path: '/api/map' },
+  { name: 'Territoire', path: '/api/territory' },
   { name: 'Classement', path: '/api/ranking/players' },
   { name: 'Marché', path: '/api/market/offers' },
-  { name: 'Taverne', path: '/api/tavern/messages' },
 ]
 
 const results = []

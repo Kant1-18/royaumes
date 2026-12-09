@@ -7,16 +7,14 @@
 export interface RankingEntry {
   rank: number
   playerId: string
-  /** Nom du joueur, ou à défaut nom de son village. */
+  /** Nom du village du joueur. */
   label: string
-  gamesPlayed: number
-  gamesWon: number
-  /** Or rapporté des expéditions gagnées. */
-  gold: number
+  /** Rang de noblesse : 0 sans titre, 1 baron … 6 roi. */
+  nobility: number
   /** Nombre d'améliorations de bâtiments du village. */
   upgrades: number
-  /** Or rapporté par la meilleure expédition gagnée. */
-  bestLoot: number
+  /** Raids victorieux. */
+  raidsWon: number
 }
 
 /** Classement renvoyé par l'API. */

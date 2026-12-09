@@ -141,6 +141,13 @@
       "when": 1796827105904,
       "tag": "0019_unification",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796833113772,
+      "tag": "0020_retrait_donjon_taverne",
+      "breakpoints": true
     }
   ]
 }

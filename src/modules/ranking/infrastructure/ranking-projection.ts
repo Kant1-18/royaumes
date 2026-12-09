@@ -1,115 +1,94 @@
-import { eq, inArray, sql } from 'drizzle-orm'
-import { GAME_CHANNEL_PREFIX } from '@/modules/dungeon/contracts'
+import { sql } from 'drizzle-orm'
 import { VILLAGE_CHANNEL_PREFIX } from '@/modules/realm/contracts'
 import type { StoredEvent } from '@/platform/event-store/event-store'
 import type { DbTransaction, Projection } from '@/platform/projection/projection'
-import { gamePlayers, players } from './schema'
+import { players } from './schema'
 
 /*
- * Données des événements lus par le Classement. Elles forment le « langage publié »
- * du Village et du Donjon : le Classement en dépend, comme tout lecteur du journal.
+ * Données des événements du Village lus par le Classement : son « langage publié ».
  * Seuls les champs utiles sont décrits.
  */
-interface GameCreatedData {
-  hostId: string
-  hostName: string
-}
-interface PlayerJoinedData {
-  playerId: string
-  name: string
-}
-interface GameEndedData {
-  result: 'won' | 'lost'
-  loot: number
-}
 interface VillageFoundedData {
   name: string
 }
+interface SiteUnifiedData {
+  rank: number
+}
+interface RaidReturnedData {
+  outcome: 'victory' | 'defeat'
+}
 
-/** Identifiant tiré du nom d'un flux : « dungeon-7f3a » donne « 7f3a ». */
-const idFrom = (event: StoredEvent, prefix: string) => event.stream.slice(prefix.length)
+/** Identifiant du joueur tiré du nom du flux de son village. */
+const playerOf = (event: StoredEvent) => event.stream.slice(VILLAGE_CHANNEL_PREFIX.length)
 
-/** Enregistre le nom d'un joueur, et sa participation à une expédition. */
-async function recordPlayer(tx: DbTransaction, gameId: string, playerId: string, name: string) {
+/** Applique une mise à jour à la ligne d'un joueur, créée au besoin. */
+async function upsert(
+  tx: DbTransaction,
+  playerId: string,
+  values: Partial<typeof players.$inferInsert>,
+  set: Record<string, unknown>,
+) {
   await tx
     .insert(players)
-    .values({ playerId, name })
-    .onConflictDoUpdate({ target: players.playerId, set: { name } })
-  await tx.insert(gamePlayers).values({ gameId, playerId }).onConflictDoNothing()
+    .values({ playerId, ...values })
+    .onConflictDoUpdate({ target: players.playerId, set })
 }
 
 /**
- * Projection du classement : met à jour les totaux des joueurs à partir du journal.
- * Version 2 : ajout du meilleur butin.
+ * Projection du classement : met à jour les totaux des seigneurs à partir du journal.
+ * Version 3 : le classement ne compte plus que les villages (noblesse, bâtiments, raids).
  */
 export const rankingProjection: Projection = {
   name: 'ranking',
-  version: 2,
-  eventTypes: ['GameCreated', 'PlayerJoined', 'GameEnded', 'VillageFounded', 'BuildingUpgraded'],
+  version: 3,
+  eventTypes: [
+    'VillageFounded',
+    'BuildingUpgraded',
+    'SiteUnified',
+    'ColonyLost',
+    'VillageRelocated',
+    'RaidReturned',
+  ],
 
   async apply(event, tx) {
+    if (!event.stream.startsWith(VILLAGE_CHANNEL_PREFIX)) return
+    const playerId = playerOf(event)
     switch (event.type) {
-      case 'GameCreated': {
-        const data = event.data as unknown as GameCreatedData
-        await recordPlayer(tx, idFrom(event, GAME_CHANNEL_PREFIX), data.hostId, data.hostName)
-        return
-      }
-
-      case 'PlayerJoined': {
-        const data = event.data as unknown as PlayerJoinedData
-        await recordPlayer(tx, idFrom(event, GAME_CHANNEL_PREFIX), data.playerId, data.name)
-        return
-      }
-
-      case 'GameEnded': {
-        // Le résultat est attribué aux joueurs de l'expédition, compagnons exclus.
-        const data = event.data as unknown as GameEndedData
-        const gameId = idFrom(event, GAME_CHANNEL_PREFIX)
-        const rows = await tx.select().from(gamePlayers).where(eq(gamePlayers.gameId, gameId))
-        const ids = rows.map((row) => row.playerId)
-        if (ids.length > 0) {
-          const won = data.result === 'won'
-          await tx
-            .update(players)
-            .set({
-              gamesPlayed: sql`${players.gamesPlayed} + 1`,
-              gamesWon: sql`${players.gamesWon} + ${won ? 1 : 0}`,
-              gold: sql`${players.gold} + ${won ? data.loot : 0}`,
-              bestLoot: sql`greatest(${players.bestLoot}, ${won ? data.loot : 0})`,
-            })
-            .where(inArray(players.playerId, ids))
-        }
-        // L'expédition est terminée : la liste de ses joueurs n'est plus utile.
-        await tx.delete(gamePlayers).where(eq(gamePlayers.gameId, gameId))
-        return
-      }
-
       case 'VillageFounded': {
-        const data = event.data as unknown as VillageFoundedData
-        const playerId = idFrom(event, VILLAGE_CHANNEL_PREFIX)
-        await tx
-          .insert(players)
-          .values({ playerId, village: data.name })
-          .onConflictDoUpdate({ target: players.playerId, set: { village: data.name } })
+        const { name } = event.data as unknown as VillageFoundedData
+        await upsert(tx, playerId, { village: name }, { village: name })
         return
       }
-
-      case 'BuildingUpgraded': {
-        const playerId = idFrom(event, VILLAGE_CHANNEL_PREFIX)
-        await tx
-          .insert(players)
-          .values({ playerId, upgrades: 1 })
-          .onConflictDoUpdate({
-            target: players.playerId,
-            set: { upgrades: sql`${players.upgrades} + 1` },
-          })
+      case 'BuildingUpgraded':
+        await upsert(tx, playerId, { upgrades: 1 }, { upgrades: sql`${players.upgrades} + 1` })
+        return
+      case 'SiteUnified': {
+        const { rank } = event.data as unknown as SiteUnifiedData
+        await upsert(
+          tx,
+          playerId,
+          { nobility: rank },
+          { nobility: sql`greatest(${players.nobility}, ${rank})` },
+        )
+        return
+      }
+      case 'ColonyLost':
+        await upsert(tx, playerId, {}, { nobility: sql`greatest(${players.nobility} - 1, 0)` })
+        return
+      // Nouvelle carte : les titres de la précédente sont effacés.
+      case 'VillageRelocated':
+        await upsert(tx, playerId, {}, { nobility: 0 })
+        return
+      case 'RaidReturned': {
+        const { outcome } = event.data as unknown as RaidReturnedData
+        if (outcome !== 'victory') return
+        await upsert(tx, playerId, { raidsWon: 1 }, { raidsWon: sql`${players.raidsWon} + 1` })
         return
       }
     }
   },
 
   async reset(tx) {
-    await tx.delete(gamePlayers)
     await tx.delete(players)
   },
 }

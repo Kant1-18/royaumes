@@ -14,8 +14,6 @@ export const NAV = [
   { href: '/war', kind: 'war', label: 'Carte' },
   { href: '/forge', kind: 'forge', label: 'Forge' },
   { href: '/market', kind: 'market', label: 'Marché' },
-  { href: '/dungeon', kind: 'dungeon', label: 'Donjon' },
-  { href: '/tavern', kind: 'tavern', label: 'Taverne' },
   { href: '/ranking', kind: 'ranking', label: 'Classement' },
   { href: '/achievements', kind: 'achievements', label: 'Succès' },
 ]

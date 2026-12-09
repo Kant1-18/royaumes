@@ -5,9 +5,8 @@ import type { RankingReader } from '../application/ranking-reader'
 import { rankingProjection } from './ranking-projection'
 import { players } from './schema'
 
-/** Nom affiché d'un joueur : son nom s'il est connu, sinon celui de son village. */
-const labelOf = (row: typeof players.$inferSelect) =>
-  row.name ?? (row.village ? `Seigneur de ${row.village}` : 'Joueur inconnu')
+/** Nom affiché d'un joueur : celui de son village. */
+const labelOf = (row: typeof players.$inferSelect) => row.village ?? 'Seigneur inconnu'
 
 /** Adaptateur du port RankingReader, fondé sur la table du classement. */
 export function createDrizzleRankingReader(db: Db, projections: ProjectionRunner): RankingReader {
@@ -23,9 +22,9 @@ export function createDrizzleRankingReader(db: Db, projections: ProjectionRunner
         .select()
         .from(players)
         .orderBy(
-          desc(players.gamesWon),
-          desc(players.gold),
+          desc(players.nobility),
           desc(players.upgrades),
+          desc(players.raidsWon),
           asc(players.playerId),
         )
         .limit(limit)
@@ -34,11 +33,9 @@ export function createDrizzleRankingReader(db: Db, projections: ProjectionRunner
         rank: index + 1,
         playerId: row.playerId,
         label: labelOf(row),
-        gamesPlayed: row.gamesPlayed,
-        gamesWon: row.gamesWon,
-        gold: row.gold,
+        nobility: row.nobility,
         upgrades: row.upgrades,
-        bestLoot: row.bestLoot,
+        raidsWon: row.raidsWon,
       }))
       return { position, entries }
     },
