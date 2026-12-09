@@ -287,14 +287,25 @@ export type RoofColor = keyof typeof ROOF_COLORS
  */
 export const EMBLEMS = {
   castle: 'gi-castle',
+  fortress: 'gi-fortress',
   lion: 'gi-lion',
-  eagle: 'gi-eagle',
-  dragon: 'gi-dragon',
-  wolf: 'gi-wolf',
-  tree: 'gi-oak',
-  sun: 'gi-sun',
-  moon: 'gi-moon',
+  sabertooth: 'gi-sabertooth',
   cat: 'gi-cat',
+  wolf: 'gi-wolf',
+  howl: 'gi-howl',
+  direwolf: 'gi-direwolf',
+  dragon: 'gi-dragon',
+  wyvern: 'gi-wyvern',
+  eagle: 'gi-eagle',
+  raptor: 'gi-raptor',
+  tree: 'gi-oak',
+  grove: 'gi-grove',
+  branch: 'gi-branch',
+  sun: 'gi-sun',
+  star: 'gi-star',
+  rays: 'gi-rays',
+  moon: 'gi-moon',
+  eclipse: 'gi-eclipse',
 } as const
 export type Emblem = keyof typeof EMBLEMS
 

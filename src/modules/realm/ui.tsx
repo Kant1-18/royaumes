@@ -583,14 +583,25 @@ const COLOR_LABELS: Record<keyof typeof BANNER_COLORS | keyof typeof ROOF_COLORS
 
 const EMBLEM_LABELS: Record<keyof typeof EMBLEMS, string> = {
   castle: 'château',
+  fortress: 'forteresse',
   lion: 'lion',
-  eagle: 'aigle',
-  dragon: 'dragon',
-  wolf: 'loup',
-  tree: 'arbre',
-  sun: 'soleil',
-  moon: 'lune',
+  sabertooth: 'tigre à dents de sabre',
   cat: 'chat',
+  wolf: 'loup',
+  howl: 'loup hurlant',
+  direwolf: 'loup sombre',
+  dragon: 'dragon',
+  wyvern: 'vouivre',
+  eagle: 'aigle',
+  raptor: "tête d'aigle",
+  tree: 'chêne',
+  grove: 'chêne sacré',
+  branch: 'rameau',
+  sun: 'soleil',
+  star: 'astre',
+  rays: 'rayons',
+  moon: 'lune',
+  eclipse: 'éclipse',
 }
 
 const SEASON_LABELS: Record<Season, string> = {
