@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { DEFAULT_STYLE, type VillageStyle } from './catalog'
 import { decide, evolve, ratesOf, replay, toView, type VillageEvent } from './village'
 import { coordinatesOf } from './war'
-import { EXPEDITION_RANGE, hexDistance, hexOf, isClaimable, tileIdOf } from './world'
+import { canEnter, EXPEDITION_RANGE, hexDistance, hexOf, isClaimable, tileIdOf } from './world'
 
 const T0 = Date.UTC(2026, 0, 1)
 const founded: VillageEvent = { type: 'VillageFounded', data: { name: 'Valombre', at: T0 } }
@@ -14,7 +14,7 @@ function findTile(test: (distance: number) => boolean) {
   for (let y = 0; y < 40; y++) {
     for (let x = 0; x < 40; x++) {
       const hex = { x, y }
-      if (isClaimable(hex) && test(hexDistance(home, hex))) return tileIdOf(hex)
+      if (isClaimable(hex) && canEnter(hex, 0) && test(hexDistance(home, hex))) return tileIdOf(hex)
     }
   }
   throw new Error('Aucune case')

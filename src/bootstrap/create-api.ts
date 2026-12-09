@@ -102,7 +102,7 @@ export function createApi({
     store,
     db,
     projections,
-    isVillageTile: worldMap.isVillageTile,
+    villageOwner: worldMap.villageOwner,
     dispatch: () => dispatcher.dispatch(),
     clock,
   })

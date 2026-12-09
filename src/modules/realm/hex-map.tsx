@@ -86,15 +86,15 @@ export const TERRAIN_LABELS: Record<Terrain, string> = {
 
 /** Icône de chaque terrain : chaque case en porte une, qu'elle produise ou non. */
 export const TERRAIN_ICONS: Record<Terrain, IconName> = {
-  plains: 'grass',
-  fields: 'wheat',
-  forest: 'tree',
-  hills: 'hill',
-  goldvein: 'nugget',
-  ironvein: 'ore',
-  ruins: 'columns',
-  water: 'waves',
-  mountain: 'peak',
+  plains: 'gi-plains',
+  fields: 'gi-fields',
+  forest: 'gi-forest',
+  hills: 'gi-hills',
+  goldvein: 'gi-goldvein',
+  ironvein: 'gi-ironvein',
+  ruins: 'gi-ruins',
+  water: 'gi-water',
+  mountain: 'gi-mountain',
 }
 
 /** Taille des icônes de terrain, en unités de la carte (une case mesure environ 2 unités). */
@@ -246,6 +246,29 @@ function clamp(v: { x: number; y: number; w: number }, ratio: number) {
 }
 
 /** Position d'une armée entre deux points, selon l'avancement de son trajet. */
+/**
+ * Avancée d'une expédition, en nombre de pas depuis son lieu de départ : à l'aller, selon le
+ * temps écoulé ; après un rappel, en sens inverse, jusqu'au retour.
+ */
+function marchProgress(expedition: Expedition, now: number) {
+  const steps = expedition.path?.length ?? 1
+  const stepMs = expedition.stepMs ?? (expedition.arrivesAt - expedition.at) / steps
+  const reached = (at: number) => Math.min(steps, Math.max(0, (at - expedition.at) / stepMs))
+  if (expedition.recalledAt === undefined || expedition.returnsAt === undefined) return reached(now)
+  const turned = reached(expedition.recalledAt)
+  const back =
+    (now - expedition.recalledAt) / Math.max(1, expedition.returnsAt - expedition.recalledAt)
+  return turned * (1 - Math.max(0, Math.min(1, back)))
+}
+
+/** Point d'une ligne brisée, à une distance donnée en nombre de segments depuis son début. */
+function pointAlong(points: { x: number; y: number }[], distance: number) {
+  const i = Math.max(0, Math.min(points.length - 2, Math.floor(distance)))
+  const a = points[i] ?? points[0] ?? { x: 0, y: 0 }
+  const b = points[i + 1] ?? a
+  return along(a, b, distance - i)
+}
+
 function along(from: { x: number; y: number }, to: { x: number; y: number }, p: number) {
   const t = Math.max(0, Math.min(1, p))
   return { x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t }
@@ -263,6 +286,8 @@ export interface HexMapProps {
   now: number
   /** Graine de la carte, dont découle le terrain de chaque case. */
   seed: number
+  /** Chemin d'une expédition en préparation, tracé sur la carte. */
+  route?: { origin: Hex; path: Hex[] } | null
   selected: string | null
   onSelect: (tileId: string) => void
 }
@@ -282,6 +307,7 @@ export function HexMap({
   me,
   now,
   seed,
+  route = null,
   selected,
   onSelect,
 }: HexMapProps) {
@@ -592,35 +618,79 @@ export function HexMap({
           {expeditions.map((expedition) => {
             const hex = hexOf(expedition.tileId)
             if (!hex) return null
-            const to = hexCenter(hex)
             const origin = expedition.from ? hexOf(expedition.from) : null
             const start = origin ? hexCenter(origin) : homeCenter
-            const p = (now - expedition.at) / (expedition.arrivesAt - expedition.at)
-            const pos = along(start, to, p)
+            // Le chemin suivi, case par case ; une expédition ancienne va tout droit.
+            const steps = (expedition.path ?? [expedition.tileId])
+              .map(hexOf)
+              .filter((h): h is Hex => h !== null)
+              .map(hexCenter)
+            const points = [start, ...steps]
+            const recalled = expedition.recalledAt !== undefined
+            const pos = pointAlong(points, marchProgress(expedition, now))
             return (
-              <g key={expedition.expeditionId}>
-                <line
-                  x1={start.x}
-                  y1={start.y}
-                  x2={to.x}
-                  y2={to.y}
-                  stroke="#3a2614"
-                  strokeWidth="0.1"
+              <g key={expedition.expeditionId} opacity={recalled ? 0.75 : 1}>
+                <polyline
+                  points={points.map((p) => `${p.x},${p.y}`).join(' ')}
+                  fill="none"
+                  stroke={recalled ? '#5b6b7a' : '#3a2614'}
+                  strokeWidth="0.12"
+                  strokeLinejoin="round"
                   strokeDasharray="0.25 0.25"
                 />
-                <use
-                  href="#hex"
-                  x={to.x}
-                  y={to.y}
-                  fill="none"
-                  stroke="#3a2614"
-                  strokeWidth="0.1"
-                  strokeDasharray="0.3 0.2"
+                {!recalled && (
+                  <use
+                    href="#hex"
+                    x={points.at(-1)?.x}
+                    y={points.at(-1)?.y}
+                    fill="none"
+                    stroke="#3a2614"
+                    strokeWidth="0.1"
+                    strokeDasharray="0.3 0.2"
+                  />
+                )}
+                <Token
+                  x={pos.x}
+                  y={pos.y}
+                  color={recalled ? '#5b6b7a' : '#c98a1e'}
+                  icon={recalled ? 'white-flag' : 'flag'}
                 />
-                <Token x={pos.x} y={pos.y} color="#c98a1e" icon="flag" />
               </g>
             )
           })}
+
+          {/* Chemin en cours de tracé : de la case de départ à la case visée. */}
+          {route && route.path.length > 0 && (
+            <g>
+              <polyline
+                points={[route.origin, ...route.path]
+                  .map(hexCenter)
+                  .map((p) => `${p.x},${p.y}`)
+                  .join(' ')}
+                fill="none"
+                stroke="#fff2c6"
+                strokeWidth="0.22"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                opacity="0.95"
+              />
+              {route.path.map((step, i) => {
+                const c = hexCenter(step)
+                const last = i === route.path.length - 1
+                return (
+                  <circle
+                    key={tileIdOf(step)}
+                    cx={c.x}
+                    cy={c.y}
+                    r={last ? 0.32 : 0.16}
+                    fill={last ? '#e2a94f' : '#fff2c6'}
+                    stroke="#3a2614"
+                    strokeWidth="0.06"
+                  />
+                )
+              })}
+            </g>
+          )}
         </g>
 
         {/* Colonies : plus petites que les villages, aux couleurs de leur fondateur. */}

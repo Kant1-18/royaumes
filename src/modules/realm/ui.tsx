@@ -16,7 +16,7 @@ import { useInventory } from '@/modules/forge/ui'
 import type { MapVillage } from '@/modules/map/contracts'
 import { useWorldMap } from '@/modules/map/ui'
 import type { TileDetail } from '@/modules/territory/contracts'
-import { recallGarrison, tileDetail, useTerritory } from '@/modules/territory/ui'
+import { recallGarrison, recallMarch, tileDetail, useTerritory } from '@/modules/territory/ui'
 import { type ChannelStatus, useChannel } from '@/platform/realtime/use-channel'
 import { Affordability, Cost, compact } from '@/ui/cost'
 import { Entity } from '@/ui/entity'
@@ -39,6 +39,7 @@ import {
   COLONY_RANGE,
   type ColonyBuilding,
   type ColonyView,
+  canEnter,
   carryOf,
   coordinatesOf,
   type DomainError,
@@ -54,16 +55,21 @@ import {
   MAX_BATCH,
   MAX_COLONIES,
   MAX_LEVEL,
+  MAX_MARCH,
   MOTTO_MAX,
+  marchStepMs,
   type RaidReport,
   RESOURCES,
   ROOF_COLORS,
+  SAPPERS_REQUIRED,
   SEASONS,
   type Season,
   type Settlement,
   type Stock,
+  shortestPath,
   stockAt,
   terrainOf,
+  tileIdOf,
   trainingCost,
   travelBetweenMs,
   UNIT_CATALOG,
@@ -100,6 +106,9 @@ const ERRORS: Record<ApiError['code'], string> = {
   INVALID_STYLE: 'Apparence invalide.',
   TILE_NOT_CLAIMABLE: 'Cette case ne peut pas être occupée.',
   TILE_OUT_OF_RANGE: 'Cette case est trop loin de votre village et de vos colonies.',
+  INVALID_PATH:
+    'Chemin impossible : il part d’une case voisine de votre village ou d’une colonie, avance de case en case, et évite l’eau (et la montagne sans sapeurs).',
+  SAPPERS_REQUIRED: 'Il faut au moins 2 sapeurs pour franchir ou occuper la montagne.',
   TILE_NOT_HELD: 'Une colonie se fonde sur une case que vous tenez.',
   TILE_ALREADY_SETTLED: 'Une colonie occupe déjà cette case.',
   COLONY_LIMIT: 'Vous avez atteint le nombre maximal de colonies.',
@@ -1243,6 +1252,9 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
   const [units, setUnits] = useState<Army>(NO_UNITS)
   const [detail, setDetail] = useState<TileDetail | null>(null)
   const [colonyName, setColonyName] = useState('')
+  // Chemin tracé par le joueur, case par case ; null : le plus court chemin est suivi.
+  const [drawn, setDrawn] = useState<string[] | null>(null)
+  const [drawing, setDrawing] = useState(false)
   const { map, refresh: refreshMap } = useWorldMap()
   const { territory, refresh: refreshTerritory } = useTerritory()
 
@@ -1309,8 +1321,55 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
   }, [selected, ownedGarrison])
 
   function choose(tileId: string) {
-    setSelected(tileId)
     setError(null)
+    if (drawing) {
+      extendRoute(tileId)
+      return
+    }
+    setSelected(tileId)
+    setDrawn(null)
+  }
+
+  /**
+   * Tracé du chemin : une case voisine de la dernière s'ajoute (la première doit toucher le
+   * village ou une colonie) ; un clic sur la dernière case la retire. La case visée est la
+   * dernière du chemin.
+   */
+  function extendRoute(tileId: string) {
+    const hex = hexOf(tileId)
+    if (!hex || !view) return
+    const sappers = capped(units, armyAt(view, now)).sapper ?? 0
+    const path = drawn ?? []
+    const last = path.at(-1)
+    if (last === tileId) {
+      const shorter = path.slice(0, -1)
+      setDrawn(shorter)
+      if (shorter.at(-1)) setSelected(shorter.at(-1) as string)
+      return
+    }
+    const from = last ? hexOf(last) : null
+    const touches = from
+      ? hexDistance(from, hex) === 1
+      : settlements.some((place) => hexDistance(place.hex, hex) === 1)
+    if (!touches) {
+      setError(
+        from
+          ? 'Choisissez une case voisine de la dernière du chemin.'
+          : 'Le chemin commence sur une case voisine de votre village ou d’une colonie.',
+      )
+      return
+    }
+    if (path.includes(tileId) || path.length >= MAX_MARCH) return
+    if (!canEnter(hex, sappers, seed)) {
+      setError(
+        terrainOf(hex, seed) === 'mountain'
+          ? 'Il faut au moins 2 sapeurs dans l’armée pour franchir la montagne.'
+          : 'Aucune armée ne traverse l’eau.',
+      )
+      return
+    }
+    setDrawn([...path, tileId])
+    setSelected(tileId)
   }
 
   function answer(body: { view: VillageView } | { error: ApiError }) {
@@ -1331,11 +1390,23 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
     if (answer((await res.json()) as { view: VillageView } | { error: ApiError })) refreshMap()
   }
 
-  async function expedition(tileId: string, army: Army) {
+  async function expedition(tileId: string, army: Army, path?: string[]) {
     const res = await client.village.expeditions.$post({
-      json: { tileId, units: capped(units, army) },
+      json: { tileId, units: capped(units, army), ...(path ? { path } : {}) },
     })
-    answer((await res.json()) as { view: VillageView } | { error: ApiError })
+    if (answer((await res.json()) as { view: VillageView } | { error: ApiError })) {
+      setDrawn(null)
+      setDrawing(false)
+    }
+  }
+
+  async function recallExpedition(expeditionId: string) {
+    if (await recallMarch(expeditionId)) {
+      setError(null)
+      refresh()
+    } else {
+      setError('Cette armée ne peut plus être rappelée : elle est arrivée.')
+    }
   }
 
   async function foundColony(tileId: string) {
@@ -1434,6 +1505,53 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
   const army = armyAt(view, now)
   const sending = capped(units, army)
   const sent = headcount(sending)
+  const sappers = sending.sapper ?? 0
+
+  /**
+   * Chemin de l'expédition vers une case : celui que le joueur trace, ou, à défaut, le plus
+   * court depuis le village ou la colonie qui a la case à portée.
+   */
+  function routeFor(at: Hex) {
+    if (drawn) {
+      const path = drawn.map(hexOf).filter((h): h is Hex => h !== null)
+      const first = path[0]
+      const origin = first && settlements.find((place) => hexDistance(place.hex, first) === 1)
+      return origin ? { origin: origin.hex, path, drawn: true } : null
+    }
+    return shortestRoute(at)
+  }
+
+  /** Plus court chemin vers une case, depuis le village ou la colonie qui l'a à portée. */
+  function shortestRoute(at: Hex) {
+    let best: { origin: Hex; path: Hex[]; drawn: boolean } | null = null
+    for (const place of settlements) {
+      if (hexDistance(place.hex, at) > place.range) continue
+      const path = shortestPath(
+        place.hex,
+        at,
+        (h) => canEnter(h, sappers, seed),
+        Math.min(MAX_MARCH, place.range * 2),
+      )
+      if (path && (!best || path.length < best.path.length)) {
+        best = { origin: place.hex, path, drawn: false }
+      }
+    }
+    return best
+  }
+  const target = selected ? hexOf(selected) : null
+  const route = target && (drawing || isClaimable(target, seed)) ? routeFor(target) : null
+
+  /** Cases du chemin où l'armée devra combattre, avant d'atteindre la case visée. */
+  const fights = (route?.path.slice(0, -1) ?? []).flatMap((step) => {
+    const id = tileIdOf(step)
+    const held = tiles.find((tile) => tile.tileId === id && tile.ownerId !== userId)
+    if (held) return [`${id} (${held.ownerName})`]
+    const village = villages.find((v) => !v.me && v.x === step.x && v.y === step.y)
+    const colony = colonies.find((c) => !c.me && c.tileId === id)
+    if (village || colony)
+      return [`${id} (${village?.name ?? colony?.name}) : l'armée y fera demi-tour`]
+    return []
+  })
   const home = homeAt
 
   const errorLine = (
@@ -1509,7 +1627,75 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
     const inRange = origin !== null && !colonyHere
     const yields = Object.entries(yieldOf(at, seed))
     const isMine = owned?.ownerId === userId
-    const travel = sent > 0 ? travelBetweenMs(sending, origin ?? home, at) : null
+    const travel =
+      sent > 0 && route ? marchStepMs(sending, route.path.length) * route.path.length : null
+    const lacksSappers =
+      terrainOf(at, seed) === 'mountain' && sappers < (SAPPERS_REQUIRED.mountain ?? 0)
+    const routeBlock = (
+      <div className="route">
+        <span>
+          {drawing && (!drawn || drawn.length === 0)
+            ? 'Cliquez les cases une à une, depuis une case voisine de votre village ou d’une colonie.'
+            : route
+              ? `Chemin : ${route.path.length} case${route.path.length > 1 ? 's' : ''} ${route.drawn ? '(tracé)' : '(le plus court)'}`
+              : lacksSappers
+                ? 'Il faut au moins 2 sapeurs dans l’armée pour atteindre la montagne.'
+                : 'Aucun chemin praticable jusqu’ici.'}
+        </span>
+        {fights.length > 0 && (
+          <span className="afford" data-state="missing">
+            <span>Combat en chemin : {fights.join(' · ')}</span>
+          </span>
+        )}
+        <span className="row">
+          <button
+            type="button"
+            className="ghost"
+            onClick={() => {
+              // Tracé automatique : le plus court chemin vers la case choisie, que le joueur
+              // peut ensuite compléter ou retoucher case par case.
+              const auto = target ? shortestRoute(target) : null
+              if (!auto) {
+                setError(
+                  lacksSappers
+                    ? 'Il faut au moins 2 sapeurs dans l’armée pour atteindre la montagne.'
+                    : 'Aucun chemin praticable jusqu’à cette case.',
+                )
+                return
+              }
+              setError(null)
+              setDrawn(auto.path.map(tileIdOf))
+              setDrawing(false)
+            }}
+          >
+            <Icon name="star" /> Tracé automatique
+          </button>
+          {drawing ? (
+            <>
+              <button type="button" className="ghost" onClick={() => setDrawing(false)}>
+                Terminer le tracé
+              </button>
+              <button type="button" className="ghost" onClick={() => setDrawn([])}>
+                Effacer
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              className="ghost"
+              onClick={() => {
+                // Un chemin déjà tracé se prolonge ; sinon, le tracé part du village.
+                setDrawing(true)
+                setDrawn(drawn ?? [])
+              }}
+            >
+              <Icon name="map" />{' '}
+              {drawn && drawn.length > 0 ? 'Modifier le chemin' : 'Tracer le chemin'}
+            </button>
+          )}
+        </span>
+      </div>
+    )
     const colonyCost = view?.nextColonyCost ?? null
     const stock = view ? stockAt(view, now) : null
     const [actionIcon, action] = !owned
@@ -1568,6 +1754,12 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
             ))}
           </div>
         )}
+        {drawing && !(claimable && inRange) && (
+          <>
+            <p className="muted">Case hors de portée : choisissez une autre case visée.</p>
+            {routeBlock}
+          </>
+        )}
         {claimable && inRange && (
           <>
             <ArmyPicker army={army} units={units} onChange={setUnits} />
@@ -1585,12 +1777,15 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
                 <dd>{travel === null ? '—' : duration(travel)}</dd>
               </div>
             </dl>
+            {routeBlock}
             <motion.button
               type="button"
               className={owned && !isMine ? 'attack' : undefined}
-              disabled={sent === 0}
+              disabled={sent === 0 || !route || drawing}
               whileTap={sent > 0 ? { scale: 0.95 } : undefined}
-              onClick={() => expedition(tileId, army)}
+              onClick={() =>
+                expedition(tileId, army, route?.drawn ? route.path.map(tileIdOf) : undefined)
+              }
             >
               <Icon name={actionIcon} /> {action}
             </motion.button>
@@ -1664,6 +1859,7 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
           me={userId}
           now={now}
           seed={seed}
+          route={route ? { origin: route.origin, path: route.path } : null}
           selected={selected}
           onSelect={choose}
         />
@@ -1758,8 +1954,21 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
                     ))}
                   </span>
                   <span className="muted">
-                    {left > 0 ? `Arrivée dans ${duration(left)}` : 'Installation en cours...'}
+                    {expedition.recalledAt !== undefined
+                      ? `Rappelée · retour dans ${duration(Math.max(0, (expedition.returnsAt ?? now) - now))}`
+                      : left > 0
+                        ? `Arrivée dans ${duration(left)}`
+                        : 'Installation en cours...'}
                   </span>
+                  {expedition.recalledAt === undefined && left > 0 && (
+                    <button
+                      type="button"
+                      className="ghost"
+                      onClick={() => recallExpedition(expedition.expeditionId)}
+                    >
+                      Rappeler
+                    </button>
+                  )}
                   <span className="progress" data-status="forging">
                     <motion.span
                       animate={{ scaleX: progress }}

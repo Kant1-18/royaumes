@@ -1,0 +1,84 @@
+/**
+ * Marche d'une expédition, en TypeScript pur : l'armée avance case par case le long du chemin
+ * tracé par son joueur. Chaque pas est décidé ici ; ce qui se passe sur une case (occupation,
+ * assaut) appartient à la case elle-même (tile.ts).
+ */
+import type { Units } from './tile'
+
+/** Expédition en marche : son armée, son chemin et le rythme de ses pas. */
+export interface March {
+  expeditionId: string
+  playerId: string
+  playerName: string
+  units: Units
+  /** Cases du chemin, la case visée en dernier. */
+  path: string[]
+  stepMs: number
+  startedAt: number
+  /** Carte sur laquelle la marche a commencé. */
+  world: number
+  /** Case où l'armée rentre : le village ou la colonie d'où elle est partie. */
+  returnTo?: string
+}
+
+export interface MarchState {
+  march: March | null
+  /** Indice de la dernière case atteinte ; -1 tant que l'armée n'a pas quitté son lieu. */
+  index: number
+  status: 'none' | 'marching' | 'recalled' | 'ended'
+}
+
+export const initialMarch: MarchState = { march: null, index: -1, status: 'none' }
+
+export type MarchEvent =
+  | { type: 'MarchStarted'; data: March & { at: number } }
+  | { type: 'MarchAdvanced'; data: { index: number; at: number } }
+  | { type: 'MarchRecalled'; data: { index: number; at: number; returnsAt: number } }
+  | { type: 'MarchEnded'; data: { index: number; at: number } }
+
+export function evolveMarch(state: MarchState, event: MarchEvent): MarchState {
+  switch (event.type) {
+    case 'MarchStarted': {
+      const { at: _at, ...march } = event.data
+      return { march, index: -1, status: 'marching' }
+    }
+    case 'MarchAdvanced':
+      return { ...state, index: event.data.index }
+    case 'MarchRecalled':
+      return { ...state, index: event.data.index, status: 'recalled' }
+    case 'MarchEnded':
+      return { ...state, index: event.data.index, status: 'ended' }
+  }
+}
+
+export const replayMarch = (events: MarchEvent[]) => events.reduce(evolveMarch, initialMarch)
+
+/**
+ * Ce que l'armée trouve en atteignant une case de son chemin :
+ * - une case libre, ou à elle, ou un lieu à elle, qu'elle traverse ;
+ * - une case tenue par un autre joueur, qu'elle assaille, ce qui arrête sa marche ;
+ * - un village ou une colonie d'un autre joueur, qui l'arrête : elle fait demi-tour ;
+ * - au bout du chemin, la case visée, qu'elle occupe, renforce ou assaille.
+ */
+export type StepOutcome = 'pass' | 'engage' | 'arrive'
+
+export function stepOutcome(
+  march: March,
+  index: number,
+  tileOwnerId: string | null,
+  villageOwnerId: string | null,
+): StepOutcome {
+  if (index >= march.path.length - 1) return 'arrive'
+  if (villageOwnerId !== null && villageOwnerId !== march.playerId) return 'engage'
+  if (tileOwnerId !== null && tileOwnerId !== march.playerId) return 'engage'
+  return 'pass'
+}
+
+/**
+ * Durée du retour d'une armée rappelée : le temps déjà passé en marche, qu'elle refait en sens
+ * inverse (au moins une seconde, au plus la marche entière).
+ */
+export function returnDelay(march: March, now: number) {
+  const total = march.stepMs * march.path.length
+  return Math.min(total, Math.max(1_000, now - march.startedAt))
+}

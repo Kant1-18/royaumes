@@ -29,6 +29,8 @@ const STATUS: Record<DomainError['code'], 404 | 409 | 422> = {
   INVALID_STYLE: 422,
   TILE_NOT_CLAIMABLE: 422,
   TILE_OUT_OF_RANGE: 422,
+  INVALID_PATH: 422,
+  SAPPERS_REQUIRED: 422,
   TILE_NOT_HELD: 422,
   TILE_ALREADY_SETTLED: 409,
   COLONY_LIMIT: 409,
@@ -130,8 +132,8 @@ export function createRealmApi(service: VillageService, dispatch?: () => Promise
       })
 
       .post('/village/expeditions', validateJson(SendExpeditionInput), async (c) => {
-        const { tileId, units } = c.req.valid('json')
-        const result = await service.sendExpedition(c.var.userId, tileId, units)
+        const { tileId, units, path } = c.req.valid('json')
+        const result = await service.sendExpedition(c.var.userId, tileId, units, path)
         if (result.ok) await dispatch?.()
         return result.ok
           ? c.json({ view: result.view }, 201)

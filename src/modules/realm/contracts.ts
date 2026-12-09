@@ -3,6 +3,7 @@
  * comme par l'interface. Elle ne contient que des types, des schémas de
  * validation et des fonctions pures, sans aucun code propre au serveur.
  */
+
 import { z } from 'zod'
 import {
   BANNER_COLORS,
@@ -17,6 +18,7 @@ import {
   UNITS,
   type Unit,
 } from './domain/catalog'
+import { MAX_MARCH } from './domain/world'
 
 export type {
   Army,
@@ -75,6 +77,7 @@ export {
   distanceBetween,
   fight,
   headcount,
+  marchStepMs,
   NO_ARMY,
   travelBetweenMs,
   travelMs,
@@ -82,12 +85,18 @@ export {
 export type { Hex, Settlement, Terrain } from './domain/world'
 export {
   COLONY_RANGE,
+  canEnter,
   EXPEDITION_RANGE,
   expeditionOrigin,
   hexDistance,
   hexOf,
   IMPASSABLE,
   isClaimable,
+  isValidPath,
+  MAX_MARCH,
+  neighbours,
+  SAPPERS_REQUIRED,
+  shortestPath,
   TERRAIN_YIELD,
   TERRAINS,
   terrainOf,
@@ -145,6 +154,12 @@ export const CustomizeVillageInput = z.object({
 export const SendExpeditionInput = z.object({
   tileId: z.string().regex(/^\d{1,3}-\d{1,3}$/),
   units: ArmyInput,
+  /** Chemin tracé, case par case ; absent, le plus court chemin est suivi. */
+  path: z
+    .array(z.string().regex(/^\d{1,3}-\d{1,3}$/))
+    .min(1)
+    .max(MAX_MARCH)
+    .optional(),
 })
 
 /** Corps attendu pour fonder une colonie sur une case tenue. */
@@ -190,6 +205,8 @@ export const REALM_TOPICS = {
   territoryReport: 'realm.territory-report',
   /** Retour au village de troupes rappelées d'une case, ou qui n'ont pas pu l'atteindre. */
   unitsReturn: 'realm.units-return',
+  /** Expédition rappelée par son joueur : l'armée fait demi-tour. */
+  expeditionRecall: 'realm.expedition-recall',
 } as const
 
 /** Préfixe des mouvements d'objets demandés à la Forge pour équiper des unités. */
@@ -330,3 +347,11 @@ export const UnitsReturnRequest = z.object({
   units: ArmyInput,
 })
 export type UnitsReturnRequest = z.infer<typeof UnitsReturnRequest>
+
+/** Demi-tour d'une expédition rappelée, et l'instant où elle sera rentrée. */
+export const ExpeditionRecallRequest = z.object({
+  playerId: z.string().min(1),
+  expeditionId: z.string().min(1),
+  returnsAt: z.number().int(),
+})
+export type ExpeditionRecallRequest = z.infer<typeof ExpeditionRecallRequest>

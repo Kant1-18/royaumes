@@ -1,6 +1,12 @@
 import type { MessageHandler } from '@/platform/outbox/outbox'
 import type { TerritoryService } from './application/territory-service'
-import { ExpeditionArrival, TERRITORY_TOPICS, WorldReset } from './contracts'
+import {
+  ExpeditionArrival,
+  ExpeditionMarch,
+  MarchStep,
+  TERRITORY_TOPICS,
+  WorldReset,
+} from './contracts'
 
 /**
  * Gestionnaires des messages adressés au Territoire : l'arrivée des expéditions envoyées par
@@ -11,5 +17,9 @@ export function createTerritoryHandlers(service: TerritoryService): Record<strin
     [TERRITORY_TOPICS.arrive]: (message) =>
       service.arrive(ExpeditionArrival.parse(message.payload)),
     [TERRITORY_TOPICS.reset]: (message) => service.reset(WorldReset.parse(message.payload)),
+    // Marche case par case : départ, puis chaque pas.
+    [TERRITORY_TOPICS.march]: (message) =>
+      service.startMarch(ExpeditionMarch.parse(message.payload)),
+    [TERRITORY_TOPICS.step]: (message) => service.step(MarchStep.parse(message.payload)),
   }
 }

@@ -45,19 +45,27 @@ import {
   coordinatesOf,
   fight,
   headcount,
+  marchStepMs,
   missingUnits,
   NO_ARMY,
   travelBetweenMs,
 } from './war'
 import {
   COLONY_RANGE,
+  canEnter,
   EXPEDITION_RANGE,
   expeditionOrigin,
   type Hex,
+  hexDistance,
   hexOf,
   isClaimable,
+  isValidPath,
+  MAX_MARCH,
   type MapSeed,
+  SAPPERS_REQUIRED,
   type Settlement,
+  shortestPath,
+  terrainOf,
   tileIdOf,
 } from './world'
 
@@ -141,9 +149,16 @@ export interface Expedition {
   tileId: string
   /** Case d'où part l'expédition : celle d'une colonie, ou absente pour le village principal. */
   from?: string
+  /** Chemin suivi, case par case, jusqu'à la case visée (absent d'une expédition ancienne). */
+  path?: string[]
+  /** Durée de chaque pas de la marche. */
+  stepMs?: number
   units: Partial<Army>
   at: number
   arrivesAt: number
+  /** Rappel : instant où l'armée a fait demi-tour, et instant de son retour au village. */
+  recalledAt?: number
+  returnsAt?: number
 }
 
 /** Case annoncée par le Territoire. */
@@ -338,10 +353,17 @@ export type VillageEvent =
         expeditionId: string
         tileId: string
         from?: string
+        path?: string[]
+        stepMs?: number
         units: Partial<Army>
         at: number
         arrivesAt: number
       }
+    }
+  /** Rappel d'une expédition en marche : l'armée fait demi-tour. */
+  | {
+      type: 'ExpeditionRecalled'
+      data: { expeditionId: string; returnsAt: number; at: number }
     }
   | {
       type: 'TileUpdated'
@@ -438,6 +460,11 @@ export type VillageCommand =
       playerId: string
       tileId: string
       units: Partial<Army>
+      /**
+       * Chemin tracé par le joueur, de la case voisine du village ou d'une colonie jusqu'à la
+       * case visée ; à défaut, le plus court chemin depuis le lieu le plus proche.
+       */
+      path?: string[]
     }
   | TransferCommand
   | RaidCommand
@@ -471,6 +498,8 @@ export type TerritoryCommand =
     }
   | ({ type: 'RecordTerritoryReport' } & TerritoryReport)
   | { type: 'ReturnUnits'; returnId: string; units: Partial<Army> }
+  /** Le Territoire annonce qu'une expédition rappelée fait demi-tour. */
+  | { type: 'RecordRecall'; expeditionId: string; returnsAt: number }
 
 /** Commandes de guerre reçues d'un autre village, par la boîte d'envoi. */
 export type RaidCommand =
@@ -516,6 +545,8 @@ export type DomainError =
   | { code: 'INVALID_STYLE' }
   | { code: 'TILE_NOT_CLAIMABLE' }
   | { code: 'TILE_OUT_OF_RANGE'; range: number }
+  | { code: 'INVALID_PATH' }
+  | { code: 'SAPPERS_REQUIRED'; count: number }
   | { code: 'TILE_NOT_HELD' }
   | { code: 'TILE_ALREADY_SETTLED' }
   | { code: 'COLONY_LIMIT'; max: number }
@@ -763,10 +794,31 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
 
     case 'UnitsReturned': {
       const current = accrue(state, event.data.at)
+      // Le retour d'une expédition rappelée la clôt.
+      const expeditions = { ...current.expeditions }
+      const [expeditionId, kind] = event.data.returnId.split(':')
+      if (kind === 'recall' && expeditionId) delete expeditions[expeditionId]
       return {
         ...current,
         army: addUnits(current.army, event.data.units),
+        expeditions,
         settled: { ...current.settled, [event.data.returnId]: true },
+      }
+    }
+
+    case 'ExpeditionRecalled': {
+      const expedition = state.expeditions[event.data.expeditionId]
+      if (!expedition) return state
+      return {
+        ...state,
+        expeditions: {
+          ...state.expeditions,
+          [event.data.expeditionId]: {
+            ...expedition,
+            recalledAt: event.data.at,
+            returnsAt: event.data.returnsAt,
+          },
+        },
       }
     }
 
@@ -912,6 +964,43 @@ export function settlementsOf(state: VillageState, playerId: string): Settlement
     if (hex) result.push({ hex, range: COLONY_RANGE })
   }
   return result
+}
+
+/**
+ * Chemin d'une expédition et son lieu de départ : celui tracé par le joueur, s'il est valide,
+ * ou le plus court depuis le lieu le plus proche. Une marche ne dépasse pas le double de la
+ * portée de son lieu de départ. Null si aucun chemin ne convient.
+ */
+export function marchOf(
+  settlements: Settlement[],
+  tile: Hex,
+  sappers: number,
+  seed: MapSeed,
+  requested?: string[],
+): { origin: Hex; path: Hex[] } | null {
+  const limit = (range: number) => Math.min(MAX_MARCH, range * 2)
+  if (requested) {
+    const path = requested.map(hexOf)
+    if (path.some((step) => step === null)) return null
+    const steps = path as Hex[]
+    const last = steps.at(-1)
+    if (!last || !sameHex(last, tile) || !steps[0]) return null
+    const first = steps[0]
+    const origin = settlements.find((place) => hexDistance(place.hex, first) === 1)
+    if (!origin || !isValidPath(origin.hex, steps, sappers, limit(origin.range), seed)) return null
+    return { origin: origin.hex, path: steps }
+  }
+  let best: { origin: Hex; path: Hex[] } | null = null
+  for (const place of settlements) {
+    const path = shortestPath(
+      place.hex,
+      tile,
+      (h) => canEnter(h, sappers, seed),
+      limit(place.range),
+    )
+    if (path && (!best || path.length < best.path.length)) best = { origin: place.hex, path }
+  }
+  return best
 }
 
 /** Coût de l'entraînement d'un lot d'unités. */
@@ -1139,13 +1228,6 @@ export function decide(state: VillageState, command: VillageCommand, now: number
       if (!tile || !isClaimable(tile, state.seed)) {
         return { ok: false, error: { code: 'TILE_NOT_CLAIMABLE' } }
       }
-      // L'expédition part du lieu le plus proche qui a la case à portée.
-      const home = homeOf(state, command.playerId)
-      const origin = expeditionOrigin(settlementsOf(state, command.playerId), tile)
-      if (!origin) {
-        return { ok: false, error: { code: 'TILE_OUT_OF_RANGE', range: EXPEDITION_RANGE } }
-      }
-      const from = sameHex(origin, home) ? undefined : tileIdOf(origin)
       const units = Object.fromEntries(
         Object.entries(command.units).filter(([, count]) => (count ?? 0) > 0),
       ) as Partial<Army>
@@ -1155,6 +1237,20 @@ export function decide(state: VillageState, command: VillageCommand, now: number
       if (Object.keys(missing).length > 0) {
         return { ok: false, error: { code: 'NOT_ENOUGH_UNITS', missing } }
       }
+      // La montagne ne s'atteint, et ne s'occupe, qu'avec assez de sapeurs.
+      const sappers = units.sapper ?? 0
+      const needed = SAPPERS_REQUIRED[terrainOf(tile, state.seed)] ?? 0
+      if (sappers < needed) return { ok: false, error: { code: 'SAPPERS_REQUIRED', count: needed } }
+      // La case visée doit être à portée du village ou d'une colonie.
+      const settlements = settlementsOf(state, command.playerId)
+      if (!expeditionOrigin(settlements, tile)) {
+        return { ok: false, error: { code: 'TILE_OUT_OF_RANGE', range: EXPEDITION_RANGE } }
+      }
+      const march = marchOf(settlements, tile, sappers, state.seed, command.path)
+      if (!march) return { ok: false, error: { code: 'INVALID_PATH' } }
+      const home = homeOf(state, command.playerId)
+      const from = sameHex(march.origin, home) ? undefined : tileIdOf(march.origin)
+      const stepMs = marchStepMs(units, march.path.length)
       return {
         ok: true,
         events: [
@@ -1164,12 +1260,24 @@ export function decide(state: VillageState, command: VillageCommand, now: number
               expeditionId: command.expeditionId,
               tileId: command.tileId,
               ...(from ? { from } : {}),
+              path: march.path.map(tileIdOf),
+              stepMs,
               units,
               at: now,
-              arrivesAt: now + travelBetweenMs(units, origin, tile),
+              arrivesAt: now + stepMs * march.path.length,
             },
           },
         ],
+      }
+    }
+
+    case 'RecordRecall': {
+      const expedition = state.expeditions[command.expeditionId]
+      if (!expedition || expedition.recalledAt !== undefined) return { ok: true, events: [] }
+      const { expeditionId, returnsAt } = command
+      return {
+        ok: true,
+        events: [{ type: 'ExpeditionRecalled', data: { expeditionId, returnsAt, at: now } }],
       }
     }
 

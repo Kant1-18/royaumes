@@ -1,6 +1,7 @@
 import {
   type Army,
   coordinatesOf,
+  type ExpeditionRecallRequest,
   fight,
   hexOf,
   NO_ARMY,
@@ -13,9 +14,17 @@ import {
 } from '@/modules/realm/contracts'
 import { withOptimisticRetry } from '@/platform/event-store/retry'
 import type { NewMessage } from '@/platform/outbox/outbox'
-import type { ExpeditionArrival, TileDetail, WorldReset } from '../contracts'
+import {
+  type ExpeditionArrival,
+  type ExpeditionMarch,
+  type MarchStep,
+  TERRITORY_TOPICS,
+  type TileDetail,
+  type WorldReset,
+} from '../contracts'
+import { type March, returnDelay, stepOutcome } from '../domain/march'
 import { decide, headcount, type Rules, type TileEvent, type Units } from '../domain/tile'
-import type { TerritoryReader, TileRepository, VillageLocator } from './ports'
+import type { MarchRepository, TerritoryReader, TileRepository, VillageLocator } from './ports'
 
 /** Réserves de ressources d'une case : elle n'en a pas, il n'y a rien à piller. */
 const NOTHING = { wood: 0, stone: 0, gold: 0, food: 0, iron: 0 }
@@ -60,6 +69,12 @@ function tileUpdate(
     world: map.world,
   }
   return { topic: REALM_TOPICS.tileUpdate, payload }
+}
+
+/** Prochain pas d'une marche, programmé à la durée d'un pas. */
+function stepMessage(expeditionId: string, index: number, delayMs: number): NewMessage {
+  const payload: MarchStep = { expeditionId, index }
+  return { topic: TERRITORY_TOPICS.step, payload, delayMs }
 }
 
 /** Message de rapport de bataille, pour l'un des deux camps. */
@@ -204,6 +219,11 @@ function messagesOf(map: World, tileId: string, event: TileEvent): NewMessage[] 
 /** Résultat d'une commande de joueur sur une case. */
 export type TileResult = { ok: true } | { ok: false; error: { code: 'NOT_OWNER' | 'NOT_FOUND' } }
 
+/** Résultat du rappel d'une expédition en marche. */
+export type MarchResult =
+  | { ok: true; returnsAt: number }
+  | { ok: false; error: { code: 'NOT_FOUND' | 'NOT_MARCHING' } }
+
 /**
  * Service applicatif du Territoire : il fait arriver les expéditions sur les cases, rappelle
  * les garnisons, et présente la carte du territoire.
@@ -211,11 +231,12 @@ export type TileResult = { ok: true } | { ok: false; error: { code: 'NOT_OWNER' 
 export function createTerritoryService(
   repo: TileRepository,
   reader: TerritoryReader,
-  isVillageTile: VillageLocator,
+  villageOwner: VillageLocator,
   {
     dispatch,
     clock = () => Date.now(),
-  }: { dispatch?: () => Promise<unknown>; clock?: () => number },
+    marches,
+  }: { dispatch?: () => Promise<unknown>; clock?: () => number; marches?: MarchRepository },
 ) {
   /** Arrivée d'une expédition, remise par la boîte d'envoi à l'échéance de son trajet. */
   function arrive(request: ExpeditionArrival) {
@@ -228,13 +249,132 @@ export function createTerritoryService(
       if ((request.world ?? 0) > map.world) {
         throw new Error(`Carte ${request.world} pas encore adoptée`)
       }
-      const blocked = await isVillageTile(request.tileId)
+      const blocked = (await villageOwner(request.tileId)) !== null
       const { state, version } = await repo.load(request.tileId)
       const decision = decide(state, { type: 'Arrive', ...request, blocked }, clock(), rules)
       if (!decision.ok) throw new Error(`Arrivée ${request.expeditionId} impossible`)
       const messages = decision.events.flatMap((event) => messagesOf(map, request.tileId, event))
       await repo.save(request.tileId, version, decision.events, messages)
     })
+  }
+
+  function marchRepository() {
+    if (!marches) throw new Error('Marches non configurées')
+    return marches
+  }
+
+  /**
+   * Départ d'une marche, annoncé par le Village : l'armée quitte son lieu, et son premier pas
+   * est programmé. Une marche déjà commencée ne repart pas.
+   */
+  function startMarch(request: ExpeditionMarch) {
+    return withOptimisticRetry(async () => {
+      const map = await repo.world()
+      if ((request.world ?? 0) < map.world) return
+      if ((request.world ?? 0) > map.world) {
+        throw new Error(`Carte ${request.world} pas encore adoptée`)
+      }
+      const store = marchRepository()
+      const { state, version } = await store.load(request.expeditionId)
+      if (state.status !== 'none') return
+      const march: March = { ...request, world: request.world ?? 0 }
+      await store.save(
+        request.expeditionId,
+        version,
+        [{ type: 'MarchStarted', data: { ...march, at: clock() } }],
+        [stepMessage(request.expeditionId, 0, request.stepMs)],
+      )
+    })
+  }
+
+  /**
+   * Pas d'une marche : l'armée atteint une case de son chemin. Elle la traverse, ou s'y arrête
+   * pour l'assaillir, l'occuper ou faire demi-tour devant un village. Un pas en double, ou
+   * d'une marche rappelée, ne produit rien.
+   */
+  async function step({ expeditionId, index }: MarchStep) {
+    const store = marchRepository()
+    const engaged = await withOptimisticRetry(async (): Promise<ExpeditionArrival | null> => {
+      const { state, version } = await store.load(expeditionId)
+      const { march } = state
+      if (!march || state.status !== 'marching' || index !== state.index + 1) return null
+      const at = clock()
+      // Une marche d'une carte précédente s'efface : ses troupes sont déjà rentrées.
+      if (march.world < (await repo.world()).world) {
+        await store.save(expeditionId, version, [{ type: 'MarchEnded', data: { index, at } }], [])
+        return null
+      }
+      const tileId = march.path[index] as string
+      const owner = await villageOwner(tileId)
+      const holder = (await repo.load(tileId)).state.owner?.id ?? null
+      if (stepOutcome(march, index, holder, owner) === 'pass') {
+        await store.save(
+          expeditionId,
+          version,
+          [{ type: 'MarchAdvanced', data: { index, at } }],
+          [stepMessage(expeditionId, index + 1, march.stepMs)],
+        )
+        return null
+      }
+      return {
+        expeditionId,
+        playerId: march.playerId,
+        playerName: march.playerName,
+        tileId,
+        units: march.units,
+        world: march.world,
+        returnTo: march.returnTo,
+      }
+    })
+    if (!engaged) return
+    // L'armée s'arrête sur la case : la case décide (occupation, assaut ou demi-tour), puis la
+    // marche est close. L'arrivée est idempotente : un nouvel essai ne la rejoue pas.
+    await arrive(engaged)
+    await withOptimisticRetry(async () => {
+      const { state, version } = await store.load(expeditionId)
+      if (state.status !== 'marching') return
+      await store.save(
+        expeditionId,
+        version,
+        [{ type: 'MarchEnded', data: { index, at: clock() } }],
+        [],
+      )
+    })
+  }
+
+  /**
+   * Rappel d'une expédition par son joueur : l'armée fait demi-tour et refait le chemin
+   * parcouru. Le Village en est averti, puis récupère ses troupes à leur retour.
+   */
+  async function recallMarch(playerId: string, expeditionId: string): Promise<MarchResult> {
+    const store = marchRepository()
+    const result = await withOptimisticRetry(async (): Promise<MarchResult> => {
+      const { state, version } = await store.load(expeditionId)
+      const { march } = state
+      if (!march || march.playerId !== playerId) return { ok: false, error: { code: 'NOT_FOUND' } }
+      if (state.status !== 'marching') return { ok: false, error: { code: 'NOT_MARCHING' } }
+      const at = clock()
+      const delayMs = returnDelay(march, at)
+      const returnsAt = at + delayMs
+      const back: UnitsReturnRequest = {
+        playerId,
+        returnId: `${expeditionId}:recall`,
+        units: march.units,
+      }
+      const notice: ExpeditionRecallRequest = { playerId, expeditionId, returnsAt }
+      await store.save(
+        expeditionId,
+        version,
+        [{ type: 'MarchRecalled', data: { index: state.index, at, returnsAt } }],
+        [
+          { topic: REALM_TOPICS.expeditionRecall, payload: notice },
+          { topic: REALM_TOPICS.unitsReturn, payload: back, delayMs },
+        ],
+      )
+      return { ok: true, returnsAt }
+    })
+    if (result.ok) await dispatch?.()
+    return result
   }
 
   /** Rappelle la garnison d'une case : elle rentre au village, et la case redevient libre. */
@@ -296,7 +436,16 @@ export function createTerritoryService(
     }
   }
 
-  return { arrive, recall, reset, detail, map: () => reader.map() }
+  return {
+    arrive,
+    startMarch,
+    step,
+    recallMarch,
+    recall,
+    reset,
+    detail,
+    map: () => reader.map(),
+  }
 }
 
 export type TerritoryService = ReturnType<typeof createTerritoryService>

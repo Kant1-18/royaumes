@@ -28,7 +28,7 @@ export function createMapModule({ db, projections, clock = () => Date.now() }: M
     dailyTask: async () => ({ removed: await reader.removeStale(clock() - ONLINE_TTL_MS) }),
     personalData: createMapPersonalData(db, projections),
     /** Indique si un village occupe une case de la carte : le Territoire en a besoin. */
-    isVillageTile: (tileId: string) => reader.isVillageTile(tileId),
+    villageOwner: (tileId: string) => reader.villageOwner(tileId),
   }
 }
 

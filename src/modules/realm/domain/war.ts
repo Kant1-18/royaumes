@@ -71,6 +71,18 @@ export function travelBetweenMs(units: Partial<Army>, from: Hex, to: Hex) {
   return Math.max(MIN_TRAVEL_MS, Math.round(hexDistance(from, to) * slowest))
 }
 
+/**
+ * Durée d'un pas d'une marche case par case : celle de la sorte d'unités la plus lente, la
+ * marche entière ne descendant pas sous la durée minimale d'un trajet.
+ */
+export function marchStepMs(units: Partial<Army>, steps: number) {
+  const slowest = Math.max(
+    ...UNITS.filter((unit) => (units[unit] ?? 0) > 0).map((unit) => UNIT_CATALOG[unit].msPerTile),
+    0,
+  )
+  return Math.max(slowest, Math.ceil(MIN_TRAVEL_MS / Math.max(1, steps)))
+}
+
 /** Durée d'un trajet d'un village à un autre. */
 export const travelMs = (units: Partial<Army>, from: string, to: string) =>
   travelBetweenMs(units, coordinatesOf(from), coordinatesOf(to))

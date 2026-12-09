@@ -75,7 +75,7 @@ export function AccountScreen() {
       <section className="panel credits" aria-label="Crédits">
         <h2>Crédits</h2>
         <p className="muted">
-          Emblèmes, ressources, unités, bâtiments et objets :{' '}
+          Icônes du jeu :{' '}
           <a href="https://game-icons.net" target="_blank" rel="noreferrer">
             game-icons.net
           </a>{' '}

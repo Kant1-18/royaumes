@@ -67,18 +67,18 @@ export function createDrizzleMapReader(db: Db, projections: ProjectionRunner): M
       }
     },
 
-    async isVillageTile(tileId) {
+    async villageOwner(tileId) {
       await projections.catchUp(mapProjection)
       // Une colonie occupe sa case comme un village : aucune expédition ne s'y établit.
       const [colony] = await db
-        .select({ tileId: colonies.tileId })
+        .select({ playerId: colonies.playerId })
         .from(colonies)
         .where(eq(colonies.tileId, tileId))
-      if (colony) return true
+      if (colony) return colony.playerId
       const rows = await db
         .select({ playerId: villages.playerId, x: villages.x, y: villages.y })
         .from(villages)
-      return rows.some((row) => tileIdOf(homeOf(row)) === tileId)
+      return rows.find((row) => tileIdOf(homeOf(row)) === tileId)?.playerId ?? null
     },
 
     async touch(playerId, at) {

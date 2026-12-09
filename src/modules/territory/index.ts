@@ -12,7 +12,10 @@ import type { VillageLocator } from './application/ports'
 import { createTerritoryService } from './application/territory-service'
 import { TERRITORY_CHANNEL } from './contracts'
 import { createDrizzleTerritoryReader } from './infrastructure/drizzle-territory-reader'
-import { createEventStoreTileRepository } from './infrastructure/event-store-tile-repository'
+import {
+  createEventStoreMarchRepository,
+  createEventStoreTileRepository,
+} from './infrastructure/event-store-tile-repository'
 import { territoryProjection } from './infrastructure/territory-projection'
 import { createTerritoryHandlers } from './messages'
 import { createTerritoryPersonalData } from './personal-data'
@@ -21,8 +24,8 @@ export interface TerritoryModuleDeps {
   store: EventStore
   db: Db
   projections: ProjectionRunner
-  /** Indique si un village occupe une case ; fourni par la Carte. */
-  isVillageTile: VillageLocator
+  /** Joueur dont un village ou une colonie occupe une case ; fourni par la Carte. */
+  villageOwner: VillageLocator
   /** Distribution de la boîte d'envoi, déclenchée par les lectures et les rappels. */
   dispatch?: () => Promise<unknown>
   clock?: () => number
@@ -30,10 +33,15 @@ export interface TerritoryModuleDeps {
 
 /** Fabrique du module : assemble les adaptateurs, le service, l'API et les gestionnaires. */
 export function createTerritoryModule(deps: TerritoryModuleDeps) {
-  const { store, db, projections, isVillageTile, dispatch, clock } = deps
+  const { store, db, projections, villageOwner, dispatch, clock } = deps
   const repo = createEventStoreTileRepository(store)
   const reader = createDrizzleTerritoryReader(db, projections)
-  const service = createTerritoryService(repo, reader, isVillageTile, { dispatch, clock })
+  const marches = createEventStoreMarchRepository(store)
+  const service = createTerritoryService(repo, reader, villageOwner, {
+    dispatch,
+    clock,
+    marches,
+  })
 
   // Canal du territoire : global et discret, comme celui des Succès. Il annonce chaque
   // changement d'une case ; la carte se relit alors.

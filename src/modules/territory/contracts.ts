@@ -26,6 +26,10 @@ export const TERRITORY_TOPICS = {
   arrive: 'territory.arrive',
   /** Nouvelle carte : toutes les cases sont libérées, et leurs garnisons dissoutes. */
   reset: 'territory.reset',
+  /** Départ d'une expédition qui marche case par case le long d'un chemin. */
+  march: 'territory.march',
+  /** Pas d'une marche : l'armée atteint la case suivante de son chemin. */
+  step: 'territory.step',
 } as const
 
 /** Contenu du message de nouvelle carte, envoyé par le Village : son numéro et sa graine. */
@@ -51,6 +55,22 @@ export const ExpeditionArrival = z.object({
     .optional(),
 })
 export type ExpeditionArrival = z.infer<typeof ExpeditionArrival>
+
+/**
+ * Départ d'une marche : l'expédition, son chemin (la case visée en dernier) et la durée de
+ * chaque pas. Une case tenue par un autre joueur sur le chemin arrête la marche : l'armée
+ * l'assaille. Le joueur peut rappeler son armée tant qu'elle marche.
+ */
+export const ExpeditionMarch = ExpeditionArrival.extend({
+  path: z.array(z.string().regex(/^\d{1,3}-\d{1,3}$/)).min(1),
+  stepMs: z.number().int().positive(),
+  startedAt: z.number().int(),
+})
+export type ExpeditionMarch = z.infer<typeof ExpeditionMarch>
+
+/** Pas d'une marche : l'indice, dans le chemin, de la case atteinte. */
+export const MarchStep = z.object({ expeditionId: z.string().min(1), index: z.number().int() })
+export type MarchStep = z.infer<typeof MarchStep>
 
 /** Case tenue par un joueur, telle que la carte la présente. */
 export interface OwnedTile {

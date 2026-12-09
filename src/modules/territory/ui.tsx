@@ -49,3 +49,9 @@ export async function recallGarrison(tileId: string) {
   const res = await client.tiles[':id'].recall.$post({ param: { id: tileId } })
   return res.ok
 }
+
+/** Rappelle une expédition en marche : l'armée fait demi-tour ; vrai si le rappel a eu lieu. */
+export async function recallMarch(expeditionId: string) {
+  const res = await client.marches[':id'].recall.$post({ param: { id: expeditionId } })
+  return res.ok
+}

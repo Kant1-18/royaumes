@@ -1,5 +1,6 @@
 import type { NewMessage } from '@/platform/outbox/outbox'
 import type { OwnedTile } from '../contracts'
+import type { MarchEvent, MarchState } from '../domain/march'
 import type { TileEvent, TileState } from '../domain/tile'
 
 /** Port de persistance des cases, défini par la couche application. */
@@ -24,5 +25,19 @@ export interface TerritoryReader {
   map(): Promise<{ position: number; tiles: OwnedTile[] }>
 }
 
-/** Indique si un village occupe une case : il ne peut pas être conquis comme une case. */
-export type VillageLocator = (tileId: string) => Promise<boolean>
+/**
+ * Joueur dont un village ou une colonie occupe une case (null pour une case libre) : une telle
+ * case ne se conquiert pas, et seul son joueur la traverse.
+ */
+export type VillageLocator = (tileId: string) => Promise<string | null>
+
+/** Port de persistance des marches : un flux par expédition. */
+export interface MarchRepository {
+  load(expeditionId: string): Promise<{ state: MarchState; version: number }>
+  save(
+    expeditionId: string,
+    version: number,
+    events: MarchEvent[],
+    messages: NewMessage[],
+  ): Promise<void>
+}

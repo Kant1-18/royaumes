@@ -1,9 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import type { WorldMap } from '@/modules/map/contracts'
 import {
+  canEnter,
+  EXPEDITION_RANGE,
   type Hex,
   hexDistance,
+  hexOf,
   isClaimable,
+  neighbours,
+  shortestPath,
+  tileIdOf,
   type VillageView,
   yieldOf,
 } from '@/modules/realm/contracts'
@@ -15,8 +21,8 @@ type TestApi = Awaited<ReturnType<typeof createTestApi>>
 // Les villages sont placés à l'écart les uns des autres. Le joueur rival a un identifiant
 // choisi pour que son village s'élève assez près de celui d'Alice : la forêt TILE est à portée
 // des deux villages.
-const NINA = 'rival241'
-const TILE = '35-7'
+const NINA = 'rival60'
+const TILE = '32-20'
 
 async function villageOf(api: TestApi, player = 'alice'): Promise<VillageView> {
   return ((await (await api.get('/api/realm/village', player)).json()) as { view: VillageView })
@@ -140,6 +146,45 @@ describe('API du territoire', () => {
     expect((await mapOf(api)).tiles).toMatchObject([{ tileId: TILE, ownerId: 'alice' }])
     const nina = await villageOf(api, NINA)
     expect(nina.reports[0]).toMatchObject({ tileId: TILE, outcome: 'defeat' })
+  })
+
+  it("s'arrête pour combattre sur une case adverse rencontrée en chemin", async () => {
+    const api = await createTestApi()
+    await arm(api, 'alice', 'Valombre', 3)
+    await arm(api, NINA, 'Brumeval', 8)
+    api.advance(5)
+    await api.post('/api/realm/village/expeditions', { tileId: TILE, units: { soldier: 3 } })
+    api.advance(10)
+    expect((await mapOf(api)).tiles).toMatchObject([{ tileId: TILE, ownerId: 'alice' }])
+
+    // Nina vise une case au-delà de celle d'Alice, par un chemin qui la traverse.
+    const nina = await villageOf(api, NINA)
+    const home = nina.home as Hex
+    const tile = hexOf(TILE) as Hex
+    const toTile = shortestPath(home, tile, (h) => canEnter(h, 0)) as Hex[]
+    const beyond = neighbours(tile).find(
+      (h) =>
+        hexDistance(home, h) <= EXPEDITION_RANGE &&
+        hexDistance(home, h) > hexDistance(home, tile) &&
+        isClaimable(h) &&
+        canEnter(h, 0),
+    ) as Hex
+    expect(beyond).toBeDefined()
+    const path = [...toTile, beyond].map(tileIdOf)
+    const sent = await api.post(
+      '/api/realm/village/expeditions',
+      { tileId: tileIdOf(beyond), units: { soldier: 8 }, path },
+      NINA,
+    )
+    expect(sent.status).toBe(201)
+    api.advance(10)
+
+    // Le combat a eu lieu sur la case d'Alice : Nina la prend, et n'atteint pas la suivante.
+    expect((await mapOf(api)).tiles).toMatchObject([{ tileId: TILE, ownerId: NINA }])
+    expect((await villageOf(api, NINA)).reports[0]).toMatchObject({
+      tileId: TILE,
+      outcome: 'victory',
+    })
   })
 
   it('refuse une case hors de portée (422)', async () => {

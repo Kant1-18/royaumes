@@ -2,6 +2,7 @@ import type { MessageHandler } from '@/platform/outbox/outbox'
 import type { VillageService } from './application/village-service'
 import {
   EquipmentResult,
+  ExpeditionRecallRequest,
   parseEquipmentTransferId,
   RaidRequest,
   RaidReturnRequest,
@@ -43,6 +44,8 @@ export function createRealmHandlers(service: VillageService): Record<string, Mes
       service.fromTerritory(TerritoryReportRequest.parse(message.payload), 'report'),
     [REALM_TOPICS.unitsReturn]: (message) =>
       service.fromTerritory(UnitsReturnRequest.parse(message.payload), 'return'),
+    [REALM_TOPICS.expeditionRecall]: (message) =>
+      service.fromTerritory(ExpeditionRecallRequest.parse(message.payload), 'recall'),
     // Réponse de la Forge au retrait des objets forgés qui équipent un lot d'élite.
     [REALM_TOPICS.equipmentResult]: async (message) => {
       const { transferId, outcome, missing } = EquipmentResult.parse(message.payload)

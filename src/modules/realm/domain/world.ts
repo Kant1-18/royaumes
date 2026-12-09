@@ -24,10 +24,11 @@ export type Terrain = (typeof TERRAINS)[number]
 
 /**
  * Production par minute qu'une case ajoute au village qui la tient. Un terrain sans
- * production ne se conquiert pas ; l'eau et la montagne sont infranchissables.
+ * production ne se conquiert pas. La montagne, plus riche en pierre que les collines, donne
+ * aussi du fer ; elle ne s'atteint qu'avec des sapeurs.
  */
 export const TERRAIN_YIELD: Record<Terrain, Partial<Stock>> = {
-  plains: {},
+  plains: { food: 2, wood: 2 },
   fields: { food: 6 },
   forest: { wood: 6 },
   hills: { stone: 5 },
@@ -35,11 +36,20 @@ export const TERRAIN_YIELD: Record<Terrain, Partial<Stock>> = {
   ironvein: { iron: 3 },
   ruins: { wood: 3, food: 3, gold: 3 },
   water: {},
-  mountain: {},
+  mountain: { stone: 9, iron: 4 },
 }
 
 /** Terrains que les armées ne traversent pas. */
-export const IMPASSABLE: readonly Terrain[] = ['water', 'mountain']
+export const IMPASSABLE: readonly Terrain[] = ['water']
+
+/**
+ * Terrains qu'une armée ne franchit, et n'occupe, qu'accompagnée de sapeurs : le nombre
+ * minimal de sapeurs qu'elle doit compter.
+ */
+export const SAPPERS_REQUIRED: Partial<Record<Terrain, number>> = { mountain: 2 }
+
+/** Plus longue marche qu'une armée peut entreprendre, en nombre de cases. */
+export const MAX_MARCH = 14
 
 /** Distance maximale, en cases, entre un village et la case qu'il veut occuper. */
 export const EXPEDITION_RANGE = 6
@@ -126,7 +136,10 @@ export function terrainOf({ x, y }: Hex, seed: MapSeed = 0): Terrain {
 /** Production d'une case ; objet vide pour une case qui ne produit rien. */
 export const yieldOf = (hex: Hex, seed: MapSeed = 0) => TERRAIN_YIELD[terrainOf(hex, seed)]
 
-/** Vrai si la case peut être occupée : elle produit, et les armées peuvent l'atteindre. */
+/**
+ * Vrai si la case peut être occupée : elle produit, et les armées peuvent l'atteindre. La
+ * montagne exige en outre des sapeurs (SAPPERS_REQUIRED).
+ */
 export const isClaimable = (hex: Hex, seed: MapSeed = 0) =>
   Object.keys(yieldOf(hex, seed)).length > 0 && !IMPASSABLE.includes(terrainOf(hex, seed))
 
@@ -152,6 +165,9 @@ export function expeditionOrigin(settlements: Settlement[], tile: Hex): Hex | nu
 // ---------------------------------------------------------------------------
 // Emplacement des villages
 // ---------------------------------------------------------------------------
+
+/** Terrains que l'on ne veut pas au pied d'un village : l'eau et la montagne. */
+const ROUGH: readonly Terrain[] = ['water', 'mountain']
 
 /** Terrains sur lesquels un village peut s'élever : la terre ferme, hors gisements et ruines. */
 const SETTLEABLE: readonly Terrain[] = ['plains', 'fields', 'forest', 'hills']
@@ -196,7 +212,7 @@ export function isGoodSite(hex: Hex, seed: MapSeed = 0): boolean {
     return false
   }
   if (!SETTLEABLE.includes(terrainOf(hex, seed))) return false
-  if (around(hex, 1).some((n) => IMPASSABLE.includes(terrainOf(n, seed)))) return false
+  if (around(hex, 1).some((n) => ROUGH.includes(terrainOf(n, seed)))) return false
   const claimable = around(hex, SURROUNDINGS_RADIUS).filter((n) => isClaimable(n, seed))
   return claimable.length >= MIN_CLAIMABLE_AROUND
 }
@@ -243,4 +259,93 @@ export function chooseHome(
     if (free.length > 0) return free[fingerprint(seed) % free.length] ?? null
   }
   return null
+}
+
+// ---------------------------------------------------------------------------
+// Chemins
+// ---------------------------------------------------------------------------
+
+/** Les six cases voisines d'une case, dans les limites de la carte. */
+export function neighbours({ x, y }: Hex): Hex[] {
+  // Une ligne impaire est décalée d'une demi-case vers la droite.
+  const shift = y & 1
+  const steps = [
+    [1, 0],
+    [-1, 0],
+    [shift, -1],
+    [shift - 1, -1],
+    [shift, 1],
+    [shift - 1, 1],
+  ]
+  return steps
+    .map(([dx, dy]) => ({ x: x + (dx ?? 0), y: y + (dy ?? 0) }))
+    .filter((h) => h.x >= 0 && h.y >= 0 && h.x < MAP_SIZE && h.y < MAP_SIZE)
+}
+
+/** Vrai si une armée comptant ce nombre de sapeurs peut entrer sur la case. */
+export function canEnter(hex: Hex, sappers: number, seed: MapSeed = 0) {
+  const terrain = terrainOf(hex, seed)
+  if (IMPASSABLE.includes(terrain)) return false
+  return sappers >= (SAPPERS_REQUIRED[terrain] ?? 0)
+}
+
+/**
+ * Plus court chemin d'une case à une autre, en cases franchissables, la case de départ
+ * exclue et celle d'arrivée incluse ; null s'il n'y en a pas, ou s'il dépasse maxLength.
+ */
+export function shortestPath(
+  from: Hex,
+  to: Hex,
+  enter: (hex: Hex) => boolean,
+  maxLength = MAX_MARCH,
+): Hex[] | null {
+  const target = tileIdOf(to)
+  const previous = new Map<string, Hex | null>([[tileIdOf(from), null]])
+  let frontier: Hex[] = [from]
+  for (let depth = 0; depth < maxLength && frontier.length > 0; depth++) {
+    const next: Hex[] = []
+    for (const hex of frontier) {
+      for (const n of neighbours(hex)) {
+        const id = tileIdOf(n)
+        if (previous.has(id) || !enter(n)) continue
+        previous.set(id, hex)
+        if (id === target) {
+          const path: Hex[] = [n]
+          let back = hex
+          while (tileIdOf(back) !== tileIdOf(from)) {
+            path.unshift(back)
+            back = previous.get(tileIdOf(back)) as Hex
+          }
+          return path
+        }
+        next.push(n)
+      }
+    }
+    frontier = next
+  }
+  return null
+}
+
+/**
+ * Vérifie un chemin tracé par le joueur : il part d'une case voisine du lieu de départ,
+ * avance d'une case voisine à l'autre sans repasser deux fois par la même, n'entre que sur
+ * des cases franchissables, et ne dépasse pas la longueur permise.
+ */
+export function isValidPath(
+  from: Hex,
+  path: readonly Hex[],
+  sappers: number,
+  maxLength: number,
+  seed: MapSeed = 0,
+): boolean {
+  if (path.length === 0 || path.length > maxLength) return false
+  const seen = new Set([tileIdOf(from)])
+  let at = from
+  for (const step of path) {
+    const id = tileIdOf(step)
+    if (seen.has(id) || hexDistance(at, step) !== 1 || !canEnter(step, sappers, seed)) return false
+    seen.add(id)
+    at = step
+  }
+  return true
 }

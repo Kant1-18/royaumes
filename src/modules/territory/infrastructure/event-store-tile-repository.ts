@@ -1,6 +1,7 @@
 import type { EventStore, NewEvent } from '@/platform/event-store/event-store'
-import type { TileRepository } from '../application/ports'
+import type { MarchRepository, TileRepository } from '../application/ports'
 import { TILE_STREAM_PREFIX, tileStream } from '../contracts'
+import { type MarchEvent, replayMarch } from '../domain/march'
 import { replay, type TileEvent } from '../domain/tile'
 
 /** Flux des cartes adoptées par le Territoire, distinct des flux des cases. */
@@ -43,6 +44,28 @@ export function createEventStoreTileRepository(store: EventStore): TileRepositor
     async adoptWorld(version, world, at) {
       const event = { type: 'WorldAdopted', data: { ...world, at } }
       await store.append(WORLD_STREAM, version, [event as unknown as NewEvent])
+    },
+  }
+}
+
+/** Flux d'une marche : un par expédition. */
+const marchStream = (expeditionId: string) => `march-${expeditionId}`
+
+/** Adaptateur du port MarchRepository fondé sur le journal d'événements. */
+export function createEventStoreMarchRepository(store: EventStore): MarchRepository {
+  return {
+    async load(expeditionId) {
+      const stored = await store.read(marchStream(expeditionId))
+      const events = stored.map((e) => ({ type: e.type, data: e.data }) as MarchEvent)
+      return { state: replayMarch(events), version: stored.at(-1)?.version ?? 0 }
+    },
+    async save(expeditionId, version, events, messages) {
+      await store.append(
+        marchStream(expeditionId),
+        version,
+        events as unknown as NewEvent[],
+        messages,
+      )
     },
   }
 }

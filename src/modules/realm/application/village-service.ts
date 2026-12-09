@@ -1,12 +1,13 @@
 import { FORGE_TOPICS, type ItemTransferRequest } from '@/modules/forge/contracts'
 import {
-  type ExpeditionArrival,
+  type ExpeditionMarch,
   TERRITORY_TOPICS,
   type WorldReset,
 } from '@/modules/territory/contracts'
 import { withOptimisticRetry } from '@/platform/event-store/retry'
 import type { NewMessage } from '@/platform/outbox/outbox'
 import {
+  type ExpeditionRecallRequest,
   equipmentTransferId,
   type RaidRequest,
   type RaidReturnRequest,
@@ -261,7 +262,7 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
    * Envoie une expédition vers une case de la carte. Son arrivée est un message différé de
    * la durée du trajet, adressé au Territoire, qui décidera de son sort.
    */
-  function sendExpedition(userId: string, tileId: string, units: Partial<Army>) {
+  function sendExpedition(userId: string, tileId: string, units: Partial<Army>, path?: string[]) {
     return withOptimisticRetry(async (): Promise<CommandResult> => {
       const { state, version } = await repo.load(userId)
       const now = clock()
@@ -273,6 +274,7 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
           playerId: userId,
           tileId,
           units,
+          path,
         },
         now,
       )
@@ -280,7 +282,8 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
       const messages: NewMessage[] = []
       for (const event of decision.events) {
         if (event.type !== 'ExpeditionSent') continue
-        const payload: ExpeditionArrival = {
+        // La marche est confiée au Territoire, qui fait avancer l'armée case par case.
+        const payload: ExpeditionMarch = {
           expeditionId: event.data.expeditionId,
           playerId: userId,
           playerName: state.name,
@@ -289,12 +292,11 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
           world: state.world,
           // Les troupes rentreront au lieu d'où elles sont parties : le village ou une colonie.
           returnTo: event.data.from ?? tileIdOf(homeOf(state, userId)),
+          path: event.data.path ?? [tileId],
+          stepMs: event.data.stepMs ?? event.data.arrivesAt - now,
+          startedAt: now,
         }
-        messages.push({
-          topic: TERRITORY_TOPICS.arrive,
-          payload,
-          delayMs: event.data.arrivesAt - now,
-        })
+        messages.push({ topic: TERRITORY_TOPICS.march, payload })
       }
       await repo.save(userId, version, decision.events, messages)
       const updated = await repo.load(userId)
@@ -307,8 +309,12 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
    * ou le retour de troupes. Une erreur métier est une anomalie : elle est levée.
    */
   function fromTerritory(
-    request: TileUpdateRequest | TerritoryReportRequest | UnitsReturnRequest,
-    kind: 'tile' | 'report' | 'return',
+    request:
+      | TileUpdateRequest
+      | TerritoryReportRequest
+      | UnitsReturnRequest
+      | ExpeditionRecallRequest,
+    kind: 'tile' | 'report' | 'return' | 'recall',
   ) {
     return withOptimisticRetry(async () => {
       const { playerId, ...data } = request
@@ -320,7 +326,9 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
                 type: 'RecordTerritoryReport',
                 ...(data as Omit<TerritoryReportRequest, 'playerId'>),
               }
-            : { type: 'ReturnUnits', ...(data as Omit<UnitsReturnRequest, 'playerId'>) }
+            : kind === 'recall'
+              ? { type: 'RecordRecall', ...(data as Omit<ExpeditionRecallRequest, 'playerId'>) }
+              : { type: 'ReturnUnits', ...(data as Omit<UnitsReturnRequest, 'playerId'>) }
       const { state, version } = await repo.load(playerId)
       const decision = decide(state, command, clock())
       if (!decision.ok) {
