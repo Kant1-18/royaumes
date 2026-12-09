@@ -59,6 +59,7 @@ export {
   WARLORD_MAX,
 } from './domain/catalog'
 export type {
+  BarracksRecord,
   Campaign,
   ColonyView,
   DomainError,

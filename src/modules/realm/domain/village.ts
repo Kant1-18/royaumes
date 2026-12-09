@@ -132,6 +132,8 @@ export interface VillageState {
   equipping: Record<string, EquipmentOrder>
   /** Derniers lots refusés faute d'objets forgés, du plus récent au plus ancien. */
   refusals: EquipmentRefusal[]
+  /** Historique de la caserne : derniers lots entraînés, achetés ou refusés, récents d'abord. */
+  barracksLog?: BarracksRecord[]
   /** Apparence du village, choisie par le joueur. */
   style: VillageStyle
   /** Expéditions parties occuper ou attaquer une case, pas encore arrivées. */
@@ -235,6 +237,30 @@ export interface EquipmentRefusal {
 
 /** Nombre de refus d'équipement conservés. */
 const REFUSALS_KEPT = 3
+
+/**
+ * Lot de l'historique de la caserne : entraîné (prêt à readyAt), acheté en or, terminé en or,
+ * ou refusé faute d'objets forgés.
+ */
+export interface BarracksRecord {
+  unit: Unit
+  count: number
+  outcome: 'trained' | 'bought' | 'hastened' | 'refused'
+  /** Instant où le lot rejoint, ou a rejoint, l'armée ; celui du refus pour un refus. */
+  readyAt: number
+  /** Refus : l'objet forgé et le nombre qui en manquait. */
+  equipment?: Equipment
+  missing?: number
+  /** Coût rendu, pour un refus ; or payé, pour un achat ou une fin en or. */
+  gold?: number
+}
+
+/** Nombre de lots gardés dans l'historique de la caserne. */
+const BARRACKS_LOG_KEPT = 20
+
+/** Ajoute un lot en tête de l'historique de la caserne. */
+const logged = (state: VillageState, record: BarracksRecord) =>
+  [record, ...(state.barracksLog ?? [])].slice(0, BARRACKS_LOG_KEPT)
 
 /** Lot d'unités à la caserne : il rejoint l'armée à l'instant readyAt. */
 export interface TrainingBatch {
@@ -960,6 +986,13 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
         stock: addTo(current.stock, event.data.cost, -1),
         army: addUnits(current.army, { [unit]: count }),
         equipping,
+        barracksLog: logged(current, {
+          unit,
+          count,
+          outcome: 'bought',
+          readyAt: event.data.at,
+          ...(event.data.cost.gold ? { gold: event.data.cost.gold } : {}),
+        }),
       }
     }
 
@@ -969,8 +1002,14 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
       const batch = current.training.find((b) => b.readyAt === readyAt)
       if (!batch) return current
       // Le lot rejoint l'armée ; les lots suivants commencent d'autant plus tôt.
+      const log = (current.barracksLog ?? []).map((record) =>
+        record.outcome === 'trained' && record.readyAt === readyAt && record.unit === batch.unit
+          ? { ...record, outcome: 'hastened' as const, readyAt: event.data.at, gold }
+          : record,
+      )
       return {
         ...current,
+        barracksLog: log,
         stock: addTo(current.stock, { gold }, -1),
         army: addUnits(current.army, { [batch.unit]: batch.count }),
         training: current.training
@@ -989,6 +1028,7 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
         stock: addTo(current.stock, event.data.cost, -1),
         training: [...current.training, { unit, count, readyAt }],
         equipping,
+        barracksLog: logged(current, { unit, count, outcome: 'trained', readyAt }),
       }
     }
 
@@ -1332,6 +1372,14 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
         ...current,
         stock: addTo(current.stock, order.cost, 1),
         equipping,
+        barracksLog: logged(current, {
+          unit: order.unit,
+          count: order.count,
+          outcome: 'refused',
+          readyAt: event.data.at,
+          equipment: order.equipment,
+          missing: event.data.missing,
+        }),
         refusals: [
           {
             unit: order.unit,
@@ -2441,6 +2489,8 @@ export interface VillageView {
   /** Lots d'élite qui attendent leurs objets forgés, du plus ancien au plus récent. */
   equipping: EquipmentOrder[]
   refusals: EquipmentRefusal[]
+  /** Historique de la caserne, récents d'abord : les lots encore en file y sont aussi. */
+  barracksLog: BarracksRecord[]
   style: VillageStyle
   /** Expéditions en route vers une case, de la plus ancienne à la plus récente. */
   expeditions: Expedition[]
@@ -2540,6 +2590,7 @@ export function toView(state: VillageState, now: number): VillageView {
     reports: current.reports,
     equipping: Object.values(current.equipping).sort((a, b) => a.at - b.at),
     refusals: current.refusals,
+    barracksLog: current.barracksLog ?? [],
     style: current.style,
     expeditions: Object.values(current.expeditions).sort((a, b) => a.at - b.at),
     tiles: Object.entries(current.territory)

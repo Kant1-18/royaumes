@@ -39,6 +39,7 @@ import {
   armyAt,
   attackOf,
   BANNER_COLORS,
+  type BarracksRecord,
   BUILDINGS,
   type Building,
   type Campaign,
@@ -1367,13 +1368,6 @@ function Barracks({
           )
         })}
       </motion.div>
-      {view.refusals.map((refusal) => (
-        <p key={refusal.at} className="error" role="status">
-          {refusal.count} × {look(refusal.unit).label} refusé{refusal.count > 1 ? 's' : ''} : il
-          manquait {refusal.missing} {look(refusal.equipment).label.toLowerCase()}
-          {refusal.missing > 1 ? 's' : ''} à la forge. Les ressources ont été rendues.
-        </p>
-      ))}
       {(queue.length > 0 || view.equipping.length > 0) && (
         <ul className="offers queue">
           {view.equipping.map((order) => (
@@ -1421,7 +1415,68 @@ function Barracks({
           </AnimatePresence>
         </ul>
       )}
+      <BarracksHistory log={view.barracksLog} now={now} />
     </section>
+  )
+}
+
+/** Issue de chaque lot de l'historique de la caserne. */
+const LOG_OUTCOMES = {
+  trained: { label: 'Entraînés', tone: 'ok' },
+  bought: { label: 'Achetés en or', tone: 'ok' },
+  hastened: { label: 'Terminés en or', tone: 'ok' },
+  refused: { label: 'Refusés', tone: 'danger' },
+} as const
+
+/**
+ * Historique de la caserne, replié comme celui de la Forge : les lots terminés, achetés ou
+ * refusés, du plus récent au plus ancien. Les lots encore en file n'y figurent pas.
+ */
+function BarracksHistory({ log, now }: { log: BarracksRecord[]; now: number }) {
+  const done = log
+    .filter((record) => record.outcome !== 'trained' || record.readyAt <= now)
+    .sort((a, b) => b.readyAt - a.readyAt)
+  return (
+    <details className="fold barracks-history">
+      <summary>
+        <h3>Historique</h3>
+        <span className="badge">{done.length}</span>
+      </summary>
+      {done.length === 0 && <p className="muted">Aucun lot terminé.</p>}
+      <ul className="offers">
+        <AnimatePresence initial={false}>
+          {done.map((record) => {
+            const outcome = LOG_OUTCOMES[record.outcome]
+            return (
+              <motion.li
+                key={`${record.outcome}-${record.unit}-${record.readyAt}`}
+                layout
+                initial={{ opacity: 0, y: -8 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={SPRING}
+              >
+                <span>
+                  <Entity kind={record.unit} /> {record.count} × {look(record.unit).label}
+                </span>
+                <span className="badge" data-tone={outcome.tone}>
+                  {outcome.label}
+                  {record.gold ? ` · ${compact(record.gold)} or` : ''}
+                  {record.outcome === 'refused' && record.equipment
+                    ? ` : il manquait ${record.missing ?? 0} ${look(record.equipment).label.toLowerCase()}${(record.missing ?? 0) > 1 ? 's' : ''}, ressources rendues`
+                    : ''}
+                </span>
+                <span className="muted">
+                  {new Date(record.readyAt).toLocaleTimeString('fr-FR', {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}
+                </span>
+              </motion.li>
+            )
+          })}
+        </AnimatePresence>
+      </ul>
+    </details>
   )
 }
 

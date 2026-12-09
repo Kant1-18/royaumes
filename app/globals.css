@@ -774,6 +774,8 @@ button.tab[aria-selected='true'] { color: var(--accent-ink); font-weight: 600; }
 details.fold > summary { display: flex; align-items: center; gap: 10px; cursor: pointer; list-style: none; }
 details.fold > summary::-webkit-details-marker { display: none; }
 details.fold > summary h2 { margin: 0; }
+details.fold > summary h3 { margin: 0; }
+.barracks-history { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--panel-border); }
 details.fold > summary::after { content: ''; margin-left: auto; width: 9px; height: 9px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg); transition: transform 200ms; }
 details.fold[open] > summary { margin-bottom: 12px; }
 details.fold[open] > summary::after { transform: rotate(-135deg); }

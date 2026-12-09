@@ -102,3 +102,28 @@ describe('Village - entraînement payé en or', () => {
     expect(refused.stock.gold).toBe(rich.stock.gold)
   })
 })
+
+describe('Village - historique de la caserne', () => {
+  it('garde les lots entraînés, achetés, terminés en or et refusés, récents d’abord', () => {
+    let state = apply(rich, decide(rich, { type: 'TrainUnits', unit: 'soldier', count: 3 }, T0))
+    state = apply(
+      state,
+      decide(state, { type: 'TrainUnits', unit: 'spearman', count: 2, instant: true }, T0),
+    )
+    const readyAt = state.training[0]?.readyAt as number
+    state = apply(state, decide(state, { type: 'HastenTraining', readyAt }, T0 + 1000))
+    state = apply(
+      state,
+      decide(state, { type: 'TrainUnits', unit: 'sapper', count: 5, batchId: 'b1' }, T0 + 2000),
+    )
+    state = apply(
+      state,
+      decide(state, { type: 'RecordEquipment', batchId: 'b1', outcome: 'refused', missing: 2 }, T0),
+    )
+    expect(toView(state, T0 + 3000).barracksLog).toMatchObject([
+      { unit: 'sapper', count: 5, outcome: 'refused', equipment: 'pickaxe', missing: 2 },
+      { unit: 'spearman', count: 2, outcome: 'bought' },
+      { unit: 'soldier', count: 3, outcome: 'hastened', readyAt: T0 + 1000 },
+    ])
+  })
+})
