@@ -20,7 +20,7 @@ export interface March {
   /** Case où l'armée rentre : le village ou la colonie d'où elle est partie. */
   returnTo?: string
   /** Raid : le village visé, au bout du chemin, où la bataille est livrée. */
-  raid?: { defenderId: string }
+  raid?: { defenderId: string; site?: string }
 }
 
 export interface MarchState {

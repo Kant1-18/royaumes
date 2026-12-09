@@ -12,6 +12,7 @@ import {
   type RaidRequest,
   type RaidReturnRequest,
   REALM_TOPICS,
+  type SiteUnifiedRequest,
   type TerritoryReportRequest,
   type TileUpdateRequest,
   type TransferResult,
@@ -29,7 +30,7 @@ import {
   type VillageView,
 } from '../domain/village'
 import { addUnits, coordinatesOf, NO_ARMY, travelBetweenMs } from '../domain/war'
-import { chooseHome, type Hex, tileIdOf } from '../domain/world'
+import { chooseHome, type Hex, hexOf, tileIdOf } from '../domain/world'
 import type { VillageRepository } from './village-repository'
 
 /** Résultat d'une commande : la vue mise à jour, ou l'erreur métier. */
@@ -110,11 +111,29 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
    * enregistré avec l'événement du départ : il sera remis au village visé, qui livrera la
    * bataille.
    */
-  function launchRaid(userId: string, targetId: string, units: Partial<Army>, path?: string[]) {
+  function launchRaid(
+    userId: string,
+    targetId: string,
+    units: Partial<Army>,
+    path?: string[],
+    site?: string,
+  ) {
     return withOptimisticRetry(async (): Promise<CommandResult> => {
       const target = await repo.load(targetId)
       const { state, version } = await repo.load(userId)
       const now = clock()
+      // Un bourg s'attaque comme un village : sa case, et son nom à côté de celui du village.
+      const borough = site
+        ? Object.values(target.state.colonies).find((c) => c.tileId === site && c.borough)
+        : undefined
+      const boroughHome = borough ? hexOf(borough.tileId) : null
+      const targetName = !target.state.founded
+        ? null
+        : site
+          ? borough
+            ? `${borough.name} (${target.state.name})`
+            : null
+          : target.state.name
       const decision = decide(
         state,
         {
@@ -122,10 +141,11 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
           raidId: crypto.randomUUID(),
           attackerId: userId,
           targetId,
-          targetName: target.state.founded ? target.state.name : null,
-          targetHome: homeOf(target.state, targetId),
+          targetName,
+          targetHome: boroughHome ?? homeOf(target.state, targetId),
           units,
           path,
+          ...(borough ? { site: borough.tileId } : {}),
         },
         now,
       )
@@ -135,7 +155,9 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
         if (event.type !== 'RaidLaunched') continue
         // Le raid marche sur la carte comme une expédition : le Territoire fait avancer l'armée,
         // et remet le raid au village visé quand elle l'atteint.
-        const steps = event.data.path ?? [tileIdOf(homeOf(target.state, targetId))]
+        const steps = event.data.path ?? [
+          event.data.site ?? tileIdOf(homeOf(target.state, targetId)),
+        ]
         const payload: ExpeditionMarch = {
           expeditionId: event.data.raidId,
           playerId: userId,
@@ -147,7 +169,7 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
           path: steps,
           stepMs: event.data.stepMs ?? event.data.arrivesAt - now,
           startedAt: now,
-          raid: { defenderId: targetId },
+          raid: { defenderId: targetId, ...(event.data.site ? { site: event.data.site } : {}) },
         }
         messages.push({ topic: TERRITORY_TOPICS.march, payload })
       }
@@ -173,6 +195,7 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
           attackerId: request.attackerId,
           attackerName: request.attackerName,
           units: request.units,
+          ...(request.site ? { site: request.site } : {}),
         },
         clock(),
       )
@@ -326,8 +349,9 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
       | TileUpdateRequest
       | TerritoryReportRequest
       | UnitsReturnRequest
-      | ExpeditionRecallRequest,
-    kind: 'tile' | 'report' | 'return' | 'recall',
+      | ExpeditionRecallRequest
+      | SiteUnifiedRequest,
+    kind: 'tile' | 'report' | 'return' | 'recall' | 'unify',
   ) {
     return withOptimisticRetry(async () => {
       const { playerId, ...data } = request
@@ -341,7 +365,12 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
               }
             : kind === 'recall'
               ? { type: 'RecordRecall', ...(data as Omit<ExpeditionRecallRequest, 'playerId'>) }
-              : { type: 'ReturnUnits', ...(data as Omit<UnitsReturnRequest, 'playerId'>) }
+              : kind === 'unify'
+                ? {
+                    type: 'RecordUnification',
+                    ...(data as Omit<SiteUnifiedRequest, 'playerId'>),
+                  }
+                : { type: 'ReturnUnits', ...(data as Omit<UnitsReturnRequest, 'playerId'>) }
       const { state, version } = await repo.load(playerId)
       const decision = decide(state, command, clock())
       if (!decision.ok) {

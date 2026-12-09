@@ -8,12 +8,13 @@ import type { EventStore } from '@/platform/event-store/event-store'
 import type { ProjectionRunner } from '@/platform/projection/projection'
 import type { ChannelPolicy } from '@/platform/realtime/channel-policy'
 import { createTerritoryApi } from './api'
-import type { VillageLocator } from './application/ports'
+import type { SiteLocator, VillageLocator } from './application/ports'
 import { createTerritoryService } from './application/territory-service'
 import { TERRITORY_CHANNEL } from './contracts'
 import { createDrizzleTerritoryReader } from './infrastructure/drizzle-territory-reader'
 import {
   createEventStoreMarchRepository,
+  createEventStoreNobilityRepository,
   createEventStoreTileRepository,
 } from './infrastructure/event-store-tile-repository'
 import { territoryProjection } from './infrastructure/territory-projection'
@@ -26,6 +27,8 @@ export interface TerritoryModuleDeps {
   projections: ProjectionRunner
   /** Joueur dont un village ou une colonie occupe une case ; fourni par la Carte. */
   villageOwner: VillageLocator
+  /** Villages et colonies de la carte, pour l'unification du territoire ; fourni par la Carte. */
+  sites?: SiteLocator
   /** Distribution de la boîte d'envoi, déclenchée par les lectures et les rappels. */
   dispatch?: () => Promise<unknown>
   clock?: () => number
@@ -33,14 +36,17 @@ export interface TerritoryModuleDeps {
 
 /** Fabrique du module : assemble les adaptateurs, le service, l'API et les gestionnaires. */
 export function createTerritoryModule(deps: TerritoryModuleDeps) {
-  const { store, db, projections, villageOwner, dispatch, clock } = deps
+  const { store, db, projections, villageOwner, dispatch, clock, sites } = deps
   const repo = createEventStoreTileRepository(store)
   const reader = createDrizzleTerritoryReader(db, projections)
   const marches = createEventStoreMarchRepository(store)
+  const nobility = createEventStoreNobilityRepository(store)
   const service = createTerritoryService(repo, reader, villageOwner, {
     dispatch,
     clock,
     marches,
+    sites,
+    nobility,
   })
 
   // Canal du territoire : global et discret, comme celui des Succès. Il annonce chaque

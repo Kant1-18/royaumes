@@ -1,4 +1,4 @@
-import { bigint, integer, pgSchema, text } from 'drizzle-orm/pg-core'
+import { bigint, boolean, integer, pgSchema, text } from 'drizzle-orm/pg-core'
 
 /**
  * Schéma PostgreSQL du module Carte : un modèle de lecture des villages, dérivé du journal,
@@ -21,6 +21,8 @@ export const villages = map.table('villages', {
    */
   x: integer('x'),
   y: integer('y'),
+  /** Rang de noblesse : nombre de territoires unifiés (1 baron … 6 roi). */
+  rank: integer('rank').notNull().default(0),
 })
 
 /** Colonies fondées, tenues à jour par la projection de la carte : une par case. */
@@ -28,6 +30,8 @@ export const colonies = map.table('colonies', {
   tileId: text('tile_id').primaryKey(),
   playerId: text('player_id').notNull(),
   name: text('name').notNull(),
+  /** Bourg : colonie au territoire unifié, que les autres joueurs peuvent attaquer. */
+  borough: boolean('borough').notNull().default(false),
 })
 
 /**

@@ -1,0 +1,114 @@
+/**
+ * Noblesse d'un joueur, en TypeScript pur : les lieux dont il a unifié le territoire, sur la
+ * carte courante. Le village principal s'unifie en premier ; chaque unification élève le
+ * joueur d'un titre, de baron à roi.
+ */
+
+/** Lieu dont on unifie le territoire : le village principal ou une colonie. */
+export type SiteKind = 'village' | 'colony'
+
+/** Titres de noblesse, dans l'ordre : le rang 1 est celui de baron. */
+export const TITLES = ['Baron', 'Vicomte', 'Comte', 'Marquis', 'Duc', 'Roi'] as const
+export type Title = (typeof TITLES)[number]
+
+/** Titre attaché à un rang (nombre d'unifications) ; null sans unification. */
+export const titleOf = (rank: number): Title | null =>
+  rank <= 0 ? null : (TITLES[Math.min(rank, TITLES.length) - 1] as Title)
+
+export interface Unification {
+  kind: SiteKind
+  tiles: string[]
+  at: number
+}
+
+export interface NobilityState {
+  /** Carte sur laquelle les unifications ont eu lieu : une nouvelle carte les efface. */
+  world: number
+  /** Lieux unifiés, par case. */
+  sites: Record<string, Unification>
+}
+
+export const initialNobility: NobilityState = { world: 0, sites: {} }
+
+export type NobilityEvent = {
+  type: 'SiteUnified'
+  data: {
+    unificationId: string
+    playerId: string
+    site: string
+    kind: SiteKind
+    tiles: string[]
+    rank: number
+    world: number
+    at: number
+  }
+}
+
+export type NobilityCommand = {
+  type: 'Unify'
+  unificationId: string
+  playerId: string
+  site: string
+  kind: SiteKind
+  /** Cases du territoire à unifier : toutes doivent être tenues par le joueur. */
+  tiles: string[]
+  world: number
+}
+
+export type NobilityError =
+  | { code: 'ALREADY_UNIFIED' }
+  | { code: 'VILLAGE_FIRST' }
+  | { code: 'NOTHING_TO_UNIFY' }
+
+export type NobilityDecision =
+  | { ok: true; events: NobilityEvent[] }
+  | { ok: false; error: NobilityError }
+
+/** Unifications de la carte courante : celles d'une carte précédente ne comptent plus. */
+export const current = (state: NobilityState, world: number): NobilityState =>
+  state.world === world ? state : { world, sites: {} }
+
+export function evolveNobility(state: NobilityState, event: NobilityEvent): NobilityState {
+  const { data } = event
+  const base = current(state, data.world)
+  return {
+    world: data.world,
+    sites: { ...base.sites, [data.site]: { kind: data.kind, tiles: data.tiles, at: data.at } },
+  }
+}
+
+export const replayNobility = (events: NobilityEvent[]) =>
+  events.reduce(evolveNobility, initialNobility)
+
+export function decideNobility(
+  state: NobilityState,
+  command: NobilityCommand,
+  now: number,
+): NobilityDecision {
+  const sites = current(state, command.world).sites
+  if (command.site in sites) return { ok: false, error: { code: 'ALREADY_UNIFIED' } }
+  // Le village principal d'abord : les colonies ne s'unifient qu'ensuite.
+  const villageDone = Object.values(sites).some((site) => site.kind === 'village')
+  if (command.kind === 'colony' && !villageDone) {
+    return { ok: false, error: { code: 'VILLAGE_FIRST' } }
+  }
+  if (command.tiles.length === 0) return { ok: false, error: { code: 'NOTHING_TO_UNIFY' } }
+  return {
+    ok: true,
+    events: [
+      {
+        type: 'SiteUnified',
+        data: {
+          unificationId: command.unificationId,
+          playerId: command.playerId,
+          site: command.site,
+          kind: command.kind,
+          tiles: command.tiles,
+          rank: Object.keys(sites).length + 1,
+          world: command.world,
+          at: now,
+        },
+      },
+    ],
+  }
+}

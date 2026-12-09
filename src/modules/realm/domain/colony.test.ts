@@ -123,3 +123,74 @@ describe('Village - colonies', () => {
     })
   })
 })
+
+describe('Village - noblesse et bourgs', () => {
+  const unified = (state: VillageState, site: string, kind: 'village' | 'colony', rank: number) =>
+    decide(
+      state,
+      { type: 'RecordUnification', unificationId: `u-${site}`, site, kind, rank, world: 0 },
+      T0,
+    )
+
+  it('monte en rang à chaque unification, et fait de la colonie un bourg', () => {
+    const walled: VillageState = {
+      ...apply(rich, found(rich)),
+      levels: { ...rich.levels, wall: 8 },
+    }
+    // Simple colonie : pas de rempart.
+    expect(decide(walled, { type: 'UpgradeColony', colonyId: 'c1', building: 'wall' }, T0)).toEqual(
+      { ok: false, error: { code: 'COLONY_NOT_FOUND' } },
+    )
+
+    const baron = apply(walled, unified(walled, tileIdOf(home), 'village', 1))
+    expect(toView(baron, T0).rank).toBe(1)
+    const viscount = apply(baron, unified(baron, EDGE, 'colony', 2))
+    // Une annonce reçue deux fois ne compte qu'une fois.
+    expect(unified(viscount, EDGE, 'colony', 2)).toEqual({ ok: true, events: [] })
+    const view = toView(viscount, T0)
+    expect(view.rank).toBe(2)
+    expect(view.colonies[0]).toMatchObject({ borough: true, wall: { level: 0, cap: 4 } })
+
+    // Le bourg bâtit son rempart, et se défend derrière lui avec l'armée du village.
+    const walledBorough = apply(
+      viscount,
+      decide(viscount, { type: 'UpgradeColony', colonyId: 'c1', building: 'wall' }, T0),
+    )
+    expect(toView(walledBorough, T0).colonies[0]?.wall?.level).toBe(1)
+    const raid = (site?: string) =>
+      decide(
+        walledBorough,
+        {
+          type: 'DefendRaid',
+          raidId: 'r1',
+          attackerId: 'bob',
+          attackerName: 'Brumeval',
+          units: { soldier: 12 },
+          ...(site ? { site } : {}),
+        },
+        T0,
+      )
+    const atBorough = raid(EDGE)
+    const atVillage = raid()
+    if (!atBorough.ok || !atVillage.ok) throw new Error('bataille refusée')
+    expect(atBorough.events[0]?.data).not.toEqual(atVillage.events[0]?.data)
+  })
+
+  it("ignore l'unification d'une autre carte", () => {
+    const state = apply(rich, found(rich))
+    expect(
+      decide(
+        state,
+        {
+          type: 'RecordUnification',
+          unificationId: 'u1',
+          site: EDGE,
+          kind: 'colony',
+          rank: 1,
+          world: 3,
+        },
+        T0,
+      ),
+    ).toEqual({ ok: true, events: [] })
+  })
+})

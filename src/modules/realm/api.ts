@@ -151,8 +151,8 @@ export function createRealmApi(
       })
 
       .post('/village/raids', validateJson(LaunchRaidInput), async (c) => {
-        const { targetId, units, path } = c.req.valid('json')
-        const result = await service.launchRaid(c.var.userId, targetId, units, path)
+        const { targetId, units, path, site } = c.req.valid('json')
+        const result = await service.launchRaid(c.var.userId, targetId, units, path, site)
         if (result.ok) await nudge()
         return result.ok
           ? c.json({ view: result.view }, 201)

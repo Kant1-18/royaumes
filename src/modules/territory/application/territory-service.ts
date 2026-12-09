@@ -1,14 +1,21 @@
 import {
   type Army,
+  COLONY_RANGE,
   coordinatesOf,
+  EXPEDITION_RANGE,
   type ExpeditionRecallRequest,
   fight,
+  type Hex,
+  hexesWithin,
   hexOf,
+  isClaimable,
   NO_ARMY,
   type RaidRequest,
   REALM_TOPICS,
+  type SiteUnifiedRequest,
   type TerritoryReportRequest,
   type TileUpdateRequest,
+  tileIdOf,
   travelBetweenMs,
   type UnitsReturnRequest,
   yieldOf,
@@ -22,11 +29,21 @@ import {
   type MarchStep,
   TERRITORY_TOPICS,
   type TileDetail,
+  type UnificationStatus,
+  type UnifyTile,
   type WorldReset,
 } from '../contracts'
 import { type March, returnDelay, stepDelay, stepOutcome } from '../domain/march'
+import { current as currentNobility, decideNobility, type NobilityError } from '../domain/nobility'
 import { decide, headcount, type Rules, type TileEvent, type Units } from '../domain/tile'
-import type { MarchRepository, TerritoryReader, TileRepository, VillageLocator } from './ports'
+import type {
+  MarchRepository,
+  NobilityRepository,
+  SiteLocator,
+  TerritoryReader,
+  TileRepository,
+  VillageLocator,
+} from './ports'
 
 /** Réserves de ressources d'une case : elle n'en a pas, il n'y a rien à piller. */
 const NOTHING = { wood: 0, stone: 0, gold: 0, food: 0, iron: 0 }
@@ -116,7 +133,9 @@ function messagesOf(map: World, tileId: string, event: TileEvent): NewMessage[] 
   const none = full({})
   switch (event.type) {
     // Les villages ont déjà oublié leurs terres : la libération ne leur est pas annoncée.
+    // Une case unifiée reste tenue : le village n'a rien à apprendre.
     case 'TileCleared':
+    case 'TileUnified':
       return []
     case 'TileOccupied': {
       const { data } = event
@@ -268,7 +287,17 @@ function messagesOf(map: World, tileId: string, event: TileEvent): NewMessage[] 
 }
 
 /** Résultat d'une commande de joueur sur une case. */
-export type TileResult = { ok: true } | { ok: false; error: { code: 'NOT_OWNER' | 'NOT_FOUND' } }
+export type TileResult =
+  | { ok: true }
+  | { ok: false; error: { code: 'NOT_OWNER' | 'NOT_FOUND' | 'UNIFIED' } }
+
+/** Résultat d'une unification de territoire. */
+export type UnifyResult =
+  | { ok: true; rank: number }
+  | {
+      ok: false
+      error: NobilityError | { code: 'NOT_FOUND' } | { code: 'NOT_CONTROLLED'; missing: number }
+    }
 
 /** Résultat du rappel d'une expédition en marche. */
 export type MarchResult =
@@ -287,7 +316,16 @@ export function createTerritoryService(
     dispatch,
     clock = () => Date.now(),
     marches,
-  }: { dispatch?: () => Promise<unknown>; clock?: () => number; marches?: MarchRepository },
+    sites,
+    nobility,
+  }: {
+    dispatch?: () => Promise<unknown>
+    clock?: () => number
+    marches?: MarchRepository
+    /** Villages et colonies de la carte, et noblesse des joueurs : pour l'unification. */
+    sites?: SiteLocator
+    nobility?: NobilityRepository
+  },
 ) {
   /** Arrivée d'une expédition, remise par la boîte d'envoi à l'échéance de son trajet. */
   function arrive(request: ExpeditionArrival, passing = false) {
@@ -383,7 +421,9 @@ export function createTerritoryService(
         }
         const tileId = march.path[index] as string
         const owner = await villageOwner(tileId)
-        const holder = (await repo.load(tileId)).state.owner?.id ?? null
+        // Une case unifiée se traverse librement : elle n'a pas de garnison à combattre.
+        const tile = (await repo.load(tileId)).state
+        const holder = tile.unified ? null : (tile.owner?.id ?? null)
         const outcome = stepOutcome(march, index, holder, owner)
         // Un raid arrivé au bout de son chemin : la bataille est livrée au village visé, par le
         // Village, et la marche est close dans la même transaction.
@@ -395,6 +435,7 @@ export function createTerritoryService(
             defenderId: march.raid.defenderId,
             units: full(march.units),
             returnMs: march.stepMs * march.path.length,
+            ...(march.raid.site ? { site: march.raid.site } : {}),
           }
           await store.save(
             expeditionId,
@@ -540,6 +581,124 @@ export function createTerritoryService(
     }
   }
 
+  function nobilityRepository() {
+    if (!nobility || !sites) throw new Error('Noblesse non configurée')
+    return { nobility, sites }
+  }
+
+  /**
+   * Avancement de l'unification du territoire autour d'un lieu du joueur : toutes les cases
+   * occupables à sa portée (6 cases autour du village, 4 autour d'une colonie) doivent être
+   * tenues par lui. Les cases d'un village ou d'une colonie, et les terres unifiées d'un autre
+   * joueur, ne comptent pas. Null si le lieu n'est pas au joueur.
+   */
+  async function unification(playerId: string, site: string): Promise<UnificationStatus | null> {
+    const deps = nobilityRepository()
+    const all = await deps.sites()
+    const place = all.find((s) => s.tileId === site && s.playerId === playerId)
+    const center = hexOf(site)
+    if (!place || !center) return null
+    const map = await repo.world()
+    const range = place.kind === 'village' ? EXPEDITION_RANGE : COLONY_RANGE
+    const settled = new Set(all.map((s) => s.tileId))
+    const held = new Map((await reader.map()).tiles.map((tile) => [tile.tileId, tile]))
+    const required = hexesWithin(center, range)
+      .filter((hex) => isClaimable(hex, map.seed))
+      .map(tileIdOf)
+      .filter((tileId) => {
+        if (settled.has(tileId)) return false
+        const tile = held.get(tileId)
+        return !(tile?.unified && tile.ownerId !== playerId)
+      })
+    const missing = required.filter((tileId) => held.get(tileId)?.ownerId !== playerId)
+    const { state } = await deps.nobility.load(playerId)
+    const done = currentNobility(state, map.world).sites
+    return {
+      site,
+      kind: place.kind,
+      range,
+      required: required.length,
+      missing,
+      unified: site in done,
+      villageFirst:
+        place.kind === 'colony' && !Object.values(done).some((s) => s.kind === 'village'),
+      rank: Object.keys(done).length,
+    }
+  }
+
+  /**
+   * Unifie le territoire autour d'un lieu : la noblesse du joueur s'élève d'un rang, chaque
+   * case du territoire lui est acquise pour de bon (sa garnison disparaît), et le Village en
+   * est averti (titre, bourg).
+   */
+  async function unify(playerId: string, site: string): Promise<UnifyResult> {
+    const deps = nobilityRepository()
+    const result = await withOptimisticRetry(async (): Promise<UnifyResult> => {
+      const status = await unification(playerId, site)
+      if (!status) return { ok: false, error: { code: 'NOT_FOUND' } }
+      if (status.unified) return { ok: false, error: { code: 'ALREADY_UNIFIED' } }
+      if (status.villageFirst) return { ok: false, error: { code: 'VILLAGE_FIRST' } }
+      if (status.missing.length > 0) {
+        return { ok: false, error: { code: 'NOT_CONTROLLED', missing: status.missing.length } }
+      }
+      const map = await repo.world()
+      const center = hexOf(site) as Hex
+      const tiles = hexesWithin(center, status.range)
+        .map(tileIdOf)
+        .filter((tileId) => tileId !== site)
+      const held = new Map((await reader.map()).tiles.map((tile) => [tile.tileId, tile]))
+      const own = tiles.filter((tileId) => held.get(tileId)?.ownerId === playerId)
+      const { state, version } = await deps.nobility.load(playerId)
+      const unificationId = crypto.randomUUID()
+      const decision = decideNobility(
+        state,
+        {
+          type: 'Unify',
+          unificationId,
+          playerId,
+          site,
+          kind: status.kind,
+          tiles: own,
+          world: map.world,
+        },
+        clock(),
+      )
+      if (!decision.ok) return decision
+      const messages: NewMessage[] = []
+      for (const event of decision.events) {
+        // Le Village d'abord : le titre est annoncé avant l'unification, case par case.
+        const notice: SiteUnifiedRequest = {
+          playerId,
+          unificationId,
+          site,
+          kind: event.data.kind,
+          rank: event.data.rank,
+          world: event.data.world,
+        }
+        messages.push({ topic: REALM_TOPICS.siteUnified, payload: notice })
+        for (const tileId of event.data.tiles) {
+          const payload: UnifyTile = { tileId, playerId, unificationId }
+          messages.push({ topic: TERRITORY_TOPICS.unifyTile, payload })
+        }
+      }
+      await deps.nobility.save(playerId, version, decision.events, messages)
+      return { ok: true, rank: decision.events[0]?.data.rank ?? status.rank + 1 }
+    })
+    if (result.ok) await dispatch?.()
+    return result
+  }
+
+  /** Unification d'une case, demandée par celle du territoire : la garnison disparaît. */
+  function unifyTile({ tileId, playerId, unificationId }: UnifyTile) {
+    return withOptimisticRetry(async () => {
+      const { state, version } = await repo.load(tileId)
+      const decision = decide(state, { type: 'Unify', playerId, unificationId }, clock(), rules)
+      // Une case perdue entre-temps n'est pas unifiée : elle reste à prendre.
+      if (!decision.ok || decision.events.length === 0) return
+      await repo.save(tileId, version, decision.events, [])
+    })
+  }
+
   /** Détail d'une case : la garnison n'est détaillée que pour son propriétaire. */
   async function detail(playerId: string, tileId: string): Promise<TileDetail | null> {
     if (!hexOf(tileId)) return null
@@ -551,6 +710,7 @@ export function createTerritoryService(
       ownerId: state.owner.id,
       ownerName: state.owner.name,
       garrison: headcount(state.garrison),
+      unified: state.unified === true,
       units: mine ? state.garrison : null,
     }
   }
@@ -564,6 +724,9 @@ export function createTerritoryService(
     recall,
     reset,
     detail,
+    unification,
+    unify,
+    unifyTile,
     map: () => reader.map(),
   }
 }

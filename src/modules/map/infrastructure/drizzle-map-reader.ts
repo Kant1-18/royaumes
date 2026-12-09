@@ -38,6 +38,7 @@ export function createDrizzleMapReader(db: Db, projections: ProjectionRunner): M
           emblem: villages.emblem,
           x: villages.x,
           y: villages.y,
+          rank: villages.rank,
           lastSeen: presence.lastSeen,
         })
         .from(villages)
@@ -59,6 +60,7 @@ export function createDrizzleMapReader(db: Db, projections: ProjectionRunner): M
           emblem: (row.emblem in EMBLEMS ? row.emblem : 'castle') as Emblem,
           online: row.lastSeen !== null && row.lastSeen >= since,
           me: row.playerId === playerId,
+          rank: row.rank,
         })),
         colonies: (await db.select().from(colonies)).map((colony) => ({
           ...colony,
@@ -79,6 +81,24 @@ export function createDrizzleMapReader(db: Db, projections: ProjectionRunner): M
         .select({ playerId: villages.playerId, x: villages.x, y: villages.y })
         .from(villages)
       return rows.find((row) => tileIdOf(homeOf(row)) === tileId)?.playerId ?? null
+    },
+
+    async sites() {
+      await projections.catchUp(mapProjection)
+      const rows = await db
+        .select({ playerId: villages.playerId, x: villages.x, y: villages.y })
+        .from(villages)
+      const settled = await db
+        .select({ tileId: colonies.tileId, playerId: colonies.playerId })
+        .from(colonies)
+      return [
+        ...rows.map((row) => ({
+          tileId: tileIdOf(homeOf(row)),
+          playerId: row.playerId,
+          kind: 'village' as const,
+        })),
+        ...settled.map((colony) => ({ ...colony, kind: 'colony' as const })),
+      ]
     },
 
     async touch(playerId, at) {

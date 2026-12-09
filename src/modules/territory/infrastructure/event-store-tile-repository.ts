@@ -1,7 +1,8 @@
 import type { EventStore, NewEvent } from '@/platform/event-store/event-store'
-import type { MarchRepository, TileRepository } from '../application/ports'
+import type { MarchRepository, NobilityRepository, TileRepository } from '../application/ports'
 import { TILE_STREAM_PREFIX, tileStream } from '../contracts'
 import { type MarchEvent, replayMarch } from '../domain/march'
+import { type NobilityEvent, replayNobility } from '../domain/nobility'
 import { replay, type TileEvent } from '../domain/tile'
 
 /** Flux des cartes adoptées par le Territoire, distinct des flux des cases. */
@@ -62,6 +63,28 @@ export function createEventStoreMarchRepository(store: EventStore): MarchReposit
     async save(expeditionId, version, events, messages) {
       await store.append(
         marchStream(expeditionId),
+        version,
+        events as unknown as NewEvent[],
+        messages,
+      )
+    },
+  }
+}
+
+/** Flux de la noblesse d'un joueur : ses unifications de territoire. */
+export const nobilityStream = (playerId: string) => `nobility-${playerId}`
+
+/** Adaptateur du port NobilityRepository fondé sur le journal d'événements. */
+export function createEventStoreNobilityRepository(store: EventStore): NobilityRepository {
+  return {
+    async load(playerId) {
+      const stored = await store.read(nobilityStream(playerId))
+      const events = stored.map((e) => ({ type: e.type, data: e.data }) as NobilityEvent)
+      return { state: replayNobility(events), version: stored.at(-1)?.version ?? 0 }
+    },
+    async save(playerId, version, events, messages) {
+      await store.append(
+        nobilityStream(playerId),
         version,
         events as unknown as NewEvent[],
         messages,

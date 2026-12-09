@@ -89,6 +89,7 @@ export {
   EXPEDITION_RANGE,
   expeditionOrigin,
   hexDistance,
+  hexesWithin,
   hexOf,
   IMPASSABLE,
   isClaimable,
@@ -145,6 +146,11 @@ export const LaunchRaidInput = z.object({
     .min(1)
     .max(MAX_RAID_MARCH)
     .optional(),
+  /** Bourg visé, par sa case ; absent pour le village principal. */
+  site: z
+    .string()
+    .regex(/^\d{1,3}-\d{1,3}$/)
+    .optional(),
 })
 
 /** Corps attendu pour personnaliser l'apparence du village. */
@@ -177,7 +183,8 @@ export const FoundColonyInput = z.object({
 
 /** Corps attendu pour améliorer un bâtiment de colonie. */
 export const UpgradeColonyInput = z.object({
-  building: z.enum(COLONY_BUILDINGS),
+  // Le rempart ne se bâtit qu'au bourg : le domaine le refuse à une simple colonie.
+  building: z.enum([...COLONY_BUILDINGS, 'wall']),
 })
 
 /** Préfixe commun aux noms des flux, et des canaux, de tous les villages. */
@@ -214,6 +221,8 @@ export const REALM_TOPICS = {
   unitsReturn: 'realm.units-return',
   /** Expédition rappelée par son joueur : l'armée fait demi-tour. */
   expeditionRecall: 'realm.expedition-recall',
+  /** Territoire unifié autour du village ou d'une colonie : un titre de plus. */
+  siteUnified: 'realm.site-unified',
 } as const
 
 /** Préfixe des mouvements d'objets demandés à la Forge pour équiper des unités. */
@@ -301,6 +310,8 @@ export const RaidRequest = z.object({
   units: ArmyInput,
   /** Durée du retour, le long du chemin suivi à l'aller ; à défaut, en ligne droite. */
   returnMs: z.number().int().positive().optional(),
+  /** Bourg attaqué, par sa case ; absent pour le village principal. */
+  site: z.string().optional(),
 })
 export type RaidRequest = z.infer<typeof RaidRequest>
 
@@ -366,3 +377,17 @@ export const ExpeditionRecallRequest = z.object({
   returnsAt: z.number().int(),
 })
 export type ExpeditionRecallRequest = z.infer<typeof ExpeditionRecallRequest>
+
+/**
+ * Unification annoncée par le Territoire : le lieu (village ou colonie, par sa case), le rang
+ * de noblesse atteint, et la carte sur laquelle elle a eu lieu.
+ */
+export const SiteUnifiedRequest = z.object({
+  playerId: z.string().min(1),
+  unificationId: z.string().min(1),
+  site: z.string().min(1),
+  kind: z.enum(['village', 'colony']),
+  rank: z.number().int().positive(),
+  world: z.number().int().nonnegative(),
+})
+export type SiteUnifiedRequest = z.infer<typeof SiteUnifiedRequest>

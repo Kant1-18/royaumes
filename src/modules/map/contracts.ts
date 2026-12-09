@@ -21,6 +21,8 @@ export interface MapVillage {
   online: boolean
   /** Vrai pour le village du joueur qui consulte la carte. */
   me: boolean
+  /** Rang de noblesse du joueur : 0 sans titre, 1 baron … 6 roi. */
+  rank: number
 }
 
 /** Colonie présentée sur la carte, aux couleurs du village qui l'a fondée. */
@@ -29,6 +31,8 @@ export interface MapColony {
   playerId: string
   name: string
   me: boolean
+  /** Bourg : territoire unifié, attaquable par les autres joueurs. */
+  borough: boolean
 }
 
 /** Carte renvoyée par l'API : tous les villages du royaume, attaquables même hors ligne. */

@@ -6,6 +6,7 @@ import {
   MarchEngaged,
   MarchStep,
   TERRITORY_TOPICS,
+  UnifyTile,
   WorldReset,
 } from './contracts'
 
@@ -23,5 +24,6 @@ export function createTerritoryHandlers(service: TerritoryService): Record<strin
       service.startMarch(ExpeditionMarch.parse(message.payload)),
     [TERRITORY_TOPICS.step]: (message) => service.step(MarchStep.parse(message.payload)),
     [TERRITORY_TOPICS.engaged]: (message) => service.engaged(MarchEngaged.parse(message.payload)),
+    [TERRITORY_TOPICS.unifyTile]: (message) => service.unifyTile(UnifyTile.parse(message.payload)),
   }
 }

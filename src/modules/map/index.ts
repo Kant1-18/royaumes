@@ -29,6 +29,8 @@ export function createMapModule({ db, projections, clock = () => Date.now() }: M
     personalData: createMapPersonalData(db, projections),
     /** Indique si un village occupe une case de la carte : le Territoire en a besoin. */
     villageOwner: (tileId: string) => reader.villageOwner(tileId),
+    /** Villages et colonies de la carte : le Territoire en a besoin pour l'unification. */
+    sites: () => reader.sites(),
   }
 }
 

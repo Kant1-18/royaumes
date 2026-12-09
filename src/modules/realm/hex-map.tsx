@@ -306,6 +306,8 @@ export interface HexMapProps {
   route?: { origin: Hex; path: Hex[] } | null
   selected: string | null
   onSelect: (tileId: string) => void
+  /** Cases encore à prendre pour unifier un territoire : elles sont signalées sur la carte. */
+  highlight?: string[]
 }
 
 /**
@@ -326,6 +328,7 @@ export function HexMap({
   route = null,
   selected,
   onSelect,
+  highlight = [],
 }: HexMapProps) {
   // Le premier lieu est le village du joueur, à la case choisie à sa fondation.
   const home = settlements[0]?.hex ?? coordinatesOf(me)
@@ -558,6 +561,21 @@ export function HexMap({
             if (!hex) return null
             const c = hexCenter(hex)
             const color = bannerOf(tile.ownerId)
+            // Terre unifiée : la couleur de son seigneur demeure, sans drapeau ni garnison.
+            if (tile.unified) {
+              return (
+                <use
+                  key={tile.tileId}
+                  href="#hex"
+                  x={c.x}
+                  y={c.y}
+                  fill={color}
+                  fillOpacity={tile.ownerId === me ? 0.6 : 0.5}
+                  stroke={color}
+                  strokeWidth="0.1"
+                />
+              )
+            }
             return (
               <g key={tile.tileId} transform={`translate(${c.x} ${c.y})`}>
                 <use
@@ -586,6 +604,26 @@ export function HexMap({
                   {tile.garrison}
                 </text>
               </g>
+            )
+          })}
+        </g>
+
+        {/* Cases qui manquent à l'unification d'un territoire. */}
+        <g pointerEvents="none" className="unify-missing">
+          {highlight.map((tileId) => {
+            const hex = hexOf(tileId)
+            if (!hex) return null
+            return (
+              <use
+                key={tileId}
+                href="#hex"
+                {...xy(hex)}
+                fill="#ffc83d"
+                fillOpacity="0.18"
+                stroke="#ffc83d"
+                strokeWidth="0.14"
+                strokeDasharray="0.3 0.2"
+              />
             )
           })}
         </g>
@@ -736,7 +774,7 @@ export function HexMap({
                   transform="scale(0.82)"
                 />
                 <g color="#fff">
-                  <MapIcon name="houses" x={0} y={0} size={0.8} />
+                  <MapIcon name={colony.borough ? 'castle' : 'houses'} x={0} y={0} size={0.8} />
                 </g>
                 <text
                   className="map-name"

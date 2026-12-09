@@ -18,6 +18,11 @@ interface ColonyFoundedData {
   tileId: string
   name: string
 }
+interface SiteUnifiedData {
+  site: string
+  kind: 'village' | 'colony'
+  rank: number
+}
 interface VillageCustomizedData {
   style: { banner: string; emblem: string }
 }
@@ -35,6 +40,7 @@ export const mapProjection: Projection = {
     'VillageCustomized',
     'ColonyFounded',
     'VillageRelocated',
+    'SiteUnified',
   ],
 
   async apply(event, tx) {
@@ -55,7 +61,7 @@ export const mapProjection: Projection = {
         const { home } = event.data as unknown as VillageRelocatedData
         await tx
           .update(villages)
-          .set({ x: home.x, y: home.y })
+          .set({ x: home.x, y: home.y, rank: 0 })
           .where(sql`${villages.playerId} = ${playerId}`)
         await tx.delete(colonies).where(sql`${colonies.playerId} = ${playerId}`)
         return
@@ -71,6 +77,21 @@ export const mapProjection: Projection = {
       case 'ColonyFounded': {
         const { tileId, name } = event.data as unknown as ColonyFoundedData
         await tx.insert(colonies).values({ tileId, playerId, name }).onConflictDoNothing()
+        return
+      }
+      case 'SiteUnified': {
+        // Territoire unifié : le joueur monte d'un rang, et une colonie devient un bourg.
+        const { site, kind, rank } = event.data as unknown as SiteUnifiedData
+        await tx
+          .update(villages)
+          .set({ rank: sql`greatest(${villages.rank}, ${rank})` })
+          .where(sql`${villages.playerId} = ${playerId}`)
+        if (kind === 'colony') {
+          await tx
+            .update(colonies)
+            .set({ borough: true })
+            .where(sql`${colonies.tileId} = ${site} and ${colonies.playerId} = ${playerId}`)
+        }
         return
       }
       case 'BuildingUpgraded':

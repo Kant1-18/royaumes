@@ -21,7 +21,20 @@ export function createTerritoryApi(service: TerritoryService, dispatch?: () => P
       .post('/tiles/:id/recall', async (c) => {
         const result = await service.recall(c.var.userId, c.req.param('id'))
         if (result.ok) return c.json({ ok: true })
-        return c.json({ error: result.error }, result.error.code === 'NOT_FOUND' ? 404 : 403)
+        const status = { NOT_FOUND: 404, NOT_OWNER: 403, UNIFIED: 409 } as const
+        return c.json({ error: result.error }, status[result.error.code])
+      })
+      // Unification du territoire autour du village ou d'une colonie du joueur : avancement,
+      // puis unification une fois toutes les cases tenues.
+      .get('/unification/:site', async (c) => {
+        const status = await service.unification(c.var.userId, c.req.param('site'))
+        if (!status) return c.json({ error: { code: 'NOT_FOUND' } }, 404)
+        return c.json({ unification: status })
+      })
+      .post('/unification/:site', async (c) => {
+        const result = await service.unify(c.var.userId, c.req.param('site'))
+        if (result.ok) return c.json({ rank: result.rank })
+        return c.json({ error: result.error }, result.error.code === 'NOT_FOUND' ? 404 : 409)
       })
       // Rappel d'une expédition en marche : l'armée fait demi-tour.
       .post('/marches/:id/recall', async (c) => {

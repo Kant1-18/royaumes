@@ -34,6 +34,11 @@ export interface TileState {
   seq: number
   /** Expéditions et rappels déjà traités : ils rendent les commandes idempotentes. */
   handled: Record<string, true>
+  /**
+   * Case unifiée : elle appartient pour de bon à son joueur, sans garnison. Elle ne se prend
+   * plus, ne reçoit plus d'expédition, et les armées la traversent.
+   */
+  unified?: true
 }
 
 export const initialState: TileState = { owner: null, garrison: {}, seq: 0, handled: {} }
@@ -121,6 +126,11 @@ export type TileEvent =
       }
     }
   | {
+      /** Unification du territoire : la garnison disparaît, la case est acquise pour de bon. */
+      type: 'TileUnified'
+      data: { playerId: string; unificationId: string; dissolved: Units; at: number }
+    }
+  | {
       /** Nouvelle carte : la case est libérée, et sa garnison dissoute. */
       type: 'TileCleared'
       data: { world: number; seq: number; at: number }
@@ -159,9 +169,11 @@ export type TileCommand =
       passing?: boolean
     }
   | { type: 'Recall'; playerId: string; returnId: string }
+  /** Unification : la case, tenue par le joueur, lui est acquise pour de bon. */
+  | { type: 'Unify'; playerId: string; unificationId: string }
   | { type: 'Clear'; world: number }
 
-export type TileError = { code: 'NOT_OWNER' }
+export type TileError = { code: 'NOT_OWNER' } | { code: 'UNIFIED' }
 
 export type Decision = { ok: true; events: TileEvent[] } | { ok: false; error: TileError }
 
@@ -223,8 +235,17 @@ export function evolve(state: TileState, event: TileEvent): TileState {
       }
     case 'ExpeditionBlocked':
       return { ...state, handled: { ...state.handled, [event.data.expeditionId]: true } }
-    case 'TileCleared':
-      return { ...state, owner: null, garrison: {}, seq: event.data.seq }
+    case 'TileUnified':
+      return {
+        ...state,
+        garrison: {},
+        unified: true,
+        handled: { ...state.handled, [event.data.unificationId]: true },
+      }
+    case 'TileCleared': {
+      const { unified: _unified, ...rest } = state
+      return { ...rest, owner: null, garrison: {}, seq: event.data.seq }
+    }
     case 'GarrisonRecalled':
       return {
         owner: null,
@@ -257,6 +278,25 @@ export function decide(
       ],
     }
   }
+  // Une case unifiée n'est unifiée qu'une fois.
+  if (command.type === 'Unify') {
+    if (state.unified) return { ok: true, events: [] }
+    if (state.owner?.id !== command.playerId) return { ok: false, error: { code: 'NOT_OWNER' } }
+    return {
+      ok: true,
+      events: [
+        {
+          type: 'TileUnified',
+          data: {
+            playerId: command.playerId,
+            unificationId: command.unificationId,
+            dissolved: state.garrison,
+            at: now,
+          },
+        },
+      ],
+    }
+  }
   // Une expédition ou un rappel déjà traité ne produit rien.
   const id = command.type === 'Arrive' ? command.expeditionId : command.returnId
   if (id in state.handled) return { ok: true, events: [] }
@@ -267,7 +307,8 @@ export function decide(
       const returnTo = command.returnTo ? { returnTo: command.returnTo } : {}
       const passing = command.passing ? { passing: true as const } : {}
       const units = positive(command.units)
-      if (command.blocked) {
+      // Une case unifiée ne reçoit plus d'expédition : l'armée fait demi-tour.
+      if (command.blocked || state.unified) {
         return {
           ok: true,
           events: [
@@ -370,6 +411,8 @@ export function decide(
 
     case 'Recall': {
       if (state.owner?.id !== command.playerId) return { ok: false, error: { code: 'NOT_OWNER' } }
+      // Une case unifiée n'a plus de garnison à rappeler : elle reste au joueur.
+      if (state.unified) return { ok: false, error: { code: 'UNIFIED' } }
       return {
         ok: true,
         events: [

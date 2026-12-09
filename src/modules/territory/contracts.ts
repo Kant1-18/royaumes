@@ -32,6 +32,8 @@ export const TERRITORY_TOPICS = {
   step: 'territory.step',
   /** Issue d'un combat livré en chemin par un raid : il poursuit sa marche, ou s'arrête. */
   engaged: 'territory.engaged',
+  /** Unification : une case du territoire est acquise pour de bon, sa garnison dissoute. */
+  unifyTile: 'territory.unify-tile',
 } as const
 
 /** Contenu du message de nouvelle carte, envoyé par le Village : son numéro et sa graine. */
@@ -68,7 +70,7 @@ export const ExpeditionMarch = ExpeditionArrival.extend({
   stepMs: z.number().int().positive(),
   startedAt: z.number().int(),
   /** Raid contre un village : au bout du chemin, la bataille est livrée à ce village. */
-  raid: z.object({ defenderId: z.string().min(1) }).optional(),
+  raid: z.object({ defenderId: z.string().min(1), site: z.string().optional() }).optional(),
 })
 export type ExpeditionMarch = z.infer<typeof ExpeditionMarch>
 
@@ -87,6 +89,14 @@ export const MarchEngaged = z.object({
 })
 export type MarchEngaged = z.infer<typeof MarchEngaged>
 
+/** Unification d'une case, demandée par l'unification du territoire de son joueur. */
+export const UnifyTile = z.object({
+  tileId: z.string().min(1),
+  playerId: z.string().min(1),
+  unificationId: z.string().min(1),
+})
+export type UnifyTile = z.infer<typeof UnifyTile>
+
 /** Case tenue par un joueur, telle que la carte la présente. */
 export interface OwnedTile {
   tileId: string
@@ -94,6 +104,29 @@ export interface OwnedTile {
   ownerName: string
   /** Nombre d'unités de la garnison. */
   garrison: number
+  /** Case unifiée : acquise pour de bon, sans garnison. */
+  unified: boolean
+}
+
+/** Titres de noblesse, du rang 1 (baron) au rang 6 (roi). */
+export { TITLES, type Title, titleOf } from './domain/nobility'
+
+/**
+ * Avancement de l'unification du territoire autour d'un lieu : les cases à tenir (toutes les
+ * cases occupables à portée, hors villages, colonies et terres unifiées d'autres joueurs), et
+ * celles qui manquent encore.
+ */
+export interface UnificationStatus {
+  site: string
+  kind: 'village' | 'colony'
+  range: number
+  required: number
+  missing: string[]
+  unified: boolean
+  /** Le village principal doit être unifié avant les colonies. */
+  villageFirst: boolean
+  /** Nombre d'unifications du joueur sur la carte courante. */
+  rank: number
 }
 
 /** Carte du territoire : les cases tenues, et la position de la projection. */

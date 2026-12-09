@@ -1,6 +1,7 @@
 import type { NewMessage } from '@/platform/outbox/outbox'
 import type { OwnedTile } from '../contracts'
 import type { MarchEvent, MarchState } from '../domain/march'
+import type { NobilityEvent, NobilityState, SiteKind } from '../domain/nobility'
 import type { TileEvent, TileState } from '../domain/tile'
 
 /** Port de persistance des cases, défini par la couche application. */
@@ -30,6 +31,27 @@ export interface TerritoryReader {
  * case ne se conquiert pas, et seul son joueur la traverse.
  */
 export type VillageLocator = (tileId: string) => Promise<string | null>
+
+/** Lieu de la carte : le village principal ou une colonie d'un joueur, et sa case. */
+export interface Site {
+  tileId: string
+  playerId: string
+  kind: SiteKind
+}
+
+/** Tous les villages et colonies de la carte ; fourni par la Carte. */
+export type SiteLocator = () => Promise<Site[]>
+
+/** Port de persistance de la noblesse : un flux par joueur. */
+export interface NobilityRepository {
+  load(playerId: string): Promise<{ state: NobilityState; version: number }>
+  save(
+    playerId: string,
+    version: number,
+    events: NobilityEvent[],
+    messages: NewMessage[],
+  ): Promise<void>
+}
 
 /** Port de persistance des marches : un flux par expédition. */
 export interface MarchRepository {

@@ -3,7 +3,12 @@ import { hc } from 'hono/client'
 import { useCallback, useEffect, useState } from 'react'
 import { useChannel } from '@/platform/realtime/use-channel'
 import type { TerritoryApi } from './api'
-import { TERRITORY_CHANNEL, type TerritoryMap, type TileDetail } from './contracts'
+import {
+  TERRITORY_CHANNEL,
+  type TerritoryMap,
+  type TileDetail,
+  type UnificationStatus,
+} from './contracts'
 
 /** Client HTTP typé, déduit de la sous-application Hono du module. */
 const client = hc<TerritoryApi>('/api/territory')
@@ -54,4 +59,31 @@ export async function recallGarrison(tileId: string) {
 export async function recallMarch(expeditionId: string) {
   const res = await client.marches[':id'].recall.$post({ param: { id: expeditionId } })
   return res.ok
+}
+
+/**
+ * Avancement de l'unification du territoire autour d'un lieu du joueur (village ou colonie, par
+ * sa case) ; relu quand la carte du territoire change. Null sans lieu, ou pour un autre joueur.
+ */
+export function useUnification(site: string | null, position: number | undefined) {
+  const [status, setStatus] = useState<UnificationStatus | null>(null)
+  const refresh = useCallback(async () => {
+    if (!site) return setStatus(null)
+    const res = await client.unification[':site'].$get({ param: { site } })
+    setStatus(
+      res.ok ? ((await res.json()) as { unification: UnificationStatus }).unification : null,
+    )
+  }, [site])
+  // biome-ignore lint/correctness/useExhaustiveDependencies: relu à chaque changement de la carte
+  useEffect(() => {
+    refresh()
+  }, [refresh, position])
+  return { status, refresh }
+}
+
+/** Unifie le territoire autour d'un lieu ; renvoie le nouveau rang, ou le code de l'erreur. */
+export async function unifyTerritory(site: string): Promise<{ rank: number } | { error: string }> {
+  const res = await client.unification[':site'].$post({ param: { site } })
+  const body = (await res.json()) as { rank: number } | { error: { code: string } }
+  return 'rank' in body ? body : { error: body.error.code }
 }

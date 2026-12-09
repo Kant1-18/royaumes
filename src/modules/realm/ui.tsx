@@ -13,10 +13,17 @@ import {
   useState,
 } from 'react'
 import { useInventory } from '@/modules/forge/ui'
-import type { MapVillage } from '@/modules/map/contracts'
+import type { MapColony, MapVillage } from '@/modules/map/contracts'
 import { useWorldMap } from '@/modules/map/ui'
-import type { TileDetail } from '@/modules/territory/contracts'
-import { recallGarrison, recallMarch, tileDetail, useTerritory } from '@/modules/territory/ui'
+import { type TileDetail, titleOf } from '@/modules/territory/contracts'
+import {
+  recallGarrison,
+  recallMarch,
+  tileDetail,
+  unifyTerritory,
+  useTerritory,
+  useUnification,
+} from '@/modules/territory/ui'
 import { type ChannelStatus, useChannel } from '@/platform/realtime/use-channel'
 import { Affordability, Cost, compact } from '@/ui/cost'
 import { Entity } from '@/ui/entity'
@@ -294,7 +301,7 @@ export function VillageScreen({ userId }: { userId: string }) {
     const res = await client.village.upgrade.$post({ json: { building } })
     handle(await res.json())
   }
-  async function upgradeColony(colonyId: string, building: ColonyBuilding) {
+  async function upgradeColony(colonyId: string, building: ColonyBuilding | 'wall') {
     const res = await client.village.colonies[':colonyId'].upgrade.$post({
       param: { colonyId },
       json: { building },
@@ -344,6 +351,11 @@ export function VillageScreen({ userId }: { userId: string }) {
           )}{' '}
           {view?.name ?? 'Royaumes'}
         </h1>
+        {view && titleOf(view.rank) && (
+          <span className="title-chip">
+            <Icon name="crown" /> {titleOf(view.rank)}
+          </span>
+        )}
         {style?.motto && <p className="motto">« {style.motto} »</p>}
       </div>
       <span className="status" data-status={status}>
@@ -830,7 +842,7 @@ function ColoniesPanel({
 }: {
   view: VillageView
   stock: Stock
-  onUpgrade: (colonyId: string, building: ColonyBuilding) => void
+  onUpgrade: (colonyId: string, building: ColonyBuilding | 'wall') => void
 }) {
   const settled = new Set(view.colonies.map((colony) => colony.tileId))
   const free = view.tiles.filter((tile) => !settled.has(tile.tileId))
@@ -897,10 +909,23 @@ function ColonyCard({
   colony: ColonyView
   seed: number
   stock: Stock
-  onUpgrade: (colonyId: string, building: ColonyBuilding) => void
+  onUpgrade: (colonyId: string, building: ColonyBuilding | 'wall') => void
 }) {
   const at = hexOf(colony.tileId)
   const rates = Object.entries(colony.ratesPerMinute).filter(([, n]) => n > 0)
+  // Bâtiments de la colonie ; un bourg bâtit en plus son rempart.
+  const rows: {
+    building: ColonyBuilding | 'wall'
+    level: number
+    cap: number
+    cost: Partial<Stock> | null
+  }[] = COLONY_BUILDINGS.map((building) => ({
+    building,
+    level: colony.levels[building],
+    cap: colony.caps[building],
+    cost: colony.nextCosts[building],
+  }))
+  if (colony.wall) rows.push({ building: 'wall', ...colony.wall, cost: colony.wall.nextCost })
   return (
     <motion.article
       className="colony"
@@ -910,7 +935,10 @@ function ColonyCard({
     >
       <header>
         <div>
-          <strong>{colony.name}</strong>
+          <strong>
+            {colony.borough && <Icon name="castle" />} {colony.name}
+          </strong>
+          {colony.borough && <span className="title-chip">Bourg</span>}
           <span className="muted">
             {' '}
             · {at ? TERRAIN_LABELS[terrainOf(at, seed)] : 'Case'} {colony.tileId}
@@ -929,10 +957,7 @@ function ColonyCard({
         </span>
       </header>
       <ul className="colony-buildings">
-        {COLONY_BUILDINGS.map((building) => {
-          const level = colony.levels[building]
-          const cap = colony.caps[building]
-          const cost = colony.nextCosts[building]
+        {rows.map(({ building, level, cap, cost }) => {
           return (
             <li key={building}>
               <span className="b-icon" aria-hidden="true">
@@ -991,6 +1016,105 @@ function useCampaignRefresh(
     const timer = setTimeout(refresh, 3_000)
     return () => clearTimeout(timer)
   }, [due, refresh])
+}
+
+/** Motifs de refus d'une unification, tels que le joueur les lit. */
+const UNIFY_ERRORS: Record<string, string> = {
+  NOT_CONTROLLED: 'Toutes les cases du territoire ne sont pas encore à vous.',
+  VILLAGE_FIRST: "Unifiez d'abord le territoire de votre village.",
+  ALREADY_UNIFIED: 'Ce territoire est déjà unifié.',
+}
+
+/**
+ * Unification du territoire autour du village ou d'une colonie : avancement (cases tenues sur
+ * cases à tenir), puis bouton d'unification une fois toutes les cases tenues.
+ */
+function Unification({
+  site,
+  position,
+  onUnified,
+  onMissing,
+}: {
+  site: string
+  position: number | undefined
+  onUnified: () => void
+  /** Cases qui manquent encore, que la carte signale ; vide une fois le panneau fermé. */
+  onMissing?: (tileIds: string[]) => void
+}) {
+  const { status, refresh } = useUnification(site, position)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    onMissing?.(status && !status.unified ? status.missing : [])
+  }, [status, onMissing])
+  useEffect(() => () => onMissing?.([]), [onMissing])
+  if (!status) return null
+  const held = status.required - status.missing.length
+  const next = titleOf(status.rank + 1)
+  const ready = status.missing.length === 0 && !status.villageFirst && !status.unified
+
+  async function unify() {
+    setBusy(true)
+    const result = await unifyTerritory(site)
+    setBusy(false)
+    if ('error' in result) setError(UNIFY_ERRORS[result.error] ?? 'Unification impossible.')
+    else {
+      setError(null)
+      onUnified()
+    }
+    refresh()
+  }
+
+  return (
+    <div className="unify">
+      <h3>
+        <Icon name="crown" /> {status.unified ? 'Territoire unifié' : 'Unifier le territoire'}
+      </h3>
+      {status.unified ? (
+        <p className="muted">
+          Les {status.required} cases à {status.range} cases à la ronde vous appartiennent pour de
+          bon{status.kind === 'colony' ? ' : cette colonie est un bourg.' : '.'}
+        </p>
+      ) : (
+        <>
+          <p className="muted">
+            Tenez toutes les cases occupables à {status.range} cases à la ronde (hors villages,
+            colonies et terres unifiées d'autres seigneurs). Les garnisons disparaissent, les cases
+            vous restent pour de bon
+            {status.kind === 'colony' ? ', et la colonie devient un bourg attaquable' : ''}.
+          </p>
+          <div
+            className="unify-bar"
+            role="progressbar"
+            aria-label="Cases du territoire tenues"
+            aria-valuemin={0}
+            aria-valuemax={status.required}
+            aria-valuenow={held}
+          >
+            <span
+              style={{ transform: `scaleX(${status.required ? held / status.required : 0})` }}
+            />
+          </div>
+          <p className="unify-count">
+            {held} / {status.required} cases tenues
+            {status.missing.length > 0 && ' (cases manquantes en pointillés sur la carte)'}
+            {next && <span className="muted"> · titre suivant : {next}</span>}
+          </p>
+          {status.villageFirst && (
+            <p className="muted">Unifiez d'abord le territoire de votre village.</p>
+          )}
+          <button type="button" disabled={!ready || busy} onClick={unify}>
+            <Icon name="crown" /> Unifier le territoire
+          </button>
+        </>
+      )}
+      {error && (
+        <p className="error" role="status">
+          {error}
+        </p>
+      )}
+    </div>
+  )
 }
 
 /** Champ de quantité, avec un bouton moins et un bouton plus ; la valeur reste entre min et max. */
@@ -1338,6 +1462,8 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
   // Chemin tracé par le joueur, case par case ; null : le plus court chemin est suivi.
   const [drawn, setDrawn] = useState<string[] | null>(null)
   const [drawing, setDrawing] = useState(false)
+  // Cases qui manquent à l'unification du territoire choisi, signalées sur la carte.
+  const [missing, setMissing] = useState<string[]>([])
   const { map, refresh: refreshMap } = useWorldMap()
   const { territory, refresh: refreshTerritory } = useTerritory()
 
@@ -1388,10 +1514,12 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
 
   const hex = selected ? hexOf(selected) : null
   const village = hex ? villages.find((v) => v.x === hex.x && v.y === hex.y) : undefined
-  /** Village rival choisi : la cible d'un raid. */
-  const raidTarget = village && !village.me ? village : null
   const owned = tiles.find((tile) => tile.tileId === selected)
   const colonyHere = colonies.find((colony) => colony.tileId === selected)
+  /** Bourg rival choisi : il s'attaque comme un village. */
+  const boroughTarget = colonyHere && !colonyHere.me && colonyHere.borough ? colonyHere : null
+  /** Village ou bourg rival choisi : la cible d'un raid. */
+  const raidTarget = (village && !village.me ? village : null) ?? boroughTarget
   const ownedGarrison = owned?.ownerId === userId ? owned.garrison : null
 
   // Composition de la garnison d'une case du joueur, demandée lorsqu'il la choisit.
@@ -1468,9 +1596,14 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
     return true
   }
 
-  async function launch(targetId: string, army: Army, path?: string[]) {
+  async function launch(targetId: string, army: Army, path?: string[], site?: string) {
     const res = await client.village.raids.$post({
-      json: { targetId, units: capped(units, army), ...(path ? { path } : {}) },
+      json: {
+        targetId,
+        units: capped(units, army),
+        ...(path ? { path } : {}),
+        ...(site ? { site } : {}),
+      },
     })
     if (answer((await res.json()) as { view: VillageView } | { error: ApiError })) {
       setDrawn(null)
@@ -1735,9 +1868,70 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
   }
 
   /** Panneau d'un village rival : préparation d'un raid. */
+  /** Ce qu'un joueur fait d'une unification : sa vue, la carte et les terres sont relues. */
+  function unified() {
+    refresh()
+    refreshMap()
+    refreshTerritory()
+  }
+
+  /** Panneau d'un bourg rival : il se pille comme un village, derrière son propre rempart. */
+  function boroughPanel(target: MapColony) {
+    const lord = villages.find((v) => v.playerId === target.playerId)
+    const travel =
+      sent > 0 && route ? 2 * marchStepMs(sending, route.path.length) * route.path.length : null
+    const at = hexOf(target.tileId) as Hex
+    return (
+      <>
+        <span className="eyebrow">Bourg rival</span>
+        <h2>
+          <Icon name="castle" /> {target.name}
+        </h2>
+        <p className="muted">
+          Bourg de {lord?.name ?? 'un seigneur'}
+          {lord && titleOf(lord.rank) ? ` (${titleOf(lord.rank)})` : ''} · à {hexDistance(home, at)}{' '}
+          cases. Il se défend derrière son rempart, avec l'armée de son seigneur.
+        </p>
+        <ArmyPicker army={army} units={units} onChange={setUnits} />
+        <dl className="stats">
+          <div>
+            <dt>Attaque</dt>
+            <dd>{attackOf(sending)}</dd>
+          </div>
+          <div>
+            <dt>Charge</dt>
+            <dd>{carryOf(sending)}</dd>
+          </div>
+          <div>
+            <dt>Trajet</dt>
+            <dd>{travel === null ? '—' : duration(travel)}</dd>
+          </div>
+        </dl>
+        {routeTools(at)}
+        <motion.button
+          type="button"
+          className="attack"
+          disabled={sent === 0 || !route || drawing}
+          whileTap={sent > 0 ? { scale: 0.95 } : undefined}
+          onClick={() =>
+            launch(
+              target.playerId,
+              army,
+              route?.drawn ? route.path.map(tileIdOf) : undefined,
+              target.tileId,
+            )
+          }
+        >
+          <Icon name="swords" /> Piller ce bourg
+        </motion.button>
+      </>
+    )
+  }
+
   function villagePanel(target: MapVillage) {
     const travel =
       sent > 0 && route ? 2 * marchStepMs(sending, route.path.length) * route.path.length : null
+    const title = titleOf(target.rank)
     return (
       <>
         <span className="eyebrow">Village rival</span>
@@ -1751,6 +1945,11 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
           </span>{' '}
           {target.name}
         </h2>
+        {title && (
+          <span className="title-chip">
+            <Icon name="crown" /> {title}
+          </span>
+        )}
         <p className="muted">
           {target.online ? 'Seigneur connecté' : 'Seigneur absent'} · {target.levels} niveaux de
           bâtiments · à {hexDistance(home, target)} cases
@@ -1833,16 +2032,26 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
         </p>
         {colonyHere && (
           <p className="tile-owner">
-            <Icon name="houses" /> Colonie {colonyHere.name}
+            <Icon name={colonyHere.borough ? 'castle' : 'houses'} />{' '}
+            {colonyHere.borough ? 'Bourg' : 'Colonie'} {colonyHere.name}
             {colonyHere.me
               ? ''
               : ` · ${villages.find((v) => v.playerId === colonyHere.playerId)?.name ?? ''}`}
           </p>
         )}
+        {colonyHere?.me && (
+          <Unification
+            site={colonyHere.tileId}
+            position={territory?.position}
+            onUnified={unified}
+            onMissing={setMissing}
+          />
+        )}
         {owned ? (
           <p className="tile-owner">
             <i style={{ background: bannerOf(owned.ownerId) }} />
-            {isMine ? 'Votre terre' : `Tenue par ${owned.ownerName}`} · garnison de {owned.garrison}
+            {isMine ? 'Votre terre' : `Tenue par ${owned.ownerName}`}
+            {owned.unified ? ' · unifiée, acquise pour de bon' : ` · garnison de ${owned.garrison}`}
           </p>
         ) : (
           claimable && <p className="tile-owner">Terre libre</p>
@@ -1862,7 +2071,7 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
             {routeBlock}
           </>
         )}
-        {claimable && inRange && (
+        {claimable && inRange && !owned?.unified && (
           <>
             <ArmyPicker army={army} units={units} onChange={setUnits} />
             <dl className="stats">
@@ -1933,7 +2142,7 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
             )}
           </div>
         )}
-        {isMine && (
+        {isMine && !owned?.unified && (
           <button type="button" className="ghost" onClick={() => recall(tileId)}>
             ↩ Rappeler la garnison
           </button>
@@ -1964,6 +2173,7 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
           route={route ? { origin: route.origin, path: route.path } : null}
           selected={selected}
           onSelect={choose}
+          highlight={missing}
         />
 
         <motion.aside
@@ -1981,10 +2191,23 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
             >
               {village && !village.me ? (
                 villagePanel(village)
+              ) : boroughTarget ? (
+                boroughPanel(boroughTarget)
               ) : village?.me ? (
                 <>
                   <span className="eyebrow">Votre village</span>
                   <h2>{village.name}</h2>
+                  {titleOf(view.rank) && (
+                    <span className="title-chip">
+                      <Icon name="crown" /> {titleOf(view.rank)}
+                    </span>
+                  )}
+                  <Unification
+                    site={tileIdOf(home)}
+                    position={territory?.position}
+                    onUnified={unified}
+                    onMissing={setMissing}
+                  />
                   <p className="muted">
                     Les cases éclaircies sont à portée d'expédition : {EXPEDITION_RANGE} cases
                     autour du village, {COLONY_RANGE} autour de chaque colonie.

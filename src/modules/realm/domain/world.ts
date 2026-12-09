@@ -189,6 +189,11 @@ const MIN_CLAIMABLE_AROUND = 14
 export const VILLAGE_SPACINGS = [8, 6, 4, 2, 1] as const
 
 /** Cases à au plus `radius` pas d'une case, elle exclue, dans les limites de la carte. */
+/** Cases de la carte à une distance de 1 à radius d'une case, sans elle. */
+export function hexesWithin(center: Hex, radius: number): Hex[] {
+  return around(center, radius)
+}
+
 function around(center: Hex, radius: number): Hex[] {
   const result: Hex[] = []
   for (let y = center.y - radius; y <= center.y + radius; y++) {

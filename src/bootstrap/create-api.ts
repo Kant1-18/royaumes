@@ -112,6 +112,7 @@ export function createApi({
     db,
     projections,
     villageOwner: worldMap.villageOwner,
+    sites: worldMap.sites,
     dispatch: marchDispatch,
     clock,
   })

@@ -132,6 +132,11 @@ export interface VillageState {
   settled: Record<string, true>
   /** Colonies du joueur, fondées sur des cases qu'il tenait. */
   colonies: Record<string, Colony>
+  /**
+   * Rang de noblesse : nombre de territoires unifiés sur la carte courante (le village, puis
+   * ses colonies). 1 fait un baron, 6 un roi.
+   */
+  rank: number
 }
 
 /** Village secondaire, aux bâtiments de production plafonnés par ceux du village principal. */
@@ -141,6 +146,8 @@ export interface Colony {
   tileId: string
   levels: Levels
   foundedAt: number
+  /** Bourg : colonie dont le territoire est unifié. Elle bâtit un rempart, et s'attaque. */
+  borough?: true
 }
 
 /** Expédition vers une case de la carte. */
@@ -273,6 +280,7 @@ export const initialState: VillageState = {
   territory: {},
   settled: {},
   colonies: {},
+  rank: 0,
 }
 
 // ---------------------------------------------------------------------------
@@ -341,11 +349,22 @@ export type VillageEvent =
       type: 'ColonyFounded'
       data: { colonyId: string; name: string; tileId: string; cost: Partial<Stock>; at: number }
     }
+  /** Territoire unifié autour du village ou d'une colonie : le joueur monte d'un rang. */
+  | {
+      type: 'SiteUnified'
+      data: {
+        unificationId: string
+        site: string
+        kind: 'village' | 'colony'
+        rank: number
+        at: number
+      }
+    }
   | {
       type: 'ColonyUpgraded'
       data: {
         colonyId: string
-        building: ColonyBuilding
+        building: ColonyBuilding | 'wall'
         toLevel: number
         cost: Partial<Stock>
         at: number
@@ -393,6 +412,8 @@ export type VillageEvent =
         path?: string[]
         stepMs?: number
         from?: string
+        /** Bourg visé, par sa case ; absent pour le village principal. */
+        site?: string
       }
     }
   | {
@@ -461,10 +482,12 @@ export type VillageCommand =
       units: Partial<Army>
       /** Chemin tracé jusqu'au village visé ; à défaut, le plus court. */
       path?: string[]
+      /** Bourg visé, par sa case ; absent pour le village principal. */
+      site?: string
     }
   | { type: 'CustomizeVillage'; style: VillageStyle }
   | { type: 'FoundColony'; colonyId: string; name: string; tileId: string }
-  | { type: 'UpgradeColony'; colonyId: string; building: ColonyBuilding }
+  | { type: 'UpgradeColony'; colonyId: string; building: ColonyBuilding | 'wall' }
   | {
       type: 'SendExpedition'
       expeditionId: string
@@ -514,6 +537,15 @@ export type TerritoryCommand =
   | { type: 'ReturnUnits'; returnId: string; units: Partial<Army> }
   /** Le Territoire annonce qu'une expédition rappelée fait demi-tour. */
   | { type: 'RecordRecall'; expeditionId: string; returnsAt: number }
+  /** Le Territoire annonce l'unification du territoire autour d'un lieu du joueur. */
+  | {
+      type: 'RecordUnification'
+      unificationId: string
+      site: string
+      kind: 'village' | 'colony'
+      rank: number
+      world: number
+    }
 
 /** Commandes de guerre reçues d'un autre village, par la boîte d'envoi. */
 export type RaidCommand =
@@ -523,6 +555,8 @@ export type RaidCommand =
       attackerId: string
       attackerName: string
       units: Partial<Army>
+      /** Bourg attaqué, par sa case ; absent pour le village principal. */
+      site?: string
     }
   | {
       type: 'ReturnRaid'
@@ -565,7 +599,7 @@ export type DomainError =
   | { code: 'TILE_ALREADY_SETTLED' }
   | { code: 'COLONY_LIMIT'; max: number }
   | { code: 'COLONY_NOT_FOUND' }
-  | { code: 'COLONY_LEVEL_CAP'; building: ColonyBuilding; max: number }
+  | { code: 'COLONY_LEVEL_CAP'; building: ColonyBuilding | 'wall'; max: number }
 
 export type Decision = { ok: true; events: VillageEvent[] } | { ok: false; error: DomainError }
 
@@ -725,6 +759,22 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
       }
     }
 
+    case 'SiteUnified': {
+      const { data } = event
+      const colonies = { ...state.colonies }
+      for (const colony of Object.values(colonies)) {
+        if (data.kind === 'colony' && colony.tileId === data.site) {
+          colonies[colony.colonyId] = { ...colony, borough: true }
+        }
+      }
+      return {
+        ...state,
+        colonies,
+        rank: Math.max(state.rank ?? 0, data.rank),
+        settled: { ...state.settled, [data.unificationId]: true },
+      }
+    }
+
     case 'ColonyUpgraded': {
       const current = accrue(state, event.data.at)
       const colony = current.colonies[event.data.colonyId]
@@ -769,6 +819,7 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
         territory: {},
         settled: {},
         colonies: {},
+        rank: 0,
       }
     }
 
@@ -1244,7 +1295,12 @@ export function decide(state: VillageState, command: VillageCommand, now: number
     case 'UpgradeColony': {
       if (!state.founded) return { ok: false, error: { code: 'NOT_FOUNDED' } }
       const colony = state.colonies[command.colonyId]
-      if (!colony || !COLONY_BUILDINGS.includes(command.building)) {
+      // Le rempart n'est permis qu'au bourg, dont le territoire est unifié.
+      const allowed =
+        command.building === 'wall'
+          ? colony?.borough === true
+          : COLONY_BUILDINGS.includes(command.building)
+      if (!colony || !allowed) {
         return { ok: false, error: { code: 'COLONY_NOT_FOUND' } }
       }
       const { building } = command
@@ -1315,6 +1371,19 @@ export function decide(state: VillageState, command: VillageCommand, now: number
             },
           },
         ],
+      }
+    }
+
+    case 'RecordUnification': {
+      // Une annonce déjà reçue, ou d'une autre carte, ne produit rien.
+      if (command.unificationId in state.settled || command.world !== state.world) {
+        return { ok: true, events: [] }
+      }
+      if (!state.founded) return { ok: false, error: { code: 'NOT_FOUNDED' } }
+      const { unificationId, site, kind, rank } = command
+      return {
+        ok: true,
+        events: [{ type: 'SiteUnified', data: { unificationId, site, kind, rank, at: now } }],
       }
     }
 
@@ -1446,6 +1515,7 @@ export function decide(state: VillageState, command: VillageCommand, now: number
               path: march.path.map(tileIdOf),
               stepMs,
               ...(from ? { from } : {}),
+              ...(command.site ? { site: command.site } : {}),
             },
           },
         ],
@@ -1458,7 +1528,12 @@ export function decide(state: VillageState, command: VillageCommand, now: number
       if (command.raidId in state.raids) return { ok: true, events: [] }
       if (!state.founded) return { ok: false, error: { code: 'NOT_FOUNDED' } }
       const current = accrue(state, now)
-      const outcome = fight(command.units, current.army, state.levels.wall, current.stock)
+      // Un bourg se défend derrière son propre rempart, avec l'armée du joueur.
+      const borough = command.site
+        ? Object.values(state.colonies).find((c) => c.tileId === command.site && c.borough)
+        : undefined
+      const wall = borough ? borough.levels.wall : state.levels.wall
+      const outcome = fight(command.units, current.army, wall, current.stock)
       return {
         ok: true,
         events: [
@@ -1539,6 +1614,8 @@ export interface VillageView {
   colonies: ColonyView[]
   /** Coût de la prochaine colonie ; null lorsque le nombre maximal est atteint. */
   nextColonyCost: Partial<Stock> | null
+  /** Rang de noblesse : nombre de territoires unifiés (1 baron … 6 roi). */
+  rank: number
   /** Instant auquel la vue a été calculée. */
   asOf: number
 }
@@ -1555,9 +1632,15 @@ export interface ColonyView {
   nextCosts: Record<ColonyBuilding, Partial<Stock> | null>
   ratesPerMinute: Stock
   foundedAt: number
+  /** Bourg : territoire unifié, attaquable, et doté d'un rempart. */
+  borough: boolean
+  /** Rempart du bourg : niveau, plafond et coût de la prochaine amélioration ; null sinon. */
+  wall: { level: number; cap: number; nextCost: Partial<Stock> | null } | null
 }
 
 function colonyView(colony: Colony, mainLevels: Levels): ColonyView {
+  const wallCap = colonyCap(mainLevels.wall)
+  const wallLevel = colony.levels.wall ?? 0
   const levels = {} as Record<ColonyBuilding, number>
   const caps = {} as Record<ColonyBuilding, number>
   const nextCosts = {} as Record<ColonyBuilding, Partial<Stock> | null>
@@ -1576,6 +1659,14 @@ function colonyView(colony: Colony, mainLevels: Levels): ColonyView {
     nextCosts,
     ratesPerMinute: productionPerMinute(colony.levels),
     foundedAt: colony.foundedAt,
+    borough: colony.borough === true,
+    wall: colony.borough
+      ? {
+          level: wallLevel,
+          cap: wallCap,
+          nextCost: wallLevel >= wallCap ? null : upgradeCost('wall', wallLevel),
+        }
+      : null,
   }
 }
 
@@ -1616,6 +1707,7 @@ export function toView(state: VillageState, now: number): VillageView {
       Object.keys(current.colonies).length >= MAX_COLONIES
         ? null
         : colonyCost(Object.keys(current.colonies).length),
+    rank: current.rank ?? 0,
     asOf: now,
   }
 }

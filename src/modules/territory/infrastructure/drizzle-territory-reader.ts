@@ -20,6 +20,7 @@ export function createDrizzleTerritoryReader(
           ownerId: tiles.ownerId,
           ownerName: tiles.ownerName,
           garrison: tiles.garrison,
+          unified: tiles.unified,
         })
         .from(tiles)
       return { position, tiles: rows }
