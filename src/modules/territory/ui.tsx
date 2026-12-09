@@ -67,18 +67,36 @@ export async function recallMarch(expeditionId: string) {
  */
 export function useUnification(site: string | null, position: number | undefined) {
   const [status, setStatus] = useState<UnificationStatus | null>(null)
+  const [failed, setFailed] = useState(0)
   const refresh = useCallback(async () => {
     if (!site) return setStatus(null)
-    const res = await client.unification[':site'].$get({ param: { site } })
-    setStatus(
-      res.ok ? ((await res.json()) as { unification: UnificationStatus }).unification : null,
-    )
+    try {
+      const res = await client.unification[':site'].$get({ param: { site } })
+      if (!res.ok) throw new Error(String(res.status))
+      setStatus(((await res.json()) as { unification: UnificationStatus }).unification)
+      setFailed(0)
+    } catch {
+      // Une colonie à peine fondée peut ne pas encore figurer sur la carte : on réessaie.
+      setFailed((n) => n + 1)
+    }
+  }, [site])
+  // Un autre lieu : l'avancement du précédent ne vaut plus.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: remis à zéro à chaque nouveau lieu
+  useEffect(() => {
+    setStatus(null)
+    setFailed(0)
   }, [site])
   // biome-ignore lint/correctness/useExhaustiveDependencies: relu à chaque changement de la carte
   useEffect(() => {
     refresh()
   }, [refresh, position])
-  return { status, refresh }
+  // Nouvel essai après un échec, de plus en plus espacé, cinq fois au plus.
+  useEffect(() => {
+    if (failed === 0 || failed > 5) return
+    const timer = setTimeout(refresh, 1_000 * failed)
+    return () => clearTimeout(timer)
+  }, [failed, refresh])
+  return { status, refresh, loading: status === null && failed <= 5 }
 }
 
 /** Unifie le territoire autour d'un lieu ; renvoie le nouveau rang, ou le code de l'erreur. */

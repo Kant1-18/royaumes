@@ -1056,14 +1056,27 @@ function Unification({
   /** Cases qui manquent encore, que la carte signale ; vide une fois le panneau fermé. */
   onMissing?: (tileIds: string[]) => void
 }) {
-  const { status, refresh } = useUnification(site, position)
+  const { status, refresh, loading } = useUnification(site, position)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   useEffect(() => {
     onMissing?.(status && !status.unified ? status.missing : [])
   }, [status, onMissing])
   useEffect(() => () => onMissing?.([]), [onMissing])
-  if (!status) return null
+  if (!status) {
+    return (
+      <div className="unify">
+        <h3>
+          <Icon name="crown" /> Unifier le territoire
+        </h3>
+        <p className="muted">
+          {loading
+            ? 'Recensement des cases du territoire…'
+            : 'Territoire indisponible pour le moment : rouvrez ce lieu dans un instant.'}
+        </p>
+      </div>
+    )
+  }
   const held = status.required - status.missing.length
   const next = titleOf(status.rank + 1)
   const ready = status.missing.length === 0 && !status.villageFirst && !status.unified
@@ -2095,7 +2108,7 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
             onMissing={setMissing}
           />
         )}
-        {owned ? (
+        {owned && colonyHere ? null : owned ? (
           <p className="tile-owner">
             <i style={{ background: bannerOf(owned.ownerId) }} />
             {isMine ? 'Votre terre' : `Tenue par ${owned.ownerName}`}
