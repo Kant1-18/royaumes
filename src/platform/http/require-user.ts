@@ -16,5 +16,6 @@ export const requireUser = (auth: AuthPort) =>
     }
     c.set('userId', user.id)
     c.set('userName', user.name)
+    c.set('isAdmin', user.isAdmin === true)
     await next()
   })

@@ -52,6 +52,13 @@ export function createBetterAuth(db: Db): AuthPort {
     }),
     // Connexion par adresse électronique et mot de passe, d'au moins 8 caractères.
     emailAndPassword: { enabled: true, minPasswordLength: 8 },
+    // Champ supplémentaire du compte, lu avec la session. input: false interdit qu'il soit
+    // renseigné à l'inscription : seul un accès direct à la base désigne un administrateur.
+    user: {
+      additionalFields: {
+        isAdmin: { type: 'boolean', defaultValue: false, required: false, input: false },
+      },
+    },
     secret: resolveSecret(),
     baseURL: resolveBaseUrl(),
     // Origines autorisées : seules les adresses de ce projet peuvent émettre des requêtes
@@ -76,7 +83,9 @@ export function createBetterAuth(db: Db): AuthPort {
     async getUser(headers) {
       // Better Auth lit le cookie de session dans les en-têtes, et retrouve la session en base.
       const result = await auth.api.getSession({ headers })
-      return result ? { id: result.user.id, name: result.user.name } : null
+      if (!result) return null
+      const isAdmin = (result.user as { isAdmin?: boolean }).isAdmin === true
+      return { id: result.user.id, name: result.user.name, isAdmin }
     },
   }
 }

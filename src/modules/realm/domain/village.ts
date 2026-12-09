@@ -56,6 +56,7 @@ import {
   type Hex,
   hexOf,
   isClaimable,
+  type MapSeed,
   type Settlement,
   tileIdOf,
 } from './world'
@@ -73,6 +74,12 @@ export interface VillageState {
    * soit enregistrée : sa case reste alors celle que donne son identifiant (coordinatesOf).
    */
   home: Hex | null
+  /**
+   * Carte sur laquelle se trouve le village : son numéro (0 pour la carte d'origine) et sa
+   * graine, dont découle le terrain de chaque case. Une nouvelle carte remet le compte à zéro.
+   */
+  world: number
+  seed: MapSeed
   /** Stock calculé à l'instant asOf (valeurs décimales conservées). */
   stock: Stock
   levels: Levels
@@ -217,6 +224,8 @@ export const initialState: VillageState = {
   founded: false,
   name: '',
   home: null,
+  world: 0,
+  seed: 0,
   stock: { wood: 0, stone: 0, gold: 0, food: 0, iron: 0 },
   levels: {
     sawmill: 0,
@@ -249,7 +258,15 @@ export const initialState: VillageState = {
 // ---------------------------------------------------------------------------
 
 export type VillageEvent =
-  | { type: 'VillageFounded'; data: { name: string; at: number; home?: Hex } }
+  | {
+      type: 'VillageFounded'
+      data: { name: string; at: number; home?: Hex; world?: number; seed?: MapSeed }
+    }
+  /**
+   * Nouvelle carte : le village est replacé, ses colonies et ses terres disparaissent, et ses
+   * expéditions en route rentrent au village.
+   */
+  | { type: 'VillageRelocated'; data: { world: number; seed: MapSeed; home: Hex; at: number } }
   | {
       type: 'BuildingUpgraded'
       data: { building: Building; toLevel: number; cost: Partial<Stock>; at: number }
@@ -381,8 +398,9 @@ export type VillageEvent =
 // ---------------------------------------------------------------------------
 
 export type VillageCommand =
-  /** home : case choisie par le service parmi les emplacements libres. */
-  | { type: 'FoundVillage'; name: string; home?: Hex }
+  /** home : case choisie par le service parmi les emplacements libres de la carte courante. */
+  | { type: 'FoundVillage'; name: string; home?: Hex; world?: number; seed?: MapSeed }
+  | { type: 'RelocateVillage'; world: number; seed: MapSeed; home: Hex }
   | { type: 'UpgradeBuilding'; building: Building }
   | {
       type: 'TrainUnits'
@@ -442,7 +460,15 @@ export interface TerritoryReport {
 
 /** Commandes de territoire reçues du module Territoire, par la boîte d'envoi. */
 export type TerritoryCommand =
-  | { type: 'UpdateTile'; tileId: string; seq: number; held: boolean; yield: Partial<Stock> }
+  | {
+      type: 'UpdateTile'
+      tileId: string
+      seq: number
+      held: boolean
+      yield: Partial<Stock>
+      /** Carte de l'annonce : une annonce d'une carte précédente est ignorée. */
+      world?: number
+    }
   | ({ type: 'RecordTerritoryReport' } & TerritoryReport)
   | { type: 'ReturnUnits'; returnId: string; units: Partial<Army> }
 
@@ -575,6 +601,8 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
         founded: true,
         name: event.data.name,
         home: event.data.home ?? null,
+        world: event.data.world ?? 0,
+        seed: event.data.seed ?? 0,
         stock: { ...STARTING_STOCK },
         levels: { ...STARTING_LEVELS },
         asOf: event.data.at,
@@ -676,6 +704,26 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
         ...current,
         army: addUnits(current.army, data.units, -1),
         expeditions: { ...current.expeditions, [data.expeditionId]: { ...data } },
+      }
+    }
+
+    case 'VillageRelocated': {
+      // La production des terres et des colonies est acquise jusqu'à cet instant.
+      const current = accrue(state, event.data.at)
+      let army = current.army
+      for (const expedition of Object.values(current.expeditions)) {
+        army = addUnits(army, { ...NO_ARMY, ...expedition.units })
+      }
+      return {
+        ...current,
+        world: event.data.world,
+        seed: event.data.seed,
+        home: event.data.home,
+        army,
+        expeditions: {},
+        territory: {},
+        settled: {},
+        colonies: {},
       }
     }
 
@@ -912,7 +960,12 @@ export function decide(state: VillageState, command: VillageCommand, now: number
         events: [
           {
             type: 'VillageFounded',
-            data: { name: command.name, at: now, ...(command.home ? { home: command.home } : {}) },
+            data: {
+              name: command.name,
+              at: now,
+              ...(command.home ? { home: command.home } : {}),
+              ...(command.world ? { world: command.world, seed: command.seed ?? 0 } : {}),
+            },
           },
         ],
       }
@@ -1082,7 +1135,9 @@ export function decide(state: VillageState, command: VillageCommand, now: number
     case 'SendExpedition': {
       if (!state.founded) return { ok: false, error: { code: 'NOT_FOUNDED' } }
       const tile = hexOf(command.tileId)
-      if (!tile || !isClaimable(tile)) return { ok: false, error: { code: 'TILE_NOT_CLAIMABLE' } }
+      if (!tile || !isClaimable(tile, state.seed)) {
+        return { ok: false, error: { code: 'TILE_NOT_CLAIMABLE' } }
+      }
       // L'expédition part du lieu le plus proche qui a la case à portée.
       const home = homeOf(state, command.playerId)
       const origin = expeditionOrigin(settlementsOf(state, command.playerId), tile)
@@ -1117,13 +1172,25 @@ export function decide(state: VillageState, command: VillageCommand, now: number
       }
     }
 
+    case 'RelocateVillage': {
+      // Un village déjà placé sur cette carte n'est pas déplacé une seconde fois.
+      if (!state.founded || state.world >= command.world) return { ok: true, events: [] }
+      const { world, seed, home } = command
+      return {
+        ok: true,
+        events: [{ type: 'VillageRelocated', data: { world, seed, home, at: now } }],
+      }
+    }
+
     case 'UpdateTile': {
+      // Une annonce d'une carte précédente ne concerne plus le village.
+      if ((command.world ?? 0) !== state.world) return { ok: true, events: [] }
       // Une annonce plus ancienne que celle déjà reçue pour la case est ignorée.
       if (command.seq <= (state.territory[command.tileId]?.seq ?? 0)) {
         return { ok: true, events: [] }
       }
       if (!state.founded) return { ok: false, error: { code: 'NOT_FOUNDED' } }
-      const { type: _type, ...data } = command
+      const { type: _type, world: _world, ...data } = command
       return { ok: true, events: [{ type: 'TileUpdated', data: { ...data, at: now } }] }
     }
 
@@ -1269,6 +1336,9 @@ export function decide(state: VillageState, command: VillageCommand, now: number
 // ---------------------------------------------------------------------------
 
 export interface VillageView {
+  /** Carte du village : son numéro et sa graine, dont l'interface déduit le terrain. */
+  world: number
+  seed: MapSeed
   /** Case du village ; null pour un village plus ancien, placé d'après son identifiant. */
   home: Hex | null
   name: string
@@ -1348,6 +1418,8 @@ export function toView(state: VillageState, now: number): VillageView {
   return {
     name: current.name,
     home: current.home,
+    world: current.world,
+    seed: current.seed,
     stock: current.stock,
     levels: current.levels,
     ratesPerMinute: ratesOf(current),

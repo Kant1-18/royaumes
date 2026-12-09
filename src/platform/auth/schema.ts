@@ -16,6 +16,11 @@ export const user = identity.table('user', {
   image: text('image'),
   createdAt: timestamp('created_at').notNull().defaultNow(),
   updatedAt: timestamp('updated_at').notNull().defaultNow(),
+  /**
+   * Administrateur : peut tirer une nouvelle carte. La case se coche directement en base ;
+   * aucune route de l'application ne la modifie.
+   */
+  isAdmin: boolean('is_admin').notNull().default(false),
 })
 
 /** Sessions ouvertes ; supprimées à la déconnexion ou à l'expiration. */

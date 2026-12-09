@@ -1,6 +1,6 @@
 import type { NewMessage } from '@/platform/outbox/outbox'
 import type { VillageEvent, VillageState } from '../domain/village'
-import type { Hex } from '../domain/world'
+import type { Hex, MapSeed } from '../domain/world'
 
 /**
  * Port de persistance du Village, défini par la couche application.
@@ -30,4 +30,27 @@ export interface VillageRepository {
 
   /** Cases de tous les villages déjà fondés, pour placer les suivants à l'écart. */
   homes(): Promise<Hex[]>
+
+  /** Joueurs qui ont fondé un village, dans l'ordre des fondations. */
+  players(): Promise<string[]>
+
+  /** Carte courante : son numéro, sa graine (0 et 0 pour la carte d'origine), et la version. */
+  world(): Promise<World & { version: number }>
+
+  /**
+   * Enregistre une nouvelle carte, avec les messages qui l'annoncent aux autres modules.
+   * Une ConcurrencyError est levée si une autre carte a été tirée entre-temps.
+   */
+  saveWorld(
+    expectedVersion: number,
+    world: World,
+    at: number,
+    messages: NewMessage[],
+  ): Promise<void>
+}
+
+/** Carte du royaume : son numéro et la graine de son terrain. */
+export interface World {
+  world: number
+  seed: MapSeed
 }

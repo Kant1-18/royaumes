@@ -1,7 +1,13 @@
 import type { EventStore, NewEvent } from '@/platform/event-store/event-store'
 import type { TileRepository } from '../application/ports'
-import { tileStream } from '../contracts'
+import { TILE_STREAM_PREFIX, tileStream } from '../contracts'
 import { replay, type TileEvent } from '../domain/tile'
+
+/** Flux des cartes adoptées par le Territoire, distinct des flux des cases. */
+const WORLD_STREAM = 'territory-world'
+
+/** Événements qui changent le propriétaire d'une case. */
+const OWNERSHIP = ['TileOccupied', 'TileConquered', 'GarrisonRecalled', 'TileCleared']
 
 /** Adaptateur du port TileRepository fondé sur le journal d'événements : un flux par case. */
 export function createEventStoreTileRepository(store: EventStore): TileRepository {
@@ -15,6 +21,28 @@ export function createEventStoreTileRepository(store: EventStore): TileRepositor
     async save(tileId, version, events, messages) {
       // Les événements de la case et les messages aux villages : une seule transaction.
       await store.append(tileStream(tileId), version, events as unknown as NewEvent[], messages)
+    },
+
+    async heldTiles() {
+      const events = await store.readAll({ streamPrefix: TILE_STREAM_PREFIX, types: OWNERSHIP })
+      const held = new Map<string, boolean>()
+      for (const e of events) {
+        const tileId = e.stream.slice(TILE_STREAM_PREFIX.length)
+        held.set(tileId, e.type === 'TileOccupied' || e.type === 'TileConquered')
+      }
+      return [...held].filter(([, isHeld]) => isHeld).map(([tileId]) => tileId)
+    },
+
+    async world() {
+      const events = await store.read(WORLD_STREAM)
+      const last = events.at(-1)
+      const data = (last?.data ?? { world: 0, seed: 0 }) as { world: number; seed: number }
+      return { world: data.world, seed: data.seed, version: last?.version ?? 0 }
+    },
+
+    async adoptWorld(version, world, at) {
+      const event = { type: 'WorldAdopted', data: { ...world, at } }
+      await store.append(WORLD_STREAM, version, [event as unknown as NewEvent])
     },
   }
 }

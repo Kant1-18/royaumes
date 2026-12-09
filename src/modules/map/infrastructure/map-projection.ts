@@ -11,6 +11,9 @@ interface VillageFoundedData {
   name: string
   home?: { x: number; y: number }
 }
+interface VillageRelocatedData {
+  home: { x: number; y: number }
+}
 interface ColonyFoundedData {
   tileId: string
   name: string
@@ -26,7 +29,13 @@ interface VillageCustomizedData {
 export const mapProjection: Projection = {
   name: 'map',
   version: 4,
-  eventTypes: ['VillageFounded', 'BuildingUpgraded', 'VillageCustomized', 'ColonyFounded'],
+  eventTypes: [
+    'VillageFounded',
+    'BuildingUpgraded',
+    'VillageCustomized',
+    'ColonyFounded',
+    'VillageRelocated',
+  ],
 
   async apply(event, tx) {
     const playerId = event.stream.slice(VILLAGE_CHANNEL_PREFIX.length)
@@ -39,6 +48,16 @@ export const mapProjection: Projection = {
           .insert(villages)
           .values({ playerId, name, levels: 2, ...at })
           .onConflictDoUpdate({ target: villages.playerId, set: { name, ...at } })
+        return
+      }
+      case 'VillageRelocated': {
+        // Nouvelle carte : le village change de case, et ses colonies disparaissent.
+        const { home } = event.data as unknown as VillageRelocatedData
+        await tx
+          .update(villages)
+          .set({ x: home.x, y: home.y })
+          .where(sql`${villages.playerId} = ${playerId}`)
+        await tx.delete(colonies).where(sql`${colonies.playerId} = ${playerId}`)
         return
       }
       case 'VillageCustomized': {

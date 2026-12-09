@@ -96,4 +96,15 @@ describe('Territoire - case', () => {
       decide(recalled, { type: 'Recall', playerId: 'alice', returnId: 'r1' }, T0, rules),
     ).toEqual({ ok: true, events: [] })
   })
+
+  it('libère une case tenue à la nouvelle carte, et dissout sa garnison', () => {
+    const held = run(initialState, arrive('e1', 'alice', 3)).state
+    const cleared = run(held, { type: 'Clear', world: 1 })
+    expect(cleared.events).toEqual([
+      { type: 'TileCleared', data: { world: 1, seq: held.seq + 1, at: T0 } },
+    ])
+    expect(cleared.state).toMatchObject({ owner: null, garrison: {} })
+    // Une case libre n'a rien à libérer.
+    expect(run(cleared.state, { type: 'Clear', world: 1 }).events).toEqual([])
+  })
 })

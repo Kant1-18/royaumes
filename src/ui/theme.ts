@@ -37,7 +37,7 @@ export const theme: Record<string, Look> = {
   sapper: { icon: 'shovel', label: 'Sapeur' },
   champion: { icon: 'laurel', label: 'Champion' },
   warlord: { icon: 'crowned-helm', label: 'Seigneur de guerre' },
-  war: { icon: 'flag', label: 'Guerre' },
+  war: { icon: 'map', label: 'Carte' },
   achievements: { icon: 'medal', label: 'Succès' },
   dungeon: { icon: 'swords', label: 'Donjon' },
   hero: { icon: 'shield', label: 'Héros' },

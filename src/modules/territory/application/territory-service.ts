@@ -13,7 +13,7 @@ import {
 } from '@/modules/realm/contracts'
 import { withOptimisticRetry } from '@/platform/event-store/retry'
 import type { NewMessage } from '@/platform/outbox/outbox'
-import type { ExpeditionArrival, TileDetail } from '../contracts'
+import type { ExpeditionArrival, TileDetail, WorldReset } from '../contracts'
 import { decide, headcount, type Rules, type TileEvent, type Units } from '../domain/tile'
 import type { TerritoryReader, TileRepository, VillageLocator } from './ports'
 
@@ -36,15 +36,28 @@ const rules: Rules = {
 /** Effectif complet, chaque sorte d'unités absente valant zéro. */
 const full = (units: Units) => ({ ...NO_ARMY, ...units }) as Army
 
-/** Message d'annonce d'une case au village d'un joueur. */
-function tileUpdate(playerId: string, tileId: string, seq: number, held: boolean): NewMessage {
+/** Carte courante : son numéro et la graine de son terrain. */
+interface World {
+  world: number
+  seed: number
+}
+
+/** Message d'annonce d'une case au village d'un joueur, avec sa production sur la carte. */
+function tileUpdate(
+  map: World,
+  playerId: string,
+  tileId: string,
+  seq: number,
+  held: boolean,
+): NewMessage {
   const hex = hexOf(tileId)
   const payload: TileUpdateRequest = {
     playerId,
     tileId,
     seq,
     held,
-    yield: hex ? yieldOf(hex) : {},
+    yield: hex ? yieldOf(hex, map.seed) : {},
+    world: map.world,
   }
   return { topic: REALM_TOPICS.tileUpdate, payload }
 }
@@ -71,13 +84,16 @@ function unitsReturn(
 }
 
 /** Messages adressés aux villages concernés par un événement d'une case. */
-function messagesOf(tileId: string, event: TileEvent): NewMessage[] {
+function messagesOf(map: World, tileId: string, event: TileEvent): NewMessage[] {
   const none = full({})
   switch (event.type) {
+    // Les villages ont déjà oublié leurs terres : la libération ne leur est pas annoncée.
+    case 'TileCleared':
+      return []
     case 'TileOccupied': {
       const { data } = event
       return [
-        ...(data.claimed ? [tileUpdate(data.playerId, tileId, data.seq, true)] : []),
+        ...(data.claimed ? [tileUpdate(map, data.playerId, tileId, data.seq, true)] : []),
         report({
           playerId: data.playerId,
           reportId: `${data.expeditionId}:attack`,
@@ -97,8 +113,8 @@ function messagesOf(tileId: string, event: TileEvent): NewMessage[] {
       const attackerLosses = full(data.attackerLosses)
       const defenderLosses = full(data.defenderLosses)
       return [
-        tileUpdate(data.playerId, tileId, data.seq, true),
-        tileUpdate(data.previousId, tileId, data.seq, false),
+        tileUpdate(map, data.playerId, tileId, data.seq, true),
+        tileUpdate(map, data.previousId, tileId, data.seq, false),
         report({
           playerId: data.playerId,
           reportId: `${data.expeditionId}:attack`,
@@ -178,7 +194,7 @@ function messagesOf(tileId: string, event: TileEvent): NewMessage[] {
     case 'GarrisonRecalled': {
       const { data } = event
       return [
-        tileUpdate(data.playerId, tileId, data.seq, false),
+        tileUpdate(map, data.playerId, tileId, data.seq, false),
         unitsReturn(data.playerId, data.returnId, data.units, tileId, data.returnTo),
       ]
     }
@@ -204,11 +220,19 @@ export function createTerritoryService(
   /** Arrivée d'une expédition, remise par la boîte d'envoi à l'échéance de son trajet. */
   function arrive(request: ExpeditionArrival) {
     return withOptimisticRetry(async () => {
+      // Une expédition partie sur une carte précédente s'efface : ses troupes sont déjà rentrées
+      // au village lors du changement de carte. Une expédition d'une carte que le Territoire
+      // n'a pas encore adoptée attend : le message sera retenté.
+      const map = await repo.world()
+      if ((request.world ?? 0) < map.world) return
+      if ((request.world ?? 0) > map.world) {
+        throw new Error(`Carte ${request.world} pas encore adoptée`)
+      }
       const blocked = await isVillageTile(request.tileId)
       const { state, version } = await repo.load(request.tileId)
       const decision = decide(state, { type: 'Arrive', ...request, blocked }, clock(), rules)
       if (!decision.ok) throw new Error(`Arrivée ${request.expeditionId} impossible`)
-      const messages = decision.events.flatMap((event) => messagesOf(request.tileId, event))
+      const messages = decision.events.flatMap((event) => messagesOf(map, request.tileId, event))
       await repo.save(request.tileId, version, decision.events, messages)
     })
   }
@@ -217,6 +241,7 @@ export function createTerritoryService(
   async function recall(playerId: string, tileId: string): Promise<TileResult> {
     if (!hexOf(tileId)) return { ok: false, error: { code: 'NOT_FOUND' } }
     const result = await withOptimisticRetry(async (): Promise<TileResult> => {
+      const map = await repo.world()
       const { state, version } = await repo.load(tileId)
       const decision = decide(
         state,
@@ -225,12 +250,35 @@ export function createTerritoryService(
         rules,
       )
       if (!decision.ok) return decision
-      const messages = decision.events.flatMap((event) => messagesOf(tileId, event))
+      const messages = decision.events.flatMap((event) => messagesOf(map, tileId, event))
       await repo.save(tileId, version, decision.events, messages)
       return { ok: true }
     })
     if (result.ok) await dispatch?.()
     return result
+  }
+
+  /**
+   * Nouvelle carte, annoncée par le Village : elle est adoptée, puis chaque case tenue est
+   * libérée et sa garnison dissoute. Une carte déjà adoptée ne produit rien.
+   */
+  async function reset(request: WorldReset) {
+    const adopted = await withOptimisticRetry(async () => {
+      const current = await repo.world()
+      if (request.world <= current.world) return false
+      await repo.adoptWorld(current.version, request, clock())
+      return true
+    })
+    if (!adopted) return
+    for (const tileId of await repo.heldTiles()) {
+      await withOptimisticRetry(async () => {
+        const { state, version } = await repo.load(tileId)
+        const decision = decide(state, { type: 'Clear', world: request.world }, clock(), rules)
+        if (decision.ok && decision.events.length > 0) {
+          await repo.save(tileId, version, decision.events, [])
+        }
+      })
+    }
   }
 
   /** Détail d'une case : la garnison n'est détaillée que pour son propriétaire. */
@@ -248,7 +296,7 @@ export function createTerritoryService(
     }
   }
 
-  return { arrive, recall, detail, map: () => reader.map() }
+  return { arrive, recall, reset, detail, map: () => reader.map() }
 }
 
 export type TerritoryService = ReturnType<typeof createTerritoryService>

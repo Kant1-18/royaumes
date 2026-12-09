@@ -8,6 +8,9 @@ import type { Hex } from '../domain/world'
 /** Nom du flux qui contient les événements du village d'un joueur : celui de son canal. */
 const villageStream = villageChannel
 
+/** Flux des cartes successives du royaume. */
+const WORLD_STREAM = 'world'
+
 /**
  * Adaptateur du port VillageRepository fondé sur le journal d'événements.
  * Il traduit entre les événements typés du domaine et les événements génériques
@@ -33,17 +36,39 @@ export function createEventStoreVillageRepository(store: EventStore): VillageRep
       )
     },
 
-    // Un village fondé avant l'enregistrement de sa case occupe celle de son identifiant.
+    // La case d'un village est la dernière enregistrée : à sa fondation, ou lors d'une nouvelle
+    // carte. Un village fondé avant l'enregistrement des cases occupe celle de son identifiant.
     async homes() {
+      const events = await store.readAll({
+        streamPrefix: VILLAGE_CHANNEL_PREFIX,
+        types: ['VillageFounded', 'VillageRelocated'],
+      })
+      const homes = new Map<string, Hex>()
+      for (const e of events) {
+        const playerId = e.stream.slice(VILLAGE_CHANNEL_PREFIX.length)
+        homes.set(playerId, (e.data as { home?: Hex }).home ?? coordinatesOf(playerId))
+      }
+      return [...homes.values()]
+    },
+
+    async players() {
       const founded = await store.readAll({
         streamPrefix: VILLAGE_CHANNEL_PREFIX,
         types: ['VillageFounded'],
       })
-      return founded.map(
-        (e) =>
-          (e.data as { home?: Hex }).home ??
-          coordinatesOf(e.stream.slice(VILLAGE_CHANNEL_PREFIX.length)),
-      )
+      return [...new Set(founded.map((e) => e.stream.slice(VILLAGE_CHANNEL_PREFIX.length)))]
+    },
+
+    async world() {
+      const events = await store.read(WORLD_STREAM)
+      const last = events.at(-1)
+      const data = (last?.data ?? { world: 0, seed: 0 }) as { world: number; seed: number }
+      return { world: data.world, seed: data.seed, version: last?.version ?? 0 }
+    },
+
+    async saveWorld(expectedVersion, world, at, messages) {
+      const event = { type: 'WorldRegenerated', data: { ...world, at } }
+      await store.append(WORLD_STREAM, expectedVersion, [event as unknown as NewEvent], messages)
     },
   }
 }

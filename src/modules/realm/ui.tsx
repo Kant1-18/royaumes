@@ -359,6 +359,7 @@ export function VillageScreen({ userId }: { userId: string }) {
         onSave={customize}
         error={styleError}
         lands={view.tiles}
+        seed={view.seed}
       />
 
       <section className="panel" aria-label="Bâtiments">
@@ -544,6 +545,7 @@ function StylePanel({
   onSave,
   error,
   lands,
+  seed,
 }: {
   saved: VillageStyle
   draft: VillageStyle | null
@@ -551,6 +553,8 @@ function StylePanel({
   onSave: (style: VillageStyle) => void
   error: string | null
   lands: VillageView['tiles']
+  /** Graine de la carte, dont découle le terrain des terres. */
+  seed: number
 }) {
   const style = draft ?? saved
   const set = (patch: Partial<VillageStyle>) => onChange({ ...style, ...patch })
@@ -660,8 +664,8 @@ function StylePanel({
           <h2>Terres conquises</h2>
           {lands.length === 0 ? (
             <p className="muted">
-              Aucune case tenue. Envoyez une expédition depuis la{' '}
-              <Link href="/war">carte de guerre</Link> pour revendiquer forêts, champs et filons.
+              Aucune case tenue. Envoyez une expédition depuis la <Link href="/war">carte</Link>{' '}
+              pour revendiquer forêts, champs et filons.
             </p>
           ) : (
             <>
@@ -680,7 +684,7 @@ function StylePanel({
                   const hex = hexOf(land.tileId)
                   return (
                     <li key={land.tileId}>
-                      <span>{hex ? TERRAIN_LABELS[terrainOf(hex)] : land.tileId}</span>
+                      <span>{hex ? TERRAIN_LABELS[terrainOf(hex, seed)] : land.tileId}</span>
                       <span className="muted">case {land.tileId}</span>
                     </li>
                   )
@@ -697,7 +701,7 @@ function StylePanel({
 
 /**
  * Colonies du joueur : chacune bâtit les bâtiments de production du village principal,
- * jusqu'à la moitié de leur niveau là-bas. Elles se fondent depuis la carte de guerre, sur
+ * jusqu'à la moitié de leur niveau là-bas. Elles se fondent depuis la carte, sur
  * une case tenue.
  */
 function ColoniesPanel({
@@ -747,14 +751,20 @@ function ColoniesPanel({
             </>
           ) : (
             <>
-              Revendiquez d'abord une case depuis la <Link href="/war">carte de guerre</Link>.
+              Revendiquez d'abord une case depuis la <Link href="/war">carte</Link>.
             </>
           )}
         </p>
       )}
       <div className="colonies">
         {view.colonies.map((colony) => (
-          <ColonyCard key={colony.colonyId} colony={colony} stock={stock} onUpgrade={onUpgrade} />
+          <ColonyCard
+            key={colony.colonyId}
+            colony={colony}
+            seed={view.seed}
+            stock={stock}
+            onUpgrade={onUpgrade}
+          />
         ))}
       </div>
     </section>
@@ -764,10 +774,12 @@ function ColoniesPanel({
 /** Fiche d'une colonie : production, et bâtiments plafonnés par le village principal. */
 function ColonyCard({
   colony,
+  seed,
   stock,
   onUpgrade,
 }: {
   colony: ColonyView
+  seed: number
   stock: Stock
   onUpgrade: (colonyId: string, building: ColonyBuilding) => void
 }) {
@@ -785,7 +797,7 @@ function ColonyCard({
           <strong>{colony.name}</strong>
           <span className="muted">
             {' '}
-            · {at ? TERRAIN_LABELS[terrainOf(at)] : 'Case'} {colony.tileId}
+            · {at ? TERRAIN_LABELS[terrainOf(at, seed)] : 'Case'} {colony.tileId}
           </span>
         </div>
         <span className="costs">
@@ -1126,8 +1138,11 @@ function ArmyPicker({
 const capped = (units: Army, army: Army) =>
   Object.fromEntries(UNITS.map((unit) => [unit, Math.min(units[unit], army[unit])])) as Army
 
-/** Écran de la Guerre : carte hexagonale du royaume, terres, raids et expéditions. */
-export function WarScreen({ userId }: { userId: string }) {
+/**
+ * Écran de la Carte : carte hexagonale du royaume, terres, raids et expéditions. Un
+ * administrateur peut y tirer une nouvelle carte.
+ */
+export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin?: boolean }) {
   const [view, setView] = useState<VillageView | null | undefined>(undefined)
   const [now, setNow] = useState(() => Date.now())
   const [error, setError] = useState<string | null>(null)
@@ -1162,6 +1177,9 @@ export function WarScreen({ userId }: { userId: string }) {
 
   // Case du village : celle choisie à la fondation, ou, pour un village plus ancien, celle
   // que donne l'identifiant du joueur.
+  // Graine de la carte, dont découle le terrain de chaque case.
+  const seed = view?.seed ?? 0
+  const [resetting, setResetting] = useState(false)
   const homeX = view?.home?.x
   const homeY = view?.home?.y
   const homeAt = useMemo<Hex>(
@@ -1260,15 +1278,51 @@ export function WarScreen({ userId }: { userId: string }) {
     }
   }
 
+  /**
+   * Nouvelle carte, après confirmation : colonies, terres et garnisons disparaissent, le
+   * terrain change, et chaque village est replacé.
+   */
+  async function regenerate() {
+    const sure = window.confirm(
+      'Tirer une nouvelle carte ?\n\nToutes les colonies, terres et garnisons seront effacées, ' +
+        'le terrain sera régénéré, et chaque village sera replacé. Cette action est définitive.',
+    )
+    if (!sure) return
+    setResetting(true)
+    setError(null)
+    const res = await client.world.reset.$post()
+    setResetting(false)
+    if (!res.ok) {
+      setError('La nouvelle carte n’a pas pu être tirée.')
+      return
+    }
+    setSelected(null)
+    await Promise.all([refresh(), refreshMap(), refreshTerritory()])
+    // La carte des villages est une projection : elle rattrape les villages replacés en
+    // quelques secondes, et elle est relue le temps qu'elle le fasse.
+    for (const delay of [1_500, 4_000, 7_000]) setTimeout(refreshMap, delay)
+  }
+
   const title = (
     <div className="screen-head">
       <div>
         <span className="eyebrow">Conquête du royaume</span>
         <h1>
-          <Entity kind="war" /> Guerre
+          <Entity kind="war" /> Carte
         </h1>
       </div>
       <span className="row">
+        {isAdmin && (
+          <button
+            type="button"
+            className="danger"
+            disabled={resetting}
+            onClick={regenerate}
+            title="Réservé aux administrateurs"
+          >
+            <Icon name="map" /> {resetting ? 'Nouvelle carte…' : 'Nouvelle carte'}
+          </button>
+        )}
         <span className="badge">
           <Icon name="flag" /> {mine.length} case{mine.length > 1 ? 's' : ''} tenue
           {mine.length > 1 ? 's' : ''}
@@ -1369,12 +1423,12 @@ export function WarScreen({ userId }: { userId: string }) {
 
   /** Panneau d'une case : terrain, rendement, seigneur et expédition. */
   function tilePanel(tileId: string, at: Hex) {
-    const terrain = terrainOf(at)
-    const claimable = isClaimable(at)
+    const terrain = terrainOf(at, seed)
+    const claimable = isClaimable(at, seed)
     const origin = expeditionOrigin(settlements, at)
     const distance = Math.min(...settlements.map((place) => hexDistance(place.hex, at)))
     const inRange = origin !== null && !colonyHere
-    const yields = Object.entries(yieldOf(at))
+    const yields = Object.entries(yieldOf(at, seed))
     const isMine = owned?.ownerId === userId
     const travel = sent > 0 ? travelBetweenMs(sending, origin ?? home, at) : null
     const colonyCost = view?.nextColonyCost ?? null
@@ -1537,6 +1591,7 @@ export function WarScreen({ userId }: { userId: string }) {
           expeditions={view.expeditions}
           me={userId}
           now={now}
+          seed={seed}
           selected={selected}
           onSelect={choose}
         />
@@ -1622,7 +1677,7 @@ export function WarScreen({ userId }: { userId: string }) {
                   <span>
                     <Icon name="flag" />{' '}
                     <b>
-                      {at ? TERRAIN_LABELS[terrainOf(at)] : 'Case'} {expedition.tileId}
+                      {at ? TERRAIN_LABELS[terrainOf(at, seed)] : 'Case'} {expedition.tileId}
                     </b>{' '}
                     {UNITS.filter((u) => (expedition.units[u] ?? 0) > 0).map((u) => (
                       <span key={u} className="cost">
@@ -1689,7 +1744,7 @@ export function WarScreen({ userId }: { userId: string }) {
         <ul className="reports">
           <AnimatePresence initial={false}>
             {view.reports.map((report) => (
-              <Report key={`${report.raidId}-${report.role}`} report={report} />
+              <Report key={`${report.raidId}-${report.role}`} report={report} seed={seed} />
             ))}
           </AnimatePresence>
         </ul>
@@ -1699,9 +1754,9 @@ export function WarScreen({ userId }: { userId: string }) {
 }
 
 /** Titre du rapport d'une bataille de territoire. */
-function tileTitle(report: RaidReport, won: boolean) {
+function tileTitle(report: RaidReport, won: boolean, seed: number) {
   const at = report.tileId ? hexOf(report.tileId) : null
-  const tile = `${at ? TERRAIN_LABELS[terrainOf(at)] : 'Case'} ${report.tileId}`
+  const tile = `${at ? TERRAIN_LABELS[terrainOf(at, seed)] : 'Case'} ${report.tileId}`
   if (report.role === 'defense') {
     return won
       ? `${tile} : la garnison a tenu face à ${report.opponentName}`
@@ -1716,10 +1771,10 @@ function tileTitle(report: RaidReport, won: boolean) {
 }
 
 /** Rapport d'une bataille, à l'attaque ou en défense. */
-function Report({ report }: { report: RaidReport }) {
+function Report({ report, seed }: { report: RaidReport; seed: number }) {
   const won = report.outcome === 'victory'
   const title = report.tileId
-    ? tileTitle(report, won)
+    ? tileTitle(report, won, seed)
     : report.role === 'attack'
       ? `${won ? 'Victoire' : 'Défaite'} contre ${report.opponentName}`
       : `${won ? 'Attaque repoussée' : 'Village pillé'} par ${report.opponentName}`

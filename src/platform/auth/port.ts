@@ -15,4 +15,6 @@ export interface AuthPort {
 export interface AuthUser {
   id: string
   name: string
+  /** Vrai pour un administrateur, désigné en base (colonne is_admin de la table des comptes). */
+  isAdmin?: boolean
 }

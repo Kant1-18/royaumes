@@ -1,5 +1,9 @@
 import { FORGE_TOPICS, type ItemTransferRequest } from '@/modules/forge/contracts'
-import { type ExpeditionArrival, TERRITORY_TOPICS } from '@/modules/territory/contracts'
+import {
+  type ExpeditionArrival,
+  TERRITORY_TOPICS,
+  type WorldReset,
+} from '@/modules/territory/contracts'
 import { withOptimisticRetry } from '@/platform/event-store/retry'
 import type { NewMessage } from '@/platform/outbox/outbox'
 import {
@@ -23,8 +27,8 @@ import {
   type VillageEvent,
   type VillageView,
 } from '../domain/village'
-import { addUnits, NO_ARMY, travelBetweenMs } from '../domain/war'
-import { chooseHome, tileIdOf } from '../domain/world'
+import { addUnits, coordinatesOf, NO_ARMY, travelBetweenMs } from '../domain/war'
+import { chooseHome, type Hex, tileIdOf } from '../domain/world'
 import type { VillageRepository } from './village-repository'
 
 /** Résultat d'une commande : la vue mise à jour, ou l'erreur métier. */
@@ -282,6 +286,7 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
           playerName: state.name,
           tileId,
           units: event.data.units,
+          world: state.world,
           // Les troupes rentreront au lieu d'où elles sont parties : le village ou une colonie.
           returnTo: event.data.from ?? tileIdOf(homeOf(state, userId)),
         }
@@ -336,13 +341,46 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
    * existants. Un village déjà fondé est refusé par le domaine, sans changer de case.
    */
   async function foundVillage(userId: string, name: string): Promise<CommandResult> {
-    const home = chooseHome(await repo.homes(), userId) ?? undefined
-    return execute(userId, { type: 'FoundVillage', name, home })
+    const { world, seed } = await repo.world()
+    const home = chooseHome(await repo.homes(), userId, seed) ?? undefined
+    return execute(userId, { type: 'FoundVillage', name, home, world, seed })
+  }
+
+  /** Carte courante du royaume : son numéro et sa graine. */
+  async function currentWorld() {
+    const { world, seed } = await repo.world()
+    return { world, seed }
+  }
+
+  /**
+   * Tire une nouvelle carte, réservée aux administrateurs. Le Territoire en est averti par
+   * un message, enregistré avec la carte : il libère toutes les cases et dissout leurs
+   * garnisons. Chaque village est ensuite replacé sur la nouvelle carte, à l'écart des autres,
+   * sans ses colonies ni ses terres ; ses bâtiments, son stock et son armée sont conservés.
+   */
+  async function regenerateWorld(seed = 1 + Math.floor(Math.random() * 1_000_000)) {
+    const current = await repo.world()
+    const next = { world: current.world + 1, seed }
+    const announce: WorldReset = next
+    await repo.saveWorld(current.version, next, clock(), [
+      { topic: TERRITORY_TOPICS.reset, payload: announce },
+    ])
+    const occupied: Hex[] = []
+    const players = await repo.players()
+    for (const playerId of players) {
+      const home = chooseHome(occupied, playerId, next.seed) ?? coordinatesOf(playerId)
+      occupied.push(home)
+      const result = await execute(playerId, { type: 'RelocateVillage', ...next, home })
+      if (!result.ok) throw new Error(`Village ${playerId} non replacé : ${result.error.code}`)
+    }
+    return { ...next, villages: players.length }
   }
 
   return {
     execute,
     foundVillage,
+    currentWorld,
+    regenerateWorld,
     transfer,
     train,
     equip,

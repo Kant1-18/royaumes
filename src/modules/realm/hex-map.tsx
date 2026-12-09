@@ -110,10 +110,22 @@ function MapIcon({ name, x, y, size }: { name: string; x: number; y: number; siz
 }
 
 /** Toutes les cases de la carte, calculées une seule fois. */
-const HEXES = Array.from({ length: MAP_SIZE * MAP_SIZE }, (_, i) => {
-  const hex = { x: i % MAP_SIZE, y: Math.floor(i / MAP_SIZE) }
-  return { ...hex, id: tileIdOf(hex), terrain: terrainOf(hex), ...center(hex) }
-})
+type MapHex = Hex & { id: string; terrain: Terrain; cx: number; cy: number }
+
+const hexesBySeed = new Map<number, MapHex[]>()
+
+/** Toutes les cases d'une carte, avec leur terrain, calculées une fois par graine. */
+function hexesOf(seed: number): MapHex[] {
+  let hexes = hexesBySeed.get(seed)
+  if (!hexes) {
+    hexes = Array.from({ length: MAP_SIZE * MAP_SIZE }, (_, i) => {
+      const hex = { x: i % MAP_SIZE, y: Math.floor(i / MAP_SIZE) }
+      return { ...hex, id: tileIdOf(hex), terrain: terrainOf(hex, seed), ...center(hex) }
+    })
+    hexesBySeed.set(seed, hexes)
+  }
+  return hexes
+}
 function center(hex: Hex) {
   const c = hexCenter(hex)
   return { cx: c.x, cy: c.y }
@@ -128,10 +140,16 @@ const HEIGHT = 1.5 * (MAP_SIZE - 1) + 2
  * Relief de la carte : il ne change jamais, et n'est redessiné que lorsque les symboles
  * apparaissent ou disparaissent avec le zoom.
  */
-const TerrainLayer = memo(function TerrainLayer({ glyphs }: { glyphs: boolean }) {
+const TerrainLayer = memo(function TerrainLayer({
+  glyphs,
+  hexes,
+}: {
+  glyphs: boolean
+  hexes: MapHex[]
+}) {
   return (
     <g>
-      {HEXES.map((hex) => (
+      {hexes.map((hex) => (
         <use
           key={hex.id}
           href="#hex"
@@ -152,7 +170,7 @@ const TerrainLayer = memo(function TerrainLayer({ glyphs }: { glyphs: boolean })
               </symbol>
             ))}
           </defs>
-          {HEXES.map((hex) => (
+          {hexes.map((hex) => (
             <use
               key={hex.id}
               href={`#terrain-${hex.terrain}`}
@@ -174,10 +192,18 @@ const TerrainLayer = memo(function TerrainLayer({ glyphs }: { glyphs: boolean })
  * Portée des expéditions, depuis le village et ses colonies : les cases à portée sont éclaircies, et leur contour est tracé
  * d'un trait pointillé.
  */
-const RangeLayer = memo(function RangeLayer({ settlements }: { settlements: Settlement[] }) {
+const RangeLayer = memo(function RangeLayer({
+  settlements,
+  hexes,
+  seed,
+}: {
+  settlements: Settlement[]
+  hexes: MapHex[]
+  seed: number
+}) {
   const { inRange, contour } = useMemo(() => {
     const reaches = (hex: Hex) => expeditionOrigin(settlements, hex) !== null
-    const near = HEXES.filter(reaches)
+    const near = hexes.filter(reaches)
     const edges: string[] = []
     for (const hex of near) {
       for (let i = 0; i < 6; i++) {
@@ -192,8 +218,8 @@ const RangeLayer = memo(function RangeLayer({ settlements }: { settlements: Sett
         )
       }
     }
-    return { inRange: near.filter(isClaimable), contour: edges.join('') }
-  }, [settlements])
+    return { inRange: near.filter((hex) => isClaimable(hex, seed)), contour: edges.join('') }
+  }, [settlements, hexes, seed])
   return (
     <g pointerEvents="none">
       {inRange.map((hex) => (
@@ -235,6 +261,8 @@ export interface HexMapProps {
   expeditions: Expedition[]
   me: string
   now: number
+  /** Graine de la carte, dont découle le terrain de chaque case. */
+  seed: number
   selected: string | null
   onSelect: (tileId: string) => void
 }
@@ -253,12 +281,14 @@ export function HexMap({
   expeditions,
   me,
   now,
+  seed,
   selected,
   onSelect,
 }: HexMapProps) {
   // Le premier lieu est le village du joueur, à la case choisie à sa fondation.
   const home = settlements[0]?.hex ?? coordinatesOf(me)
   const homeCenter = hexCenter(home)
+  const hexes = useMemo(() => hexesOf(seed), [seed])
   const svg = useRef<SVGSVGElement>(null)
   // Fenêtre visible, en unités du dessin : elle s'ouvre centrée sur le village du joueur.
   const [view, setView] = useState(() =>
@@ -266,6 +296,15 @@ export function HexMap({
   )
   // Proportions réelles de la carte : plus haute que large sur un téléphone.
   const [ratio, setRatio] = useState(DEFAULT_RATIO)
+  // Le village change de case avec une nouvelle carte : la vue se recentre sur lui.
+  const homeKey = `${home.x}-${home.y}`
+  const shownHome = useRef(homeKey)
+  useEffect(() => {
+    if (shownHome.current === homeKey) return
+    shownHome.current = homeKey
+    const c = hexCenter(home)
+    setView((v) => clamp({ x: c.x - v.w / 2, y: c.y - (v.w * ratio) / 2, w: v.w }, ratio))
+  }, [homeKey, home, ratio])
   useEffect(() => {
     const node = svg.current
     if (!node) return
@@ -467,8 +506,8 @@ export function HexMap({
           <polygon id="hex" points={HEX_POINTS} />
         </defs>
         <rect x={-50} y={-50} width={WIDTH + 100} height={HEIGHT + 100} fill="#5b8fb3" />
-        <TerrainLayer glyphs={view.w < 46} />
-        <RangeLayer settlements={settlements} />
+        <TerrainLayer glyphs={view.w < 46} hexes={hexes} />
+        <RangeLayer settlements={settlements} hexes={hexes} seed={seed} />
 
         {/* Terres tenues, aux couleurs de la bannière de leur seigneur. */}
         <g pointerEvents="none">

@@ -10,6 +10,7 @@ const TYPES: TileEvent['type'][] = [
   'TileConquered',
   'AssaultRepelled',
   'GarrisonRecalled',
+  'TileCleared',
 ]
 
 /** Projection du territoire : une ligne par case tenue, avec son propriétaire et sa garnison. */
@@ -67,6 +68,7 @@ export const territoryProjection: Projection = {
         return
       }
       case 'GarrisonRecalled':
+      case 'TileCleared':
         await tx.delete(tiles).where(eq(tiles.tileId, tileId))
         return
     }

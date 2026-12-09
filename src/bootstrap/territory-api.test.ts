@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import type { WorldMap } from '@/modules/map/contracts'
-import type { VillageView } from '@/modules/realm/contracts'
+import {
+  type Hex,
+  hexDistance,
+  isClaimable,
+  type VillageView,
+  yieldOf,
+} from '@/modules/realm/contracts'
 import type { TerritoryMap } from '@/modules/territory/contracts'
 import { createTestApi } from './testing'
 
@@ -144,5 +150,87 @@ describe('API du territoire', () => {
       units: { soldier: 1 },
     })
     expect(res.status).toBe(422)
+  })
+})
+
+describe('Nouvelle carte', () => {
+  it('est réservée aux administrateurs (403)', async () => {
+    const api = await createTestApi()
+    const res = await api.post('/api/realm/world/reset', {})
+    expect(res.status).toBe(403)
+    expect(((await (await api.get('/api/realm/world')).json()) as { world: number }).world).toBe(0)
+  })
+
+  it('efface terres et garnisons, régénère le terrain et replace les villages', async () => {
+    const api = await createTestApi()
+    await arm(api, 'alice', 'Valombre', 3)
+    await arm(api, NINA, 'Brumeval', 8)
+    api.advance(5)
+
+    // Alice tient une case, gardée par ses trois soldats.
+    await api.post('/api/realm/village/expeditions', { tileId: TILE, units: { soldier: 3 } })
+    api.advance(10)
+    expect((await mapOf(api)).tiles).toHaveLength(1)
+    const before = await villageOf(api)
+
+    const res = await api.post('/api/realm/world/reset', {}, 'admin')
+    expect(res.status).toBe(200)
+    const reset = (await res.json()) as { world: number; seed: number; villages: number }
+    expect(reset).toMatchObject({ world: 1, villages: 2 })
+    expect(reset.seed).not.toBe(0)
+    expect(((await (await api.get('/api/realm/world')).json()) as { world: number }).world).toBe(1)
+
+    // Les cases sont libérées, et la garnison d'Alice est dissoute.
+    expect((await mapOf(api)).tiles).toEqual([])
+    const alice = await villageOf(api)
+    expect(alice).toMatchObject({ world: 1, seed: reset.seed, tiles: [], colonies: [] })
+    expect(alice.army.soldier).toBe(0)
+    expect(alice.home).not.toEqual(before.home)
+    expect(alice.ratesPerMinute.wood).toBeLessThan(before.ratesPerMinute.wood)
+
+    // L'armée restée au village de Nina est intacte.
+    expect((await villageOf(api, NINA)).army.soldier).toBe(8)
+
+    // La carte présente les villages à leur nouvelle case, loin l'un de l'autre.
+    const world = (await (await api.get('/api/map')).json()) as WorldMap
+    const nina = await villageOf(api, NINA)
+    expect(world.villages.find((v) => v.playerId === 'alice')).toMatchObject(alice.home ?? {})
+    expect(world.villages.find((v) => v.playerId === NINA)).toMatchObject(nina.home ?? {})
+    expect(hexDistance(alice.home as Hex, nina.home as Hex)).toBeGreaterThanOrEqual(8)
+
+    // Une expédition sur la nouvelle carte s'établit sur une case productive de ce terrain.
+    const home = alice.home as Hex
+    let target: Hex | null = null
+    for (let y = home.y - 3; y <= home.y + 3 && !target; y++) {
+      for (let x = home.x - 3; x <= home.x + 3 && !target; x++) {
+        const hex = { x, y }
+        const d = hexDistance(home, hex)
+        if (d > 0 && d <= 3 && isClaimable(hex, reset.seed)) target = hex
+      }
+    }
+    expect(target).not.toBeNull()
+    const tileId = `${target?.x}-${target?.y}`
+    await api.post('/api/realm/village/upgrade', { building: 'barracks' })
+    api.advance(30)
+    await api.post('/api/realm/village/train', { unit: 'soldier', count: 1 })
+    api.advance(10)
+    expect(
+      (await api.post('/api/realm/village/expeditions', { tileId, units: { soldier: 1 } })).status,
+    ).toBe(201)
+    api.advance(10)
+    expect((await mapOf(api)).tiles).toMatchObject([{ tileId, ownerId: 'alice' }])
+    expect((await villageOf(api)).tiles).toMatchObject([
+      { tileId, yield: yieldOf(target as Hex, reset.seed) },
+    ])
+  })
+
+  it('fonde les nouveaux villages sur la nouvelle carte', async () => {
+    const api = await createTestApi()
+    await api.post('/api/realm/village', { name: 'Valombre' })
+    const { seed } = (await (await api.post('/api/realm/world/reset', {}, 'admin')).json()) as {
+      seed: number
+    }
+    await api.post('/api/realm/village', { name: 'Brumeval' }, 'bob')
+    expect(await villageOf(api, 'bob')).toMatchObject({ world: 1, seed })
   })
 })

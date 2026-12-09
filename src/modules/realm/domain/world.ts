@@ -100,15 +100,22 @@ function noise(x: number, y: number, scale: number, seed: number) {
   return top * (1 - sy) + bottom * sy
 }
 
+/**
+ * Graine de la carte : la carte d'origine a la graine 0. Une nouvelle carte, tirée par un
+ * administrateur, en reçoit une autre ; le terrain de chaque case en découle.
+ */
+export type MapSeed = number
+
 /** Terrain d'une case : relief et humidité donnent le paysage, le hasard ses gisements. */
-export function terrainOf({ x, y }: Hex): Terrain {
+export function terrainOf({ x, y }: Hex, seed: MapSeed = 0): Terrain {
   // La demi-case de décalage des lignes impaires garde au bruit sa régularité.
   const px = x + (y & 1) / 2
-  const elevation = noise(px, y, 7, 11) * 0.7 + noise(px, y, 3, 12) * 0.3
-  const moisture = noise(px, y, 6, 21)
+  const s = seed * 101
+  const elevation = noise(px, y, 7, 11 + s) * 0.7 + noise(px, y, 3, 12 + s) * 0.3
+  const moisture = noise(px, y, 6, 21 + s)
   if (elevation < 0.24) return 'water'
   if (elevation > 0.7) return 'mountain'
-  const luck = hash(x, y, 31)
+  const luck = hash(x, y, 31 + s)
   if (luck < 0.012) return 'ruins'
   if (elevation > 0.6) return luck < 0.1 ? 'goldvein' : luck < 0.22 ? 'ironvein' : 'hills'
   if (moisture > 0.58) return 'forest'
@@ -117,11 +124,11 @@ export function terrainOf({ x, y }: Hex): Terrain {
 }
 
 /** Production d'une case ; objet vide pour une case qui ne produit rien. */
-export const yieldOf = (hex: Hex) => TERRAIN_YIELD[terrainOf(hex)]
+export const yieldOf = (hex: Hex, seed: MapSeed = 0) => TERRAIN_YIELD[terrainOf(hex, seed)]
 
 /** Vrai si la case peut être occupée : elle produit, et les armées peuvent l'atteindre. */
-export const isClaimable = (hex: Hex) =>
-  Object.keys(yieldOf(hex)).length > 0 && !IMPASSABLE.includes(terrainOf(hex))
+export const isClaimable = (hex: Hex, seed: MapSeed = 0) =>
+  Object.keys(yieldOf(hex, seed)).length > 0 && !IMPASSABLE.includes(terrainOf(hex, seed))
 
 /** Lieu d'où partent les expéditions : le village principal ou une colonie, et sa portée. */
 export interface Settlement {
@@ -179,7 +186,7 @@ function around(center: Hex, radius: number): Hex[] {
  * Vrai si la case est un bon emplacement de village : sur la terre ferme, loin du bord,
  * accessible par tous ses voisins, et entourée d'assez de cases à conquérir.
  */
-export function isGoodSite(hex: Hex): boolean {
+export function isGoodSite(hex: Hex, seed: MapSeed = 0): boolean {
   if (
     hex.x < SITE_MARGIN ||
     hex.y < SITE_MARGIN ||
@@ -188,22 +195,25 @@ export function isGoodSite(hex: Hex): boolean {
   ) {
     return false
   }
-  if (!SETTLEABLE.includes(terrainOf(hex))) return false
-  if (around(hex, 1).some((n) => IMPASSABLE.includes(terrainOf(n)))) return false
-  return around(hex, SURROUNDINGS_RADIUS).filter(isClaimable).length >= MIN_CLAIMABLE_AROUND
+  if (!SETTLEABLE.includes(terrainOf(hex, seed))) return false
+  if (around(hex, 1).some((n) => IMPASSABLE.includes(terrainOf(n, seed)))) return false
+  const claimable = around(hex, SURROUNDINGS_RADIUS).filter((n) => isClaimable(n, seed))
+  return claimable.length >= MIN_CLAIMABLE_AROUND
 }
 
-let sites: Hex[] | null = null
+const sites = new Map<MapSeed, Hex[]>()
 
-/** Bons emplacements de la carte, calculés une fois : la carte ne change jamais. */
-export function villageSites(): Hex[] {
-  if (!sites) {
-    sites = []
+/** Bons emplacements d'une carte, calculés une fois par graine : une carte ne change jamais. */
+export function villageSites(seed: MapSeed = 0): Hex[] {
+  let found = sites.get(seed)
+  if (!found) {
+    found = []
     for (let y = 0; y < MAP_SIZE; y++) {
-      for (let x = 0; x < MAP_SIZE; x++) if (isGoodSite({ x, y })) sites.push({ x, y })
+      for (let x = 0; x < MAP_SIZE; x++) if (isGoodSite({ x, y }, seed)) found.push({ x, y })
     }
+    sites.set(seed, found)
   }
-  return sites
+  return found
 }
 
 /** Empreinte d'une chaîne (FNV-1a sur 32 bits). */
@@ -222,8 +232,12 @@ function fingerprint(text: string) {
  * Deux fondations simultanées partent ainsi le plus souvent vers des cases différentes.
  * Null si la carte n'a plus aucun emplacement libre.
  */
-export function chooseHome(occupied: readonly Hex[], seed: string): Hex | null {
-  const all = villageSites()
+export function chooseHome(
+  occupied: readonly Hex[],
+  seed: string,
+  mapSeed: MapSeed = 0,
+): Hex | null {
+  const all = villageSites(mapSeed)
   for (const spacing of VILLAGE_SPACINGS) {
     const free = all.filter((site) => occupied.every((o) => hexDistance(o, site) >= spacing))
     if (free.length > 0) return free[fingerprint(seed) % free.length] ?? null

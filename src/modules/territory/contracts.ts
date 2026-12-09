@@ -24,7 +24,16 @@ export const TERRITORY_CHANNEL = 'territory'
 export const TERRITORY_TOPICS = {
   /** Arrivée d'une expédition sur une case : occupation, renfort ou assaut. */
   arrive: 'territory.arrive',
+  /** Nouvelle carte : toutes les cases sont libérées, et leurs garnisons dissoutes. */
+  reset: 'territory.reset',
 } as const
+
+/** Contenu du message de nouvelle carte, envoyé par le Village : son numéro et sa graine. */
+export const WorldReset = z.object({
+  world: z.number().int().positive(),
+  seed: z.number().int(),
+})
+export type WorldReset = z.infer<typeof WorldReset>
 
 /** Contenu du message d'arrivée d'une expédition, envoyé par le Village. */
 export const ExpeditionArrival = z.object({
@@ -33,6 +42,8 @@ export const ExpeditionArrival = z.object({
   playerName: z.string(),
   tileId: z.string().regex(/^\d{1,3}-\d{1,3}$/),
   units: ArmyInput,
+  /** Carte sur laquelle l'expédition est partie : à l'arrivée sur une autre carte, elle s'efface. */
+  world: z.number().int().nonnegative().optional(),
   /** Case où les troupes rentrent : le village ou la colonie d'où elles sont parties. */
   returnTo: z
     .string()

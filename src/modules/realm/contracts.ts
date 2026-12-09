@@ -302,6 +302,8 @@ export const TileUpdateRequest = z.object({
   seq: z.number().int().positive(),
   held: z.boolean(),
   yield: Loot,
+  /** Carte de l'annonce : le village ignore une annonce d'une carte précédente. */
+  world: z.number().int().nonnegative().optional(),
 })
 export type TileUpdateRequest = z.infer<typeof TileUpdateRequest>
 

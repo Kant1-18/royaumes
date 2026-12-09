@@ -99,6 +99,11 @@ export type TileEvent =
       }
     }
   | {
+      /** Nouvelle carte : la case est libérée, et sa garnison dissoute. */
+      type: 'TileCleared'
+      data: { world: number; seq: number; at: number }
+    }
+  | {
       type: 'GarrisonRecalled'
       data: {
         returnId: string
@@ -127,6 +132,7 @@ export type TileCommand =
       blocked: boolean
     }
   | { type: 'Recall'; playerId: string; returnId: string }
+  | { type: 'Clear'; world: number }
 
 export type TileError = { code: 'NOT_OWNER' }
 
@@ -183,6 +189,8 @@ export function evolve(state: TileState, event: TileEvent): TileState {
       }
     case 'ExpeditionBlocked':
       return { ...state, handled: { ...state.handled, [event.data.expeditionId]: true } }
+    case 'TileCleared':
+      return { ...state, owner: null, garrison: {}, seq: event.data.seq }
     case 'GarrisonRecalled':
       return {
         owner: null,
@@ -205,6 +213,16 @@ export function decide(
   now: number,
   rules: Rules,
 ): Decision {
+  // Une case libre n'a rien à libérer.
+  if (command.type === 'Clear') {
+    if (!state.owner) return { ok: true, events: [] }
+    return {
+      ok: true,
+      events: [
+        { type: 'TileCleared', data: { world: command.world, seq: state.seq + 1, at: now } },
+      ],
+    }
+  }
   // Une expédition ou un rappel déjà traité ne produit rien.
   const id = command.type === 'Arrive' ? command.expeditionId : command.returnId
   if (id in state.handled) return { ok: true, events: [] }

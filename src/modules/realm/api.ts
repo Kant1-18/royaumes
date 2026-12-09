@@ -51,6 +51,22 @@ export function createRealmApi(service: VillageService, dispatch?: () => Promise
         return c.json({ view: await service.getView(c.var.userId) })
       })
 
+      // Carte courante du royaume : son numéro et sa graine, dont découle le terrain.
+      .get('/world', async (c) => c.json(await service.currentWorld()))
+
+      // Nouvelle carte : réservée aux administrateurs.
+      .post('/world/reset', async (c) => {
+        if (!c.var.isAdmin) {
+          return c.json(
+            { error: { code: 'FORBIDDEN', message: 'Réservé aux administrateurs' } },
+            403,
+          )
+        }
+        const result = await service.regenerateWorld()
+        await dispatch?.()
+        return c.json(result)
+      })
+
       .post('/village', validateJson(FoundVillageInput), async (c) => {
         const result = await service.foundVillage(c.var.userId, c.req.valid('json').name)
         return result.ok

@@ -127,6 +127,13 @@
       "when": 1796804597395,
       "tag": "0017_emplacement_villages",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796806709012,
+      "tag": "0018_administrateur",
+      "breakpoints": true
     }
   ]
 }

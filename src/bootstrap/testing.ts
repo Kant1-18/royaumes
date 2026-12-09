@@ -7,12 +7,13 @@ import { createApi } from './create-api'
 /**
  * Adaptateur d'authentification réservé aux tests : le joueur est identifié par
  * l'en-tête x-test-user, sans compte ni cookie. Il n'est jamais utilisé par server.ts.
+ * Un joueur dont l'identifiant commence par « admin » est administrateur.
  */
 export const testAuth: AuthPort = {
   handler: async () => new Response(null, { status: 404 }),
   getUser: async (headers) => {
     const id = headers.get('x-test-user')
-    return id ? { id, name: id } : null
+    return id ? { id, name: id, isAdmin: id.startsWith('admin') } : null
   },
 }
 
