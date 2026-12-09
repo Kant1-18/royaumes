@@ -1,3 +1,27 @@
+import {
+  Anvil,
+  Axe,
+  Bird,
+  BrickWall,
+  Castle,
+  Cat,
+  ChessKnight,
+  Crown,
+  Flame,
+  FlameKindling,
+  Gem,
+  type LucideIcon,
+  Moon,
+  Mountain,
+  Pickaxe,
+  Shield,
+  Sun,
+  Sword,
+  Tent,
+  TreeDeciduous,
+  TreePine,
+  Wheat,
+} from 'lucide-react'
 import type { ReactElement } from 'react'
 
 /**
@@ -410,26 +434,63 @@ const ICONS = {
   ),
 } satisfies Record<string, ReactElement>
 
-/** Nom d'une icône du jeu. */
-export type IconName = keyof typeof ICONS
+/**
+ * Icônes de la bibliothèque Lucide (celle de shadcn/ui), d'un dessin plus net et mieux
+ * équilibré : elles servent aux blasons, aux objets forgés et aux bâtiments. Leur nom porte
+ * le préfixe « lu- ».
+ */
+const LUCIDE = {
+  'lu-castle': Castle,
+  'lu-crown': Crown,
+  'lu-bird': Bird,
+  'lu-flame': Flame,
+  'lu-knight': ChessKnight,
+  'lu-tree': TreeDeciduous,
+  'lu-sun': Sun,
+  'lu-moon': Moon,
+  'lu-cat': Cat,
+  'lu-axe': Axe,
+  'lu-pickaxe': Pickaxe,
+  'lu-shield': Shield,
+  'lu-sword': Sword,
+  'lu-pine': TreePine,
+  'lu-mountain': Mountain,
+  'lu-gem': Gem,
+  'lu-anvil': Anvil,
+  'lu-wheat': Wheat,
+  'lu-furnace': FlameKindling,
+  'lu-tent': Tent,
+  'lu-wall': BrickWall,
+} satisfies Record<string, LucideIcon>
+
+/** Nom d'une icône du jeu : dessinée pour le jeu, ou tirée de Lucide. */
+export type IconName = keyof typeof ICONS | keyof typeof LUCIDE
 
 /** Vrai si le nom désigne une icône du jeu. */
-export const isIconName = (name: string): name is IconName => name in ICONS
+export const isIconName = (name: string): name is IconName => name in ICONS || name in LUCIDE
+
+/** Épaisseur du trait commune aux deux jeux d'icônes. */
+const STROKE = 1.8
 
 /**
  * Tracés d'une icône, dans une grille de 24 × 24, à placer dans un dessin SVG existant.
  * Un nom inconnu donne un losange neutre.
  */
 export function IconPaths({ name }: { name: string }) {
+  // Une icône Lucide est un élément <svg> complet : imbriqué, il occupe la même grille.
+  if (name in LUCIDE) {
+    const Lucide = LUCIDE[name as keyof typeof LUCIDE]
+    return <Lucide width={24} height={24} strokeWidth={STROKE} absoluteStrokeWidth={false} />
+  }
   return (
     <g
       fill="none"
       stroke="currentColor"
-      strokeWidth={1.7}
+      strokeWidth={STROKE}
       strokeLinecap="round"
       strokeLinejoin="round"
     >
-      {isIconName(name) ? ICONS[name] : <path d="M12 4l8 8-8 8-8-8z" />}
+      {name in ICONS ? ICONS[name as keyof typeof ICONS] : <path d="M12 4l8 8-8 8-8-8z" />}
     </g>
   )
 }

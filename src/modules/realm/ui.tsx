@@ -583,10 +583,10 @@ const COLOR_LABELS: Record<keyof typeof BANNER_COLORS | keyof typeof ROOF_COLORS
 
 const EMBLEM_LABELS: Record<keyof typeof EMBLEMS, string> = {
   castle: 'château',
-  lion: 'lion',
-  eagle: 'aigle',
-  dragon: 'dragon',
-  wolf: 'loup',
+  lion: 'couronne',
+  eagle: 'oiseau',
+  dragon: 'flamme',
+  wolf: 'cavalier',
   tree: 'arbre',
   sun: 'soleil',
   moon: 'lune',
@@ -687,6 +687,7 @@ function StylePanel({
                 key={emblem}
                 type="button"
                 className="swatch emblem"
+                style={{ '--banner': BANNER_COLORS[style.banner] } as CSSProperties}
                 aria-label={`Emblème ${EMBLEM_LABELS[emblem]}`}
                 title={EMBLEM_LABELS[emblem]}
                 aria-pressed={style.emblem === emblem}

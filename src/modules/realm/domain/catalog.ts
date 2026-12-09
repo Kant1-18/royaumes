@@ -283,18 +283,20 @@ export type RoofColor = keyof typeof ROOF_COLORS
 
 /**
  * Blasons, affichés sur la bannière du village et sur la carte : chacun nomme l'icône du jeu
- * qui le dessine (src/ui/icons.tsx).
+ * qui le dessine (src/ui/icons.tsx). Les clés restent celles des premiers blasons, déjà
+ * enregistrées par les joueurs : « lion » est devenu la couronne, « wolf » le cavalier,
+ * « dragon » la flamme et « eagle » l'oiseau.
  */
 export const EMBLEMS = {
-  castle: 'castle',
-  lion: 'lion',
-  eagle: 'eagle',
-  dragon: 'dragon',
-  wolf: 'wolf',
-  tree: 'oak',
-  sun: 'sun',
-  moon: 'moon',
-  cat: 'cat',
+  castle: 'lu-castle',
+  lion: 'lu-crown',
+  eagle: 'lu-bird',
+  dragon: 'lu-flame',
+  wolf: 'lu-knight',
+  tree: 'lu-tree',
+  sun: 'lu-sun',
+  moon: 'lu-moon',
+  cat: 'lu-cat',
 } as const
 export type Emblem = keyof typeof EMBLEMS
 

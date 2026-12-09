@@ -797,3 +797,16 @@ details.fold[open] > summary::after { transform: rotate(-135deg); }
   .building footer { grid-template-columns: 1fr; }
   .building footer > button { grid-column: 1; grid-row: 3; }
 }
+
+/* Emblèmes : dessinés en blanc sur la couleur de la bannière choisie, comme sur la carte. */
+.swatch.emblem {
+  display: grid; place-items: center; width: 42px; height: 46px; font-size: 1.35rem;
+  color: #fff; background: var(--banner, var(--accent));
+  border-radius: 10px 10px 50% 50%;
+  box-shadow: inset 0 -3px 0 rgb(0 0 0 / 0.22);
+  filter: saturate(0.75) brightness(0.85);
+}
+.swatch.emblem .icon-svg { filter: drop-shadow(0 1px 1px rgb(0 0 0 / 0.45)); }
+.swatch.emblem:hover, .swatch.emblem[aria-pressed='true'] { filter: none; }
+.crest .icon-svg { filter: drop-shadow(0 1px 1px rgb(0 0 0 / 0.4)); }
+@media (max-width: 600px) { .swatch.emblem { width: 38px; height: 42px; font-size: 1.2rem; } }
