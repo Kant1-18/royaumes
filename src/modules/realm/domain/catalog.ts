@@ -281,17 +281,20 @@ export const ROOF_COLORS = {
 } as const
 export type RoofColor = keyof typeof ROOF_COLORS
 
-/** Blasons, affichés sur la bannière du donjon et sur la carte. */
+/**
+ * Blasons, affichés sur la bannière du village et sur la carte : chacun nomme l'icône du jeu
+ * qui le dessine (src/ui/icons.tsx).
+ */
 export const EMBLEMS = {
-  castle: '🏰',
-  lion: '🦁',
-  eagle: '🦅',
-  dragon: '🐉',
-  wolf: '🐺',
-  tree: '🌳',
-  sun: '☀️',
-  moon: '🌙',
-  cat: '🐱',
+  castle: 'castle',
+  lion: 'lion',
+  eagle: 'eagle',
+  dragon: 'dragon',
+  wolf: 'wolf',
+  tree: 'oak',
+  sun: 'sun',
+  moon: 'moon',
+  cat: 'cat',
 } as const
 export type Emblem = keyof typeof EMBLEMS
 

@@ -6,8 +6,11 @@ import { createTestApi } from './testing'
 
 type TestApi = Awaited<ReturnType<typeof createTestApi>>
 
-// Case de forêt à portée des villages d'Alice et de Nina.
-const TILE = '32-14'
+// Les villages sont placés à l'écart les uns des autres. Le joueur rival a un identifiant
+// choisi pour que son village s'élève assez près de celui d'Alice : la forêt TILE est à portée
+// des deux villages.
+const NINA = 'rival241'
+const TILE = '35-7'
 
 async function villageOf(api: TestApi, player = 'alice'): Promise<VillageView> {
   return ((await (await api.get('/api/realm/village', player)).json()) as { view: VillageView })
@@ -42,7 +45,7 @@ describe('API du territoire', () => {
   it('occupe une case, puis la perd au profit d’une armée plus forte', async () => {
     const api = await createTestApi()
     await arm(api, 'alice', 'Valombre', 3)
-    await arm(api, 'nina', 'Brumeval', 8)
+    await arm(api, NINA, 'Brumeval', 8)
     api.advance(5)
 
     const woodBefore = (await villageOf(api)).ratesPerMinute.wood
@@ -70,18 +73,18 @@ describe('API du territoire', () => {
         await api.post(
           '/api/realm/village/expeditions',
           { tileId: TILE, units: { soldier: 8 } },
-          'nina',
+          NINA,
         )
       ).status,
     ).toBe(201)
     api.advance(10)
-    expect((await mapOf(api)).tiles).toMatchObject([{ tileId: TILE, ownerId: 'nina' }])
+    expect((await mapOf(api)).tiles).toMatchObject([{ tileId: TILE, ownerId: NINA }])
 
     const after = await villageOf(api)
     expect(after.ratesPerMinute.wood).toBe(woodBefore)
     expect(after.tiles).toEqual([])
     expect(after.reports[0]).toMatchObject({ tileId: TILE, role: 'defense', outcome: 'defeat' })
-    const nina = await villageOf(api, 'nina')
+    const nina = await villageOf(api, NINA)
     expect(nina.reports[0]).toMatchObject({ tileId: TILE, role: 'attack', outcome: 'victory' })
   })
 
@@ -93,7 +96,7 @@ describe('API du territoire', () => {
     api.advance(10)
     expect((await villageOf(api)).army.soldier).toBe(0)
 
-    expect((await api.post(`/api/territory/tiles/${TILE}/recall`, {}, 'nina')).status).toBe(403)
+    expect((await api.post(`/api/territory/tiles/${TILE}/recall`, {}, NINA)).status).toBe(403)
     expect((await api.post(`/api/territory/tiles/${TILE}/recall`, {})).status).toBe(200)
     expect((await mapOf(api)).tiles).toEqual([])
 
@@ -106,7 +109,7 @@ describe('API du territoire', () => {
   it('fonde une colonie sur une case tenue, que plus aucune expédition ne peut prendre', async () => {
     const api = await createTestApi()
     await arm(api, 'alice', 'Valombre', 3)
-    await arm(api, 'nina', 'Brumeval', 8)
+    await arm(api, NINA, 'Brumeval', 8)
     expect((await api.post('/api/realm/village/upgrade', { building: 'mine' })).status).toBe(200)
 
     // Une colonie ne se fonde que sur une case tenue.
@@ -126,14 +129,10 @@ describe('API du territoire', () => {
     expect(map.colonies).toMatchObject([{ tileId: TILE, playerId: 'alice', name: 'Bourg' }])
 
     // L'armée de Nina, plus nombreuse, est arrêtée par la colonie.
-    await api.post(
-      '/api/realm/village/expeditions',
-      { tileId: TILE, units: { soldier: 8 } },
-      'nina',
-    )
+    await api.post('/api/realm/village/expeditions', { tileId: TILE, units: { soldier: 8 } }, NINA)
     api.advance(10)
     expect((await mapOf(api)).tiles).toMatchObject([{ tileId: TILE, ownerId: 'alice' }])
-    const nina = await villageOf(api, 'nina')
+    const nina = await villageOf(api, NINA)
     expect(nina.reports[0]).toMatchObject({ tileId: TILE, outcome: 'defeat' })
   })
 

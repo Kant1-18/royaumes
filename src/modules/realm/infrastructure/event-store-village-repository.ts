@@ -1,7 +1,9 @@
 import type { EventStore, NewEvent } from '@/platform/event-store/event-store'
 import type { VillageRepository } from '../application/village-repository'
-import { villageChannel } from '../contracts'
+import { VILLAGE_CHANNEL_PREFIX, villageChannel } from '../contracts'
 import { replay, type VillageEvent } from '../domain/village'
+import { coordinatesOf } from '../domain/war'
+import type { Hex } from '../domain/world'
 
 /** Nom du flux qui contient les événements du village d'un joueur : celui de son canal. */
 const villageStream = villageChannel
@@ -28,6 +30,19 @@ export function createEventStoreVillageRepository(store: EventStore): VillageRep
         expectedVersion,
         events as unknown as NewEvent[],
         messages,
+      )
+    },
+
+    // Un village fondé avant l'enregistrement de sa case occupe celle de son identifiant.
+    async homes() {
+      const founded = await store.readAll({
+        streamPrefix: VILLAGE_CHANNEL_PREFIX,
+        types: ['VillageFounded'],
+      })
+      return founded.map(
+        (e) =>
+          (e.data as { home?: Hex }).home ??
+          coordinatesOf(e.stream.slice(VILLAGE_CHANNEL_PREFIX.length)),
       )
     },
   }

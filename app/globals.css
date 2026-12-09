@@ -615,3 +615,18 @@ button.attack:hover:not(:disabled) { box-shadow: 0 10px 26px -8px rgb(239 122 84
 .found-colony h3 { margin: 0 0 4px; font-size: 1rem; }
 .found-colony .row { margin-top: 8px; flex-wrap: nowrap; }
 .found-colony input { flex: 1; min-width: 0; }
+
+/* Icônes du jeu (src/ui/icons.tsx) : dessinées en SVG, elles suivent la taille et la couleur
+   du texte, à l'identique sur tous les appareils. */
+.icon-svg { display: inline-block; flex-shrink: 0; vertical-align: -0.2em; overflow: visible; }
+.resource .icon { color: var(--tone); }
+.entity[data-kind='wood'] .icon-svg { color: var(--wood); }
+.entity[data-kind='stone'] .icon-svg { color: var(--stone); }
+.entity[data-kind='gold'] .icon-svg { color: var(--gold); }
+.entity[data-kind='food'] .icon-svg { color: var(--food); }
+.entity[data-kind='iron'] .icon-svg { color: var(--iron); }
+.building .b-icon, .unit .b-icon, .colony-buildings .b-icon { color: var(--accent); }
+.achievement-glyph { color: #f2c14e; }
+.crest { color: #fff; }
+.report[data-won='true'] .report-icon { color: #6fcf8a; }
+.report[data-won='false'] .report-icon { color: #e06a5f; }

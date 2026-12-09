@@ -15,6 +15,12 @@ export const villages = map.table('villages', {
   /** Couleur de la bannière et blason du village, choisis par le joueur. */
   banner: text('banner').notNull().default('gold'),
   emblem: text('emblem').notNull().default('castle'),
+  /**
+   * Case du village, choisie à sa fondation. Nulle pour un village plus ancien, dont la case
+   * se déduit de l'identifiant du joueur.
+   */
+  x: integer('x'),
+  y: integer('y'),
 })
 
 /** Colonies fondées, tenues à jour par la projection de la carte : une par case. */

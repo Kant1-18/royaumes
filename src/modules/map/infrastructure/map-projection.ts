@@ -9,6 +9,7 @@ import { colonies, villages } from './schema'
  */
 interface VillageFoundedData {
   name: string
+  home?: { x: number; y: number }
 }
 interface ColonyFoundedData {
   tileId: string
@@ -24,7 +25,7 @@ interface VillageCustomizedData {
  */
 export const mapProjection: Projection = {
   name: 'map',
-  version: 3,
+  version: 4,
   eventTypes: ['VillageFounded', 'BuildingUpgraded', 'VillageCustomized', 'ColonyFounded'],
 
   async apply(event, tx) {
@@ -32,11 +33,12 @@ export const mapProjection: Projection = {
     switch (event.type) {
       case 'VillageFounded': {
         // Les niveaux de départ (scierie et carrière au niveau 1) comptent pour deux.
-        const { name } = event.data as unknown as VillageFoundedData
+        const { name, home } = event.data as unknown as VillageFoundedData
+        const at = { x: home?.x ?? null, y: home?.y ?? null }
         await tx
           .insert(villages)
-          .values({ playerId, name, levels: 2 })
-          .onConflictDoUpdate({ target: villages.playerId, set: { name } })
+          .values({ playerId, name, levels: 2, ...at })
+          .onConflictDoUpdate({ target: villages.playerId, set: { name, ...at } })
         return
       }
       case 'VillageCustomized': {

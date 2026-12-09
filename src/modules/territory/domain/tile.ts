@@ -20,6 +20,8 @@ export interface Rules {
 export interface Owner {
   id: string
   name: string
+  /** Case où rentre la garnison rappelée : le village ou la colonie d'où elle est partie. */
+  home?: string
 }
 
 export interface TileState {
@@ -48,6 +50,8 @@ export type TileEvent =
         playerId: string
         playerName: string
         units: Units
+        /** Case d'où vient l'expédition, où rentrera la garnison. */
+        returnTo?: string
         /** Vrai si la case était libre ; faux pour le renfort d'une garnison. */
         claimed: boolean
         seq: number
@@ -66,6 +70,7 @@ export type TileEvent =
         defenderLosses: Units
         /** Survivants de l'assaut, qui forment la nouvelle garnison. */
         garrison: Units
+        returnTo?: string
         seq: number
         at: number
       }
@@ -85,11 +90,24 @@ export type TileEvent =
     }
   | {
       type: 'ExpeditionBlocked'
-      data: { expeditionId: string; playerId: string; units: Units; at: number }
+      data: {
+        expeditionId: string
+        playerId: string
+        units: Units
+        returnTo?: string
+        at: number
+      }
     }
   | {
       type: 'GarrisonRecalled'
-      data: { returnId: string; playerId: string; units: Units; seq: number; at: number }
+      data: {
+        returnId: string
+        playerId: string
+        units: Units
+        returnTo?: string
+        seq: number
+        at: number
+      }
     }
 
 // ---------------------------------------------------------------------------
@@ -103,6 +121,8 @@ export type TileCommand =
       playerId: string
       playerName: string
       units: Units
+      /** Case où les troupes rentreront ; à défaut, le village du joueur. */
+      returnTo?: string
       /** Vrai si un village occupe la case : l'expédition ne peut pas s'y établir. */
       blocked: boolean
     }
@@ -134,8 +154,9 @@ export function evolve(state: TileState, event: TileEvent): TileState {
   switch (event.type) {
     case 'TileOccupied': {
       const { data } = event
+      const home = data.returnTo ?? state.owner?.home
       return {
-        owner: { id: data.playerId, name: data.playerName },
+        owner: { id: data.playerId, name: data.playerName, ...(home ? { home } : {}) },
         garrison: addUnits(state.garrison, data.units),
         seq: data.seq,
         handled: { ...state.handled, [data.expeditionId]: true },
@@ -144,7 +165,11 @@ export function evolve(state: TileState, event: TileEvent): TileState {
     case 'TileConquered': {
       const { data } = event
       return {
-        owner: { id: data.playerId, name: data.playerName },
+        owner: {
+          id: data.playerId,
+          name: data.playerName,
+          ...(data.returnTo ? { home: data.returnTo } : {}),
+        },
         garrison: data.garrison,
         seq: data.seq,
         handled: { ...state.handled, [data.expeditionId]: true },
@@ -187,11 +212,17 @@ export function decide(
   switch (command.type) {
     case 'Arrive': {
       const { expeditionId, playerId, playerName } = command
+      const returnTo = command.returnTo ? { returnTo: command.returnTo } : {}
       const units = positive(command.units)
       if (command.blocked) {
         return {
           ok: true,
-          events: [{ type: 'ExpeditionBlocked', data: { expeditionId, playerId, units, at: now } }],
+          events: [
+            {
+              type: 'ExpeditionBlocked',
+              data: { expeditionId, playerId, units, ...returnTo, at: now },
+            },
+          ],
         }
       }
       // Case libre, ou tenue par le même joueur : l'expédition s'y établit sans combat.
@@ -207,6 +238,7 @@ export function decide(
                 playerId,
                 playerName,
                 units,
+                ...returnTo,
                 claimed,
                 seq: claimed ? state.seq + 1 : state.seq,
                 at: now,
@@ -251,6 +283,7 @@ export function decide(
               attackerLosses: battle.attackerLosses,
               defenderLosses: battle.defenderLosses,
               garrison: addUnits(units, battle.attackerLosses, -1),
+              ...returnTo,
               seq: state.seq + 1,
               at: now,
             },
@@ -270,6 +303,7 @@ export function decide(
               returnId: command.returnId,
               playerId: command.playerId,
               units: state.garrison,
+              ...(state.owner.home ? { returnTo: state.owner.home } : {}),
               seq: state.seq + 1,
               at: now,
             },

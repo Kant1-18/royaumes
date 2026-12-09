@@ -141,3 +141,92 @@ export function expeditionOrigin(settlements: Settlement[], tile: Hex): Hex | nu
   }
   return best?.hex ?? null
 }
+
+// ---------------------------------------------------------------------------
+// Emplacement des villages
+// ---------------------------------------------------------------------------
+
+/** Terrains sur lesquels un village peut s'élever : la terre ferme, hors gisements et ruines. */
+const SETTLEABLE: readonly Terrain[] = ['plains', 'fields', 'forest', 'hills']
+
+/** Écart minimal entre un village et le bord de la carte. */
+const SITE_MARGIN = 3
+
+/** Rayon des environs d'un emplacement, et nombre minimal de cases à conquérir qu'il offre. */
+const SURROUNDINGS_RADIUS = 3
+const MIN_CLAIMABLE_AROUND = 14
+
+/**
+ * Écarts entre villages essayés tour à tour, du plus confortable au plus serré : tant que la
+ * carte le permet, un nouveau village s'installe hors de portée d'expédition de ses voisins.
+ */
+export const VILLAGE_SPACINGS = [8, 6, 4, 2, 1] as const
+
+/** Cases à au plus `radius` pas d'une case, elle exclue, dans les limites de la carte. */
+function around(center: Hex, radius: number): Hex[] {
+  const result: Hex[] = []
+  for (let y = center.y - radius; y <= center.y + radius; y++) {
+    for (let x = center.x - radius - 1; x <= center.x + radius + 1; x++) {
+      if (x < 0 || y < 0 || x >= MAP_SIZE || y >= MAP_SIZE) continue
+      const d = hexDistance(center, { x, y })
+      if (d > 0 && d <= radius) result.push({ x, y })
+    }
+  }
+  return result
+}
+
+/**
+ * Vrai si la case est un bon emplacement de village : sur la terre ferme, loin du bord,
+ * accessible par tous ses voisins, et entourée d'assez de cases à conquérir.
+ */
+export function isGoodSite(hex: Hex): boolean {
+  if (
+    hex.x < SITE_MARGIN ||
+    hex.y < SITE_MARGIN ||
+    hex.x >= MAP_SIZE - SITE_MARGIN ||
+    hex.y >= MAP_SIZE - SITE_MARGIN
+  ) {
+    return false
+  }
+  if (!SETTLEABLE.includes(terrainOf(hex))) return false
+  if (around(hex, 1).some((n) => IMPASSABLE.includes(terrainOf(n)))) return false
+  return around(hex, SURROUNDINGS_RADIUS).filter(isClaimable).length >= MIN_CLAIMABLE_AROUND
+}
+
+let sites: Hex[] | null = null
+
+/** Bons emplacements de la carte, calculés une fois : la carte ne change jamais. */
+export function villageSites(): Hex[] {
+  if (!sites) {
+    sites = []
+    for (let y = 0; y < MAP_SIZE; y++) {
+      for (let x = 0; x < MAP_SIZE; x++) if (isGoodSite({ x, y })) sites.push({ x, y })
+    }
+  }
+  return sites
+}
+
+/** Empreinte d'une chaîne (FNV-1a sur 32 bits). */
+function fingerprint(text: string) {
+  let h = 0x811c9dc5
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i)
+    h = Math.imul(h, 0x01000193) >>> 0
+  }
+  return h
+}
+
+/**
+ * Emplacement d'un nouveau village : un bon emplacement, aussi loin que possible des villages
+ * déjà fondés, parmi lesquels le choix se fait au hasard, d'après la graine (le joueur).
+ * Deux fondations simultanées partent ainsi le plus souvent vers des cases différentes.
+ * Null si la carte n'a plus aucun emplacement libre.
+ */
+export function chooseHome(occupied: readonly Hex[], seed: string): Hex | null {
+  const all = villageSites()
+  for (const spacing of VILLAGE_SPACINGS) {
+    const free = all.filter((site) => occupied.every((o) => hexDistance(o, site) >= spacing))
+    if (free.length > 0) return free[fingerprint(seed) % free.length] ?? null
+  }
+  return null
+}

@@ -52,10 +52,7 @@ export function createRealmApi(service: VillageService, dispatch?: () => Promise
       })
 
       .post('/village', validateJson(FoundVillageInput), async (c) => {
-        const result = await service.execute(c.var.userId, {
-          type: 'FoundVillage',
-          name: c.req.valid('json').name,
-        })
+        const result = await service.foundVillage(c.var.userId, c.req.valid('json').name)
         return result.ok
           ? c.json({ view: result.view }, 201)
           : c.json({ error: result.error }, STATUS[result.error.code])

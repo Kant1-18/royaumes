@@ -9,6 +9,7 @@ import type { TileDetail } from '@/modules/territory/contracts'
 import { recallGarrison, tileDetail, useTerritory } from '@/modules/territory/ui'
 import { useChannel } from '@/platform/realtime/use-channel'
 import { Entity } from '@/ui/entity'
+import { Icon } from '@/ui/icons'
 import { AnimatedNumber, AnimatePresence, motion, Reveal, rise, SPRING, stagger } from '@/ui/motion'
 import { VillageScene } from '@/ui/scene'
 import { look } from '@/ui/theme'
@@ -52,7 +53,6 @@ import {
   terrainOf,
   trainingCost,
   travelBetweenMs,
-  travelMs,
   UNIT_CATALOG,
   UNITS,
   type Unit,
@@ -63,7 +63,7 @@ import {
   WARLORD_MAX,
   yieldOf,
 } from './contracts'
-import { HexMap, TERRAIN_GLYPHS, TERRAIN_LABELS } from './hex-map'
+import { HexMap, TERRAIN_ICONS, TERRAIN_LABELS } from './hex-map'
 
 /** Client HTTP typé, déduit de la sous-application Hono du module. */
 const client = hc<RealmApi>('/api/realm')
@@ -243,7 +243,7 @@ export function VillageScreen({ userId }: { userId: string }) {
               aria-hidden="true"
               style={{ '--banner': BANNER_COLORS[style.banner] } as CSSProperties}
             >
-              {EMBLEMS[style.emblem]}
+              <Icon name={EMBLEMS[style.emblem]} />
             </span>
           ) : (
             <Entity kind="village" />
@@ -312,7 +312,7 @@ export function VillageScreen({ userId }: { userId: string }) {
             style={{ '--tone': `var(--${r})` } as CSSProperties}
           >
             <span className="icon" aria-hidden="true">
-              {look(r).glyph}
+              <Icon name={look(r).icon} />
             </span>
             <span className="value">
               <span className="sr-only">{look(r).label} : </span>
@@ -383,7 +383,7 @@ export function VillageScreen({ userId }: { userId: string }) {
                 <header>
                   <span className="row" style={{ gap: 10 }}>
                     <span className="b-icon" aria-hidden="true">
-                      {look(b).glyph}
+                      <Icon name={look(b).icon} />
                     </span>
                     <span>
                       <span className="b-name">{look(b).label}</span>
@@ -513,10 +513,17 @@ const EMBLEM_LABELS: Record<keyof typeof EMBLEMS, string> = {
 }
 
 const SEASON_LABELS: Record<Season, string> = {
-  spring: '🌸 Printemps',
-  summer: '☀️ Été',
-  autumn: '🍂 Automne',
-  winter: '❄️ Hiver',
+  spring: 'Printemps',
+  summer: 'Été',
+  autumn: 'Automne',
+  winter: 'Hiver',
+}
+
+const SEASON_ICONS: Record<Season, string> = {
+  spring: 'blossom',
+  summer: 'sun',
+  autumn: 'leaf',
+  winter: 'snowflake',
 }
 
 /** Couleurs de la scène 3D, déduites de l'apparence choisie. */
@@ -601,7 +608,7 @@ function StylePanel({
                 aria-pressed={style.emblem === emblem}
                 onClick={() => set({ emblem })}
               >
-                {EMBLEMS[emblem]}
+                <Icon name={EMBLEMS[emblem]} />
               </button>
             ))}
           </fieldset>
@@ -615,7 +622,7 @@ function StylePanel({
                 aria-pressed={style.season === season}
                 onClick={() => set({ season })}
               >
-                {SEASON_LABELS[season]}
+                <Icon name={SEASON_ICONS[season]} /> {SEASON_LABELS[season]}
               </button>
             ))}
           </fieldset>
@@ -708,7 +715,7 @@ function ColoniesPanel({
     <section className="panel" aria-label="Colonies">
       <div className="screen-head" style={{ marginBottom: 12 }}>
         <h2 style={{ margin: 0 }}>
-          🏘️ Colonies{' '}
+          <Icon name="houses" /> Colonies{' '}
           <span className="badge">
             {view.colonies.length} / {MAX_COLONIES}
           </span>
@@ -801,7 +808,7 @@ function ColonyCard({
           return (
             <li key={building}>
               <span className="b-icon" aria-hidden="true">
-                {look(building).glyph}
+                <Icon name={look(building).icon} />
               </span>
               <span className="colony-b-name">
                 {look(building).label}
@@ -929,7 +936,7 @@ function Barracks({
             >
               <header>
                 <span className="b-icon" aria-hidden="true">
-                  {look(unit).glyph}
+                  <Icon name={look(unit).icon} />
                 </span>
                 <span>
                   <span className="b-name">{look(unit).label}</span>
@@ -1062,8 +1069,7 @@ function Barracks({
 const NO_UNITS: Army = unitsOf(0)
 
 /** Position d'une armée en marche sur la carte, entre son village et sa cible. */
-function marchOf(campaign: Campaign, from: { x: number; y: number }, now: number) {
-  const to = coordinatesOf(campaign.targetId)
+function marchOf(campaign: Campaign, from: Hex, to: Hex, now: number) {
   const outbound = now < campaign.arrivesAt
   const t = outbound
     ? (now - campaign.at) / (campaign.arrivesAt - campaign.at)
@@ -1154,21 +1160,34 @@ export function WarScreen({ userId }: { userId: string }) {
     return () => clearTimeout(timer)
   }, [arrived, refreshTerritory])
 
+  // Case du village : celle choisie à la fondation, ou, pour un village plus ancien, celle
+  // que donne l'identifiant du joueur.
+  const homeX = view?.home?.x
+  const homeY = view?.home?.y
+  const homeAt = useMemo<Hex>(
+    () =>
+      homeX !== undefined && homeY !== undefined ? { x: homeX, y: homeY } : coordinatesOf(userId),
+    [homeX, homeY, userId],
+  )
+
   // Lieux d'où partent les expéditions : le village, puis chaque colonie, avec leur portée.
   const colonyTiles = (view?.colonies ?? []).map((colony) => colony.tileId).join(',')
   const settlements = useMemo<Settlement[]>(
     () => [
-      { hex: coordinatesOf(userId), range: EXPEDITION_RANGE },
+      { hex: homeAt, range: EXPEDITION_RANGE },
       ...colonyTiles
         .split(',')
         .map((tileId) => hexOf(tileId))
         .filter((at): at is Hex => at !== null)
         .map((at) => ({ hex: at, range: COLONY_RANGE })),
     ],
-    [userId, colonyTiles],
+    [homeAt, colonyTiles],
   )
 
   const villages = map?.villages ?? []
+  /** Case du village d'un joueur, telle que la carte la donne. */
+  const positionOf = (playerId: string): Hex =>
+    villages.find((village) => village.playerId === playerId) ?? coordinatesOf(playerId)
   const colonies = map?.colonies ?? []
   const tiles = territory?.tiles ?? []
   const others = villages.filter((village) => !village.me)
@@ -1251,7 +1270,8 @@ export function WarScreen({ userId }: { userId: string }) {
       </div>
       <span className="row">
         <span className="badge">
-          🚩 {mine.length} case{mine.length > 1 ? 's' : ''} tenue{mine.length > 1 ? 's' : ''}
+          <Icon name="flag" /> {mine.length} case{mine.length > 1 ? 's' : ''} tenue
+          {mine.length > 1 ? 's' : ''}
         </span>
         <span className="badge">
           {others.length} {others.length > 1 ? 'villages rivaux' : 'village rival'}
@@ -1281,7 +1301,7 @@ export function WarScreen({ userId }: { userId: string }) {
   const army = armyAt(view, now)
   const sending = capped(units, army)
   const sent = headcount(sending)
-  const home = coordinatesOf(userId)
+  const home = homeAt
 
   const errorLine = (
     <AnimatePresence>
@@ -1301,7 +1321,7 @@ export function WarScreen({ userId }: { userId: string }) {
 
   /** Panneau d'un village rival : préparation d'un raid. */
   function villagePanel(target: MapVillage) {
-    const travel = sent > 0 ? travelMs(sending, userId, target.playerId) : null
+    const travel = sent > 0 ? travelBetweenMs(sending, home, target) : null
     return (
       <>
         <span className="eyebrow">Village rival</span>
@@ -1311,7 +1331,7 @@ export function WarScreen({ userId }: { userId: string }) {
             aria-hidden="true"
             style={{ '--banner': BANNER_COLORS[target.banner] } as CSSProperties}
           >
-            {EMBLEMS[target.emblem]}
+            <Icon name={EMBLEMS[target.emblem]} />
           </span>{' '}
           {target.name}
         </h2>
@@ -1341,7 +1361,7 @@ export function WarScreen({ userId }: { userId: string }) {
           whileTap={sent > 0 ? { scale: 0.95 } : undefined}
           onClick={() => launch(target.playerId, army)}
         >
-          ⚔️ Piller ce village
+          <Icon name="swords" /> Piller ce village
         </motion.button>
       </>
     )
@@ -1359,17 +1379,16 @@ export function WarScreen({ userId }: { userId: string }) {
     const travel = sent > 0 ? travelBetweenMs(sending, origin ?? home, at) : null
     const colonyCost = view?.nextColonyCost ?? null
     const stock = view ? stockAt(view, now) : null
-    const action = !owned
-      ? '🚩 Revendiquer la case'
+    const [actionIcon, action] = !owned
+      ? ['flag', 'Revendiquer la case']
       : isMine
-        ? '🛡️ Renforcer la garnison'
-        : '⚔️ Assaillir la case'
+        ? ['shield', 'Renforcer la garnison']
+        : ['swords', 'Assaillir la case']
     return (
       <>
         <span className="eyebrow">Case {tileId}</span>
         <h2>
-          <span aria-hidden="true">{TERRAIN_GLYPHS[terrain] || '🟫'}</span>{' '}
-          {TERRAIN_LABELS[terrain]}
+          <Icon name={TERRAIN_ICONS[terrain]} /> {TERRAIN_LABELS[terrain]}
         </h2>
         <div className="costs">
           {yields.length > 0 ? (
@@ -1393,7 +1412,7 @@ export function WarScreen({ userId }: { userId: string }) {
         </p>
         {colonyHere && (
           <p className="tile-owner">
-            🏘️ Colonie {colonyHere.name}
+            <Icon name="houses" /> Colonie {colonyHere.name}
             {colonyHere.me
               ? ''
               : ` · ${villages.find((v) => v.playerId === colonyHere.playerId)?.name ?? ''}`}
@@ -1440,13 +1459,15 @@ export function WarScreen({ userId }: { userId: string }) {
               whileTap={sent > 0 ? { scale: 0.95 } : undefined}
               onClick={() => expedition(tileId, army)}
             >
-              {action}
+              <Icon name={actionIcon} /> {action}
             </motion.button>
           </>
         )}
         {isMine && !colonyHere && (
           <div className="found-colony">
-            <h3>🏘️ Fonder une colonie</h3>
+            <h3>
+              <Icon name="houses" /> Fonder une colonie
+            </h3>
             <p className="muted">
               Ses bâtiments produisent en plus du village, jusqu'à la moitié de leur niveau au
               village principal, et ses expéditions portent à {COLONY_RANGE} cases.
@@ -1599,7 +1620,7 @@ export function WarScreen({ userId }: { userId: string }) {
                   transition={SPRING}
                 >
                   <span>
-                    🚩{' '}
+                    <Icon name="flag" />{' '}
                     <b>
                       {at ? TERRAIN_LABELS[terrainOf(at)] : 'Case'} {expedition.tileId}
                     </b>{' '}
@@ -1622,7 +1643,7 @@ export function WarScreen({ userId }: { userId: string }) {
               )
             })}
             {view.campaigns.map((campaign) => {
-              const march = marchOf(campaign, home, now)
+              const march = marchOf(campaign, home, positionOf(campaign.targetId), now)
               const left = (march.outbound ? campaign.arrivesAt : campaign.returnsAt) - now
               return (
                 <motion.li
@@ -1715,17 +1736,21 @@ function Report({ report }: { report: RaidReport }) {
       transition={SPRING}
     >
       <span className="report-icon" aria-hidden="true">
-        {report.tileId
-          ? won
-            ? '🚩'
-            : '🏳️'
-          : report.role === 'attack'
-            ? won
-              ? '🏆'
-              : '💀'
-            : won
-              ? '🛡️'
-              : '🔥'}
+        <Icon
+          name={
+            report.tileId
+              ? won
+                ? 'flag'
+                : 'white-flag'
+              : report.role === 'attack'
+                ? won
+                  ? 'trophy'
+                  : 'skull'
+                : won
+                  ? 'shield'
+                  : 'flame'
+          }
+        />
       </span>
       <div>
         <strong>{title}</strong>

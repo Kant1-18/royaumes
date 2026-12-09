@@ -3,6 +3,7 @@ import { hc } from 'hono/client'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { type ChannelEvent, useChannel } from '@/platform/realtime/use-channel'
 import { Entity } from '@/ui/entity'
+import { Icon } from '@/ui/icons'
 import { AnimatePresence, motion, rise, SPRING, stagger } from '@/ui/motion'
 import type { AchievementsApi } from './api'
 import { ACHIEVEMENTS_CHANNEL, type AchievementList, type AchievementView } from './contracts'
@@ -115,7 +116,7 @@ function AchievementCard({ achievement }: { achievement: AchievementView }) {
       whileHover={{ y: -4 }}
     >
       <span className="achievement-glyph" aria-hidden="true">
-        {achievement.glyph}
+        <Icon name={achievement.glyph} />
       </span>
       <div>
         <h3>{achievement.label}</h3>
@@ -190,7 +191,7 @@ export function AchievementToasts() {
             transition={SPRING}
           >
             <span className="achievement-glyph" aria-hidden="true">
-              {achievement.glyph}
+              <Icon name={achievement.glyph} />
             </span>
             <span>
               <span className="eyebrow">Succès débloqué</span>

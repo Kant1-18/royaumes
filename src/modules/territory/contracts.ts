@@ -33,6 +33,11 @@ export const ExpeditionArrival = z.object({
   playerName: z.string(),
   tileId: z.string().regex(/^\d{1,3}-\d{1,3}$/),
   units: ArmyInput,
+  /** Case où les troupes rentrent : le village ou la colonie d'où elles sont parties. */
+  returnTo: z
+    .string()
+    .regex(/^\d{1,3}-\d{1,3}$/)
+    .optional(),
 })
 export type ExpeditionArrival = z.infer<typeof ExpeditionArrival>
 

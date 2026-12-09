@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { AchievementList } from '@/modules/achievements/contracts'
 import type { WorldMap } from '@/modules/map/contracts'
-import { coordinatesOf } from '@/modules/realm/contracts'
+import { hexDistance, type VillageView } from '@/modules/realm/contracts'
 import { createTestApi } from './testing'
 
 type TestApi = Awaited<ReturnType<typeof createTestApi>>
@@ -21,9 +21,15 @@ describe('API de la carte', () => {
 
   it('présente tous les villages, et indique les joueurs connectés', async () => {
     const api = await createTestApi()
-    await api.post('/api/realm/village', { name: 'Valombre' })
-    await api.post('/api/realm/village', { name: 'Rochebrune' }, 'bob')
-    await api.post('/api/realm/village', { name: 'Hautepierre' }, 'carol')
+    const found = async (name: string, player: string) =>
+      (
+        (await (await api.post('/api/realm/village', { name }, player)).json()) as {
+          view: VillageView
+        }
+      ).view
+    const valombre = await found('Valombre', 'alice')
+    await found('Rochebrune', 'bob')
+    await found('Hautepierre', 'carol')
 
     // Seul Bob a signalé sa présence.
     expect((await api.post('/api/map/presence', {}, 'bob')).status).toBe(204)
@@ -33,10 +39,17 @@ describe('API de la carte', () => {
       name: 'Valombre',
       me: true,
       levels: 2,
-      ...coordinatesOf('alice'),
+      ...valombre.home,
     })
     expect(map.villages.find((v) => v.playerId === 'bob')).toMatchObject({ online: true })
     expect(map.villages.find((v) => v.playerId === 'carol')).toMatchObject({ online: false })
+
+    // Chaque village est placé sur sa propre case, à l'écart des autres.
+    for (const a of map.villages) {
+      for (const b of map.villages) {
+        if (a.playerId < b.playerId) expect(hexDistance(a, b)).toBeGreaterThanOrEqual(8)
+      }
+    }
 
     // Sans nouveau signal, Bob passe hors ligne au bout de deux minutes, mais reste sur la carte.
     api.advance(3)

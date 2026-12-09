@@ -10,6 +10,7 @@ import {
 } from 'react'
 import type { MapColony, MapVillage } from '@/modules/map/contracts'
 import type { OwnedTile } from '@/modules/territory/contracts'
+import { type IconName, IconPaths } from '@/ui/icons'
 import { motion } from '@/ui/motion'
 import {
   BANNER_COLORS,
@@ -23,6 +24,7 @@ import {
   isClaimable,
   MAP_SIZE,
   type Settlement,
+  TERRAINS,
   type Terrain,
   terrainOf,
   tileIdOf,
@@ -82,16 +84,29 @@ export const TERRAIN_LABELS: Record<Terrain, string> = {
   mountain: 'Montagne',
 }
 
-export const TERRAIN_GLYPHS: Record<Terrain, string> = {
-  plains: '',
-  fields: '🌾',
-  forest: '🌲',
-  hills: '⛰️',
-  goldvein: '🪙',
-  ironvein: '⛏️',
-  ruins: '🏛️',
-  water: '',
-  mountain: '🏔️',
+/** Icône de chaque terrain : chaque case en porte une, qu'elle produise ou non. */
+export const TERRAIN_ICONS: Record<Terrain, IconName> = {
+  plains: 'grass',
+  fields: 'wheat',
+  forest: 'tree',
+  hills: 'hill',
+  goldvein: 'nugget',
+  ironvein: 'ore',
+  ruins: 'columns',
+  water: 'waves',
+  mountain: 'peak',
+}
+
+/** Taille des icônes de terrain, en unités de la carte (une case mesure environ 2 unités). */
+const TERRAIN_ICON_SIZE = 0.95
+
+/** Icône du jeu centrée en (x, y), à la taille donnée, dans un dessin SVG de la carte. */
+function MapIcon({ name, x, y, size }: { name: string; x: number; y: number; size: number }) {
+  return (
+    <g transform={`translate(${x - size / 2} ${y - size / 2}) scale(${size / 24})`}>
+      <IconPaths name={name} />
+    </g>
+  )
 }
 
 /** Toutes les cases de la carte, calculées une seule fois. */
@@ -128,11 +143,26 @@ const TerrainLayer = memo(function TerrainLayer({ glyphs }: { glyphs: boolean })
         />
       ))}
       {glyphs && (
-        <g fontSize="0.9" textAnchor="middle" dominantBaseline="central" pointerEvents="none">
-          {HEXES.filter((hex) => TERRAIN_GLYPHS[hex.terrain]).map((hex) => (
-            <text key={hex.id} x={hex.cx} y={hex.cy} opacity="0.85">
-              {TERRAIN_GLYPHS[hex.terrain]}
-            </text>
+        <g color="#2b1d10" opacity="0.6" pointerEvents="none">
+          {/* Chaque icône de terrain est dessinée une fois, puis reprise sur chaque case. */}
+          <defs>
+            {TERRAINS.map((terrain) => (
+              <symbol key={terrain} id={`terrain-${terrain}`} viewBox="0 0 24 24">
+                <IconPaths name={TERRAIN_ICONS[terrain]} />
+              </symbol>
+            ))}
+          </defs>
+          {HEXES.map((hex) => (
+            <use
+              key={hex.id}
+              href={`#terrain-${hex.terrain}`}
+              // Les terrains sans ressource restent discrets : les gisements ressortent.
+              opacity={hex.terrain === 'plains' || hex.terrain === 'water' ? 0.45 : 1}
+              x={hex.cx - TERRAIN_ICON_SIZE / 2}
+              y={hex.cy - TERRAIN_ICON_SIZE / 2}
+              width={TERRAIN_ICON_SIZE}
+              height={TERRAIN_ICON_SIZE}
+            />
           ))}
         </g>
       )}
@@ -226,7 +256,8 @@ export function HexMap({
   selected,
   onSelect,
 }: HexMapProps) {
-  const home = useMemo(() => coordinatesOf(me), [me])
+  // Le premier lieu est le village du joueur, à la case choisie à sa fondation.
+  const home = settlements[0]?.hex ?? coordinatesOf(me)
   const homeCenter = hexCenter(home)
   const svg = useRef<SVGSVGElement>(null)
   // Fenêtre visible, en unités du dessin : elle s'ouvre centrée sur le village du joueur.
@@ -492,7 +523,8 @@ export function HexMap({
         {/* Trajets des raids et des expéditions. */}
         <g pointerEvents="none">
           {campaigns.map((campaign) => {
-            const to = hexCenter(coordinatesOf(campaign.targetId))
+            const target = villages.find((village) => village.playerId === campaign.targetId)
+            const to = hexCenter(target ?? coordinatesOf(campaign.targetId))
             const outbound = now < campaign.arrivesAt
             const p = outbound
               ? (now - campaign.at) / (campaign.arrivesAt - campaign.at)
@@ -509,9 +541,12 @@ export function HexMap({
                   strokeWidth="0.12"
                   strokeDasharray="0.35 0.3"
                 />
-                <Token x={pos.x} y={pos.y} color={outbound ? '#b3261e' : '#2f7d4a'}>
-                  {outbound ? '⚔' : '💰'}
-                </Token>
+                <Token
+                  x={pos.x}
+                  y={pos.y}
+                  color={outbound ? '#b3261e' : '#2f7d4a'}
+                  icon={outbound ? 'swords' : 'bag'}
+                />
               </g>
             )
           })}
@@ -543,9 +578,7 @@ export function HexMap({
                   strokeWidth="0.1"
                   strokeDasharray="0.3 0.2"
                 />
-                <Token x={pos.x} y={pos.y} color="#c98a1e">
-                  🚩
-                </Token>
+                <Token x={pos.x} y={pos.y} color="#c98a1e" icon="flag" />
               </g>
             )
           })}
@@ -568,9 +601,9 @@ export function HexMap({
                   strokeWidth="0.14"
                   transform="scale(0.82)"
                 />
-                <text fontSize="0.75" textAnchor="middle" dominantBaseline="central">
-                  🏘️
-                </text>
+                <g color="#fff">
+                  <MapIcon name="houses" x={0} y={0} size={0.8} />
+                </g>
                 <text
                   className="map-name"
                   y="1.45"
@@ -613,9 +646,9 @@ export function HexMap({
                   stroke={village.me ? '#fff' : '#3a2614'}
                   strokeWidth="0.18"
                 />
-                <text fontSize="1" textAnchor="middle" dominantBaseline="central">
-                  {EMBLEMS[village.emblem]}
-                </text>
+                <g color="#fff">
+                  <MapIcon name={EMBLEMS[village.emblem]} x={0} y={0} size={1.05} />
+                </g>
                 <text
                   className="map-name"
                   y="1.75"
@@ -689,23 +722,11 @@ function xy(hex: Hex) {
 }
 
 /** Jeton d'une armée en marche. */
-function Token({
-  x,
-  y,
-  color,
-  children,
-}: {
-  x: number
-  y: number
-  color: string
-  children: string
-}) {
+function Token({ x, y, color, icon }: { x: number; y: number; color: string; icon: IconName }) {
   return (
-    <g transform={`translate(${x} ${y})`}>
+    <g transform={`translate(${x} ${y})`} color="#fff">
       <circle r="0.62" fill={color} stroke="#fff" strokeWidth="0.1" />
-      <text fontSize="0.7" textAnchor="middle" dominantBaseline="central">
-        {children}
-      </text>
+      <MapIcon name={icon} x={0} y={0} size={0.78} />
     </g>
   )
 }

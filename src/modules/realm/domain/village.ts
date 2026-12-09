@@ -48,7 +48,6 @@ import {
   missingUnits,
   NO_ARMY,
   travelBetweenMs,
-  travelMs,
 } from './war'
 import {
   COLONY_RANGE,
@@ -69,6 +68,11 @@ export interface VillageState {
   /** Faux tant que le village n'a pas été fondé. */
   founded: boolean
   name: string
+  /**
+   * Case du village, choisie à la fondation. Null pour un village fondé avant que la case ne
+   * soit enregistrée : sa case reste alors celle que donne son identifiant (coordinatesOf).
+   */
+  home: Hex | null
   /** Stock calculé à l'instant asOf (valeurs décimales conservées). */
   stock: Stock
   levels: Levels
@@ -212,6 +216,7 @@ export type TransferOutcome = 'withdrawn' | 'refused' | 'deposited'
 export const initialState: VillageState = {
   founded: false,
   name: '',
+  home: null,
   stock: { wood: 0, stone: 0, gold: 0, food: 0, iron: 0 },
   levels: {
     sawmill: 0,
@@ -244,7 +249,7 @@ export const initialState: VillageState = {
 // ---------------------------------------------------------------------------
 
 export type VillageEvent =
-  | { type: 'VillageFounded'; data: { name: string; at: number } }
+  | { type: 'VillageFounded'; data: { name: string; at: number; home?: Hex } }
   | {
       type: 'BuildingUpgraded'
       data: { building: Building; toLevel: number; cost: Partial<Stock>; at: number }
@@ -376,7 +381,8 @@ export type VillageEvent =
 // ---------------------------------------------------------------------------
 
 export type VillageCommand =
-  | { type: 'FoundVillage'; name: string }
+  /** home : case choisie par le service parmi les emplacements libres. */
+  | { type: 'FoundVillage'; name: string; home?: Hex }
   | { type: 'UpgradeBuilding'; building: Building }
   | {
       type: 'TrainUnits'
@@ -400,6 +406,8 @@ export type VillageCommand =
       targetId: string
       /** Nom du village visé, lu par le service ; null si ce village n'existe pas. */
       targetName: string | null
+      /** Case du village visé, lue par le service ; à défaut, celle de son identifiant. */
+      targetHome?: Hex
       units: Partial<Army>
     }
   | { type: 'CustomizeVillage'; style: VillageStyle }
@@ -566,6 +574,7 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
         ...initialState,
         founded: true,
         name: event.data.name,
+        home: event.data.home ?? null,
         stock: { ...STARTING_STOCK },
         levels: { ...STARTING_LEVELS },
         asOf: event.data.at,
@@ -843,9 +852,13 @@ export function colonyCost(founded: number): Partial<Stock> {
 /** Niveau maximal d'un bâtiment de colonie : une part du niveau du village principal. */
 export const colonyCap = (mainLevel: number) => Math.floor(mainLevel * COLONY_LEVEL_RATIO)
 
+/** Case du village d'un joueur : celle choisie à la fondation, ou celle de son identifiant. */
+export const homeOf = (state: VillageState, playerId: string): Hex =>
+  state.home ?? coordinatesOf(playerId)
+
 /** Lieux d'où partent les expéditions : le village principal, puis chaque colonie. */
 export function settlementsOf(state: VillageState, playerId: string): Settlement[] {
-  const result: Settlement[] = [{ hex: coordinatesOf(playerId), range: EXPEDITION_RANGE }]
+  const result: Settlement[] = [{ hex: homeOf(state, playerId), range: EXPEDITION_RANGE }]
   for (const colony of Object.values(state.colonies)) {
     const hex = hexOf(colony.tileId)
     if (hex) result.push({ hex, range: COLONY_RANGE })
@@ -896,7 +909,12 @@ export function decide(state: VillageState, command: VillageCommand, now: number
       if (state.founded) return { ok: false, error: { code: 'ALREADY_FOUNDED' } }
       return {
         ok: true,
-        events: [{ type: 'VillageFounded', data: { name: command.name, at: now } }],
+        events: [
+          {
+            type: 'VillageFounded',
+            data: { name: command.name, at: now, ...(command.home ? { home: command.home } : {}) },
+          },
+        ],
       }
 
     case 'UpgradeBuilding': {
@@ -1066,7 +1084,7 @@ export function decide(state: VillageState, command: VillageCommand, now: number
       const tile = hexOf(command.tileId)
       if (!tile || !isClaimable(tile)) return { ok: false, error: { code: 'TILE_NOT_CLAIMABLE' } }
       // L'expédition part du lieu le plus proche qui a la case à portée.
-      const home = coordinatesOf(command.playerId)
+      const home = homeOf(state, command.playerId)
       const origin = expeditionOrigin(settlementsOf(state, command.playerId), tile)
       if (!origin) {
         return { ok: false, error: { code: 'TILE_OUT_OF_RANGE', range: EXPEDITION_RANGE } }
@@ -1172,7 +1190,11 @@ export function decide(state: VillageState, command: VillageCommand, now: number
       if (Object.keys(missing).length > 0) {
         return { ok: false, error: { code: 'NOT_ENOUGH_UNITS', missing } }
       }
-      const travel = travelMs(units, command.attackerId, command.targetId)
+      const travel = travelBetweenMs(
+        units,
+        homeOf(state, command.attackerId),
+        command.targetHome ?? coordinatesOf(command.targetId),
+      )
       return {
         ok: true,
         events: [
@@ -1247,6 +1269,8 @@ export function decide(state: VillageState, command: VillageCommand, now: number
 // ---------------------------------------------------------------------------
 
 export interface VillageView {
+  /** Case du village ; null pour un village plus ancien, placé d'après son identifiant. */
+  home: Hex | null
   name: string
   stock: Stock
   levels: Levels
@@ -1323,6 +1347,7 @@ export function toView(state: VillageState, now: number): VillageView {
   }
   return {
     name: current.name,
+    home: current.home,
     stock: current.stock,
     levels: current.levels,
     ratesPerMinute: ratesOf(current),

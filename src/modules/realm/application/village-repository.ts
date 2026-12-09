@@ -1,5 +1,6 @@
 import type { NewMessage } from '@/platform/outbox/outbox'
 import type { VillageEvent, VillageState } from '../domain/village'
+import type { Hex } from '../domain/world'
 
 /**
  * Port de persistance du Village, défini par la couche application.
@@ -26,4 +27,7 @@ export interface VillageRepository {
     events: VillageEvent[],
     messages?: NewMessage[],
   ): Promise<void>
+
+  /** Cases de tous les villages déjà fondés, pour placer les suivants à l'écart. */
+  homes(): Promise<Hex[]>
 }

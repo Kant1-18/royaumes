@@ -55,9 +55,17 @@ function report(payload: TerritoryReportRequest): NewMessage {
 }
 
 /** Message de retour de troupes au village, différé de la durée du trajet. */
-function unitsReturn(playerId: string, returnId: string, units: Units, tileId: string): NewMessage {
+function unitsReturn(
+  playerId: string,
+  returnId: string,
+  units: Units,
+  tileId: string,
+  returnTo: string | undefined,
+): NewMessage {
   const hex = hexOf(tileId)
-  const delayMs = hex ? travelBetweenMs(units, hex, coordinatesOf(playerId)) : 0
+  // Un trajet ancien, sans case de retour, rentre à la case que donne l'identifiant du joueur.
+  const home = (returnTo && hexOf(returnTo)) || coordinatesOf(playerId)
+  const delayMs = hex ? travelBetweenMs(units, hex, home) : 0
   const payload: UnitsReturnRequest = { playerId, returnId, units }
   return { topic: REALM_TOPICS.unitsReturn, payload, delayMs }
 }
@@ -164,14 +172,14 @@ function messagesOf(tileId: string, event: TileEvent): NewMessage[] {
           losses: none,
           enemyLosses: none,
         }),
-        unitsReturn(data.playerId, `${data.expeditionId}:back`, data.units, tileId),
+        unitsReturn(data.playerId, `${data.expeditionId}:back`, data.units, tileId, data.returnTo),
       ]
     }
     case 'GarrisonRecalled': {
       const { data } = event
       return [
         tileUpdate(data.playerId, tileId, data.seq, false),
-        unitsReturn(data.playerId, data.returnId, data.units, tileId),
+        unitsReturn(data.playerId, data.returnId, data.units, tileId, data.returnTo),
       ]
     }
   }

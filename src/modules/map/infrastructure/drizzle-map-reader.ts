@@ -19,6 +19,10 @@ import { colonies, presence, villages } from './schema'
  */
 const MAP_LIMIT = 300
 
+/** Case d'un village : celle enregistrée à sa fondation, ou celle de l'identifiant du joueur. */
+const homeOf = (row: { playerId: string; x: number | null; y: number | null }) =>
+  row.x !== null && row.y !== null ? { x: row.x, y: row.y } : coordinatesOf(row.playerId)
+
 /** Adaptateur du port MapReader, fondé sur les tables du schéma map. */
 export function createDrizzleMapReader(db: Db, projections: ProjectionRunner): MapReader {
   return {
@@ -32,6 +36,8 @@ export function createDrizzleMapReader(db: Db, projections: ProjectionRunner): M
           levels: villages.levels,
           banner: villages.banner,
           emblem: villages.emblem,
+          x: villages.x,
+          y: villages.y,
           lastSeen: presence.lastSeen,
         })
         .from(villages)
@@ -46,7 +52,7 @@ export function createDrizzleMapReader(db: Db, projections: ProjectionRunner): M
         villages: rows.map((row) => ({
           playerId: row.playerId,
           name: row.name,
-          ...coordinatesOf(row.playerId),
+          ...homeOf(row),
           levels: row.levels,
           // Une valeur inconnue du catalogue reprend l'apparence par défaut.
           banner: (row.banner in BANNER_COLORS ? row.banner : 'gold') as BannerColor,
@@ -69,8 +75,10 @@ export function createDrizzleMapReader(db: Db, projections: ProjectionRunner): M
         .from(colonies)
         .where(eq(colonies.tileId, tileId))
       if (colony) return true
-      const rows = await db.select({ playerId: villages.playerId }).from(villages)
-      return rows.some(({ playerId }) => tileIdOf(coordinatesOf(playerId)) === tileId)
+      const rows = await db
+        .select({ playerId: villages.playerId, x: villages.x, y: villages.y })
+        .from(villages)
+      return rows.some((row) => tileIdOf(homeOf(row)) === tileId)
     },
 
     async touch(playerId, at) {

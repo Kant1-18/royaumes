@@ -1,3 +1,4 @@
+import { Icon } from './icons'
 import { look } from './theme'
 
 /**
@@ -5,10 +6,10 @@ import { look } from './theme'
  * Le symbole est masqué aux lecteurs d'écran, qui lisent le libellé à la place.
  */
 export function Entity({ kind, showLabel = false }: { kind: string; showLabel?: boolean }) {
-  const { glyph, label } = look(kind)
+  const { icon, label } = look(kind)
   return (
-    <span className="entity" title={label}>
-      <span aria-hidden="true">{glyph}</span>
+    <span className="entity" data-kind={kind} title={label}>
+      <Icon name={icon} />
       {showLabel ? <span>{label}</span> : <span className="sr-only">{label}</span>}
     </span>
   )

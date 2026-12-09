@@ -16,13 +16,15 @@ import type { Army, Unit } from '../domain/catalog'
 import {
   type DomainError,
   decide,
+  homeOf,
   type TransferCommand,
   toView,
   type VillageCommand,
   type VillageEvent,
   type VillageView,
 } from '../domain/village'
-import { addUnits, NO_ARMY, travelMs } from '../domain/war'
+import { addUnits, NO_ARMY, travelBetweenMs } from '../domain/war'
+import { chooseHome, tileIdOf } from '../domain/world'
 import type { VillageRepository } from './village-repository'
 
 /** Résultat d'une commande : la vue mise à jour, ou l'erreur métier. */
@@ -116,6 +118,7 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
           attackerId: userId,
           targetId,
           targetName: target.state.founded ? target.state.name : null,
+          targetHome: homeOf(target.state, targetId),
           units,
         },
         now,
@@ -146,6 +149,7 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
   function defend(request: RaidRequest) {
     return withOptimisticRetry(async () => {
       const { state, version } = await repo.load(request.defenderId)
+      const attacker = await repo.load(request.attackerId)
       const decision = decide(
         state,
         {
@@ -175,7 +179,11 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
           defenderLosses: data.defenderLosses,
           loot: data.loot,
         }
-        const back = travelMs(data.attackers, data.attackerId, request.defenderId)
+        const back = travelBetweenMs(
+          data.attackers,
+          homeOf(state, request.defenderId),
+          homeOf(attacker.state, request.attackerId),
+        )
         messages.push({ topic: REALM_TOPICS.raidReturn, payload, delayMs: back })
       }
       await repo.save(request.defenderId, version, decision.events, messages)
@@ -274,6 +282,8 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
           playerName: state.name,
           tileId,
           units: event.data.units,
+          // Les troupes rentreront au lieu d'où elles sont parties : le village ou une colonie.
+          returnTo: event.data.from ?? tileIdOf(homeOf(state, userId)),
         }
         messages.push({
           topic: TERRITORY_TOPICS.arrive,
@@ -321,8 +331,18 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
     return state.founded ? toView(state, clock()) : null
   }
 
+  /**
+   * Fonde le village d'un joueur, sur un emplacement libre choisi à l'écart des villages
+   * existants. Un village déjà fondé est refusé par le domaine, sans changer de case.
+   */
+  async function foundVillage(userId: string, name: string): Promise<CommandResult> {
+    const home = chooseHome(await repo.homes(), userId) ?? undefined
+    return execute(userId, { type: 'FoundVillage', name, home })
+  }
+
   return {
     execute,
+    foundVillage,
     transfer,
     train,
     equip,
