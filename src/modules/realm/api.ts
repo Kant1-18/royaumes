@@ -107,8 +107,8 @@ export function createRealmApi(
 
       // Colon : il part fonder une colonie loin des terres du village.
       .post('/village/settlers', validateJson(SendSettlerInput), async (c) => {
-        const { tileId, name, units, path } = c.req.valid('json')
-        const result = await service.sendSettler(c.var.userId, tileId, name, units, path)
+        const { tileId, name, units, path, withGold } = c.req.valid('json')
+        const result = await service.sendSettler(c.var.userId, tileId, name, units, path, withGold)
         if (result.ok) await nudge()
         return result.ok
           ? c.json({ view: result.view }, 201)
@@ -165,12 +165,13 @@ export function createRealmApi(
       })
 
       .post('/village/colonies', validateJson(FoundColonyInput), async (c) => {
-        const { tileId, name } = c.req.valid('json')
+        const { tileId, name, withGold } = c.req.valid('json')
         const result = await service.execute(c.var.userId, {
           type: 'FoundColony',
           colonyId: crypto.randomUUID(),
           tileId,
           name,
+          ...(withGold ? { withGold } : {}),
         })
         return result.ok
           ? c.json({ view: result.view }, 201)

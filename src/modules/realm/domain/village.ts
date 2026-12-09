@@ -23,6 +23,7 @@ import {
   DEFAULT_STYLE,
   EMBLEMS,
   type Equipment,
+  GOLD_EXCHANGE,
   GOLD_PER_TRAINING_MINUTE,
   type Levels,
   MAX_BATCH,
@@ -157,6 +158,8 @@ export interface Colony {
   borough?: true
   /** Garnison du bourg : seule à le défendre contre une conquête. */
   garrison?: Partial<Army>
+  /** Bourg pris à un autre joueur : il ne compte pas dans le coût des colonies suivantes. */
+  conquered?: true
 }
 
 /** Expédition vers une case de la carte. */
@@ -570,6 +573,8 @@ export type VillageCommand =
       /** Escorte du colon. */
       units: Partial<Army>
       path?: string[]
+      /** L'or complète les ressources qui manquent. */
+      withGold?: boolean
     }
   | { type: 'UpgradeBuilding'; building: Building }
   | {
@@ -620,7 +625,14 @@ export type VillageCommand =
     }
   /** Rappelle la garnison d'un bourg au village. */
   | { type: 'RecallGarrison'; colonyId: string; returnId: string }
-  | { type: 'FoundColony'; colonyId: string; name: string; tileId: string }
+  | {
+      type: 'FoundColony'
+      colonyId: string
+      name: string
+      tileId: string
+      /** L'or complète les ressources qui manquent. */
+      withGold?: boolean
+    }
   | { type: 'UpgradeColony'; colonyId: string; building: ColonyBuilding | 'wall' }
   | {
       type: 'SendExpedition'
@@ -1053,6 +1065,7 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
             levels,
             foundedAt: at,
             borough: true,
+            conquered: true,
             garrison: positiveUnits(garrison),
           },
         },
@@ -1400,10 +1413,36 @@ export function colonyCost(founded: number): Partial<Stock> {
   return cost
 }
 
-/** Colonies fondées, et celles que des colons en route vont fonder : elles fixent le coût. */
+/**
+ * Colonies fondées par le joueur, et celles que des colons en route vont fonder : elles fixent
+ * le coût de la suivante. Les bourgs pris à d'autres joueurs n'y comptent pas.
+ */
 export const plannedColonies = (state: VillageState) =>
-  Object.keys(state.colonies).length +
+  Object.values(state.colonies).filter((colony) => !colony.conquered).length +
   Object.values(state.expeditions).filter((expedition) => expedition.settle).length
+
+/**
+ * Coût payé quand l'or complète les ressources qui manquent : chaque ressource manquante se
+ * paie en or, au taux GOLD_EXCHANGE ; l'or lui-même ne se remplace pas. Renvoie le coût
+ * réellement prélevé et l'or ajouté ; le stock d'or peut ne pas suffire.
+ */
+export function topUpWithGold(stock: Stock, cost: Partial<Stock>) {
+  const missing = missingFor(stock, cost)
+  let extra = 0
+  const paid: Partial<Stock> = { ...cost }
+  for (const [resource, lack] of Object.entries(missing)) {
+    if (resource === 'gold') continue
+    const r = resource as Exclude<Resource, 'gold'>
+    paid[r] = (cost[r] ?? 0) - (lack ?? 0)
+    extra += (lack ?? 0) * GOLD_EXCHANGE[r]
+  }
+  const gold = Math.ceil(extra)
+  if (gold > 0) paid.gold = (cost.gold ?? 0) + gold
+  for (const [resource, amount] of Object.entries(paid)) {
+    if ((amount ?? 0) <= 0) delete paid[resource as Resource]
+  }
+  return { cost: paid, gold }
+}
 
 /** Niveau maximal d'un bâtiment de colonie : une part du niveau du village principal. */
 export const colonyCap = (mainLevel: number) => Math.floor(mainLevel * COLONY_LEVEL_RATIO)
@@ -1681,7 +1720,8 @@ export function decide(state: VillageState, command: VillageCommand, now: number
         return { ok: false, error: { code: 'TILE_NOT_HELD' } }
       }
       const current = accrue(state, now)
-      const cost = colonyCost(plannedColonies(state))
+      const base = colonyCost(plannedColonies(state))
+      const cost = command.withGold ? topUpWithGold(current.stock, base).cost : base
       const missing = missingFor(current.stock, cost)
       if (Object.keys(missing).length > 0) {
         return { ok: false, error: { code: 'INSUFFICIENT_RESOURCES', missing } }
@@ -1938,7 +1978,8 @@ export function decide(state: VillageState, command: VillageCommand, now: number
       const sappers = escort.sapper ?? 0
       const needed = SAPPERS_REQUIRED[terrainOf(tile, state.seed)] ?? 0
       if (sappers < needed) return { ok: false, error: { code: 'SAPPERS_REQUIRED', count: needed } }
-      const cost = colonyCost(plannedColonies(state))
+      const base = colonyCost(plannedColonies(state))
+      const cost = command.withGold ? topUpWithGold(current.stock, base).cost : base
       const missing = missingFor(current.stock, cost)
       if (Object.keys(missing).length > 0) {
         return { ok: false, error: { code: 'INSUFFICIENT_RESOURCES', missing } }

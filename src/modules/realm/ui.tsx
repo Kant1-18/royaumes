@@ -80,6 +80,7 @@ import {
   stockAt,
   terrainOf,
   tileIdOf,
+  topUpWithGold,
   trainingCost,
   UNIFIED_REACH,
   UNIT_CATALOG,
@@ -1793,8 +1794,10 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
     }
   }
 
-  async function foundColony(tileId: string) {
-    const res = await client.village.colonies.$post({ json: { tileId, name: colonyName } })
+  async function foundColony(tileId: string, withGold = false) {
+    const res = await client.village.colonies.$post({
+      json: { tileId, name: colonyName, ...(withGold ? { withGold } : {}) },
+    })
     const body = (await res.json()) as { view: VillageView } | { error: ApiError }
     if (answer(body)) {
       setColonyName('')
@@ -1858,9 +1861,15 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
   }
 
   /** Envoie un colon fonder une colonie sur la case, avec l'escorte choisie. */
-  async function sendSettler(tileId: string, army: Army, path?: string[]) {
+  async function sendSettler(tileId: string, army: Army, path?: string[], withGold = false) {
     const res = await client.village.settlers.$post({
-      json: { tileId, name: colonyName, units: capped(units, army), ...(path ? { path } : {}) },
+      json: {
+        tileId,
+        name: colonyName,
+        units: capped(units, army),
+        ...(path ? { path } : {}),
+        ...(withGold ? { withGold } : {}),
+      },
     })
     if (answer((await res.json()) as { view: VillageView } | { error: ApiError })) {
       setColonyName('')
@@ -2262,6 +2271,10 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
     const routeBlock = routeTools(at)
     const colonyCost = view?.nextColonyCost ?? null
     const stock = view ? stockAt(view, now) : null
+    // L'or peut compléter les ressources qui manquent à la colonie : l'or ajouté, s'il suffit.
+    const topUp = stock && colonyCost ? topUpWithGold(stock, colonyCost) : null
+    const goldTopUp =
+      stock && topUp && topUp.gold > 0 && canAfford(stock, topUp.cost) ? topUp.gold : null
     const [actionIcon, action] = !owned
       ? ['flag', 'Revendiquer la case']
       : isMine
@@ -2491,6 +2504,22 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
                     Fonder
                   </button>
                 </div>
+                {goldTopUp !== null && (
+                  <button
+                    type="button"
+                    disabled={colonyName.trim().length < 2 || !route || drawing}
+                    onClick={() =>
+                      sendSettler(
+                        tileId,
+                        army,
+                        route?.drawn ? route.path.map(tileIdOf) : undefined,
+                        true,
+                      )
+                    }
+                  >
+                    <Entity kind="gold" /> Compléter avec {compact(goldTopUp)} or et fonder
+                  </button>
+                )}
                 <button type="button" className="ghost" onClick={() => setSettling(false)}>
                   Annuler
                 </button>
@@ -2532,6 +2561,15 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
                     Fonder
                   </button>
                 </div>
+                {goldTopUp !== null && (
+                  <button
+                    type="button"
+                    disabled={colonyName.trim().length < 2}
+                    onClick={() => foundColony(tileId, true)}
+                  >
+                    <Entity kind="gold" /> Compléter avec {compact(goldTopUp)} or et fonder
+                  </button>
+                )}
               </>
             ) : null}
           </div>

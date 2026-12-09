@@ -69,7 +69,13 @@ export type {
   TrainingBatch,
   VillageView,
 } from './domain/village'
-export { armyAt, goldToHasten, stockAt, trainingCost } from './domain/village'
+export {
+  armyAt,
+  goldToHasten,
+  stockAt,
+  topUpWithGold,
+  trainingCost,
+} from './domain/village'
 export {
   attackOf,
   carryOf,
@@ -200,6 +206,8 @@ export const SendExpeditionInput = z.object({
 export const FoundColonyInput = z.object({
   tileId: z.string().regex(/^\d{1,3}-\d{1,3}$/),
   name: FoundVillageInput.shape.name,
+  /** L'or complète les ressources qui manquent. */
+  withGold: z.boolean().optional(),
 })
 
 /** Corps attendu pour envoyer un colon fonder une colonie lointaine, avec son escorte. */
@@ -212,6 +220,8 @@ export const SendSettlerInput = z.object({
     .min(1)
     .max(MAX_RAID_MARCH)
     .optional(),
+  /** L'or complète les ressources qui manquent. */
+  withGold: z.boolean().optional(),
 })
 
 /** Corps attendu pour voter pour une nouvelle carte (vote vrai), ou retirer son vote. */

@@ -389,5 +389,16 @@ export const COLONY_BASE_COST: Partial<Stock> = {
 }
 export const COLONY_COST_GROWTH = 3
 
+/**
+ * Or payé par unité de ressource manquante, quand l'or complète le coût d'une colonie : la
+ * valeur de la ressource au regard de sa production, majorée de moitié.
+ */
+export const GOLD_EXCHANGE: Record<'wood' | 'stone' | 'food' | 'iron', number> = {
+  wood: 0.3,
+  stone: 0.5,
+  food: 0.4,
+  iron: 1,
+}
+
 /** Part du niveau du village principal qu'un bâtiment de colonie peut atteindre. */
 export const COLONY_LEVEL_RATIO = 0.5

@@ -530,6 +530,7 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
     name: string,
     units: Partial<Army>,
     path?: string[],
+    withGold = false,
   ) {
     return withOptimisticRetry(async (): Promise<CommandResult> => {
       const { state, version } = await repo.load(userId)
@@ -538,6 +539,7 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
         state,
         {
           type: 'SendSettler',
+          ...(withGold ? { withGold } : {}),
           expeditionId: crypto.randomUUID(),
           colonyId: crypto.randomUUID(),
           playerId: userId,

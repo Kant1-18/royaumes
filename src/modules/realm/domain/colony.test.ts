@@ -126,6 +126,57 @@ describe('Village - colonies', () => {
   })
 })
 
+describe('Village - coût des colonies', () => {
+  it('ne compte pas les bourgs conquis dans le coût de la colonie suivante', () => {
+    const conquered: VillageEvent = {
+      type: 'ColonyConquered',
+      data: { colonyId: 'b1', name: 'Pris', tileId: '1-1', garrison: { soldier: 2 }, at: T0 },
+    }
+    const state = evolve(rich, conquered)
+    expect(toView(state, T0).nextColonyCost).toEqual(colonyCost(0))
+    const after = apply(state, found(state))
+    expect(toView(after, T0).nextColonyCost).toEqual(colonyCost(1))
+  })
+
+  it("complète en or les ressources qui manquent, l'or restant à payer", () => {
+    const poor: VillageState = {
+      ...rich,
+      stock: { wood: 1000, stone: 3000, food: 2000, iron: 0, gold: 5000 },
+    }
+    expect(found(poor)).toMatchObject({ ok: false, error: { code: 'INSUFFICIENT_RESOURCES' } })
+    const decision = decide(
+      poor,
+      { type: 'FoundColony', colonyId: 'c1', name: 'Bourg', tileId: EDGE, withGold: true },
+      T0,
+    )
+    // 2 000 bois à 0,3 or et 400 fer à 1 or : 1 000 or de plus que les 600 du coût.
+    expect(decision).toMatchObject({
+      ok: true,
+      events: [
+        {
+          type: 'ColonyFounded',
+          data: { cost: { wood: 1000, stone: 3000, food: 2000, gold: 1600 } },
+        },
+      ],
+    })
+    const state = apply(poor, decision)
+    expect(state.stock).toMatchObject({ wood: 0, stone: 0, food: 0, iron: 0, gold: 3400 })
+  })
+
+  it("refuse si l'or ne suffit pas à compléter", () => {
+    const broke: VillageState = {
+      ...rich,
+      stock: { wood: 0, stone: 0, food: 0, iron: 0, gold: 50 },
+    }
+    const decision = decide(
+      broke,
+      { type: 'FoundColony', colonyId: 'c1', name: 'Bourg', tileId: EDGE, withGold: true },
+      T0,
+    )
+    expect(decision).toMatchObject({ ok: false, error: { code: 'INSUFFICIENT_RESOURCES' } })
+  })
+})
+
 describe('Village - noblesse et bourgs', () => {
   const unified = (state: VillageState, site: string, kind: 'village' | 'colony', rank: number) =>
     decide(
