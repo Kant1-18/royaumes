@@ -392,7 +392,14 @@ export const RaidReturnRequest = z.object({
   defenderLosses: FullArmy,
   loot: Loot,
   /** Bourg conquis : il rejoint le village de l'attaquant, gardé par les survivants. */
-  conquered: z.object({ site: z.string().min(1), name: z.string() }).optional(),
+  conquered: z
+    .object({
+      site: z.string().min(1),
+      name: z.string(),
+      /** Bourgs du village principal conquis, qui passent eux aussi au vainqueur. */
+      boroughs: z.array(z.object({ site: z.string().min(1), name: z.string() })).optional(),
+    })
+    .optional(),
 })
 export type RaidReturnRequest = z.infer<typeof RaidReturnRequest>
 

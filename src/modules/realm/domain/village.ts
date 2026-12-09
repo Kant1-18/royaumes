@@ -754,8 +754,11 @@ export type RaidCommand =
       attackerLosses: Army
       defenderLosses: Army
       loot: Partial<Stock>
-      /** Bourg conquis : il rejoint le village, gardé par les survivants. */
-      conquered?: { site: string; name: string }
+      /**
+       * Bourg conquis : il rejoint le village, gardé par les survivants. Un village principal
+       * conquis livre aussi les bourgs de son joueur (boroughs), sans garnison.
+       */
+      conquered?: { site: string; name: string; boroughs?: { site: string; name: string }[] }
     }
 
 /** Commandes de mouvement de ressources, émises par un autre module et non par le joueur. */
@@ -2270,6 +2273,19 @@ export function decide(state: VillageState, command: VillageCommand, now: number
               at: now,
             },
           })
+          // Les bourgs du vaincu tombent avec son village, garnisons comprises.
+          for (const colony of Object.values(state.colonies)) {
+            if (!colony.borough) continue
+            events.push({
+              type: 'ColonyLost',
+              data: {
+                colonyId: colony.colonyId,
+                site: colony.tileId,
+                to: command.attackerId,
+                at: now,
+              },
+            })
+          }
         }
         return { ok: true, events }
       }
@@ -2338,6 +2354,19 @@ export function decide(state: VillageState, command: VillageCommand, now: number
               at: now,
             },
           },
+          // Bourgs du village conquis : bâtiments rasés, sans garnison.
+          ...(conquered.boroughs ?? []).map(
+            (borough): VillageEvent => ({
+              type: 'ColonyConquered',
+              data: {
+                colonyId: `${command.raidId}:${borough.site}`,
+                name: borough.name,
+                tileId: borough.site,
+                garrison: {},
+                at: now,
+              },
+            }),
+          ),
         ],
       }
     }

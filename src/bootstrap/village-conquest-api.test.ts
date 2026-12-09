@@ -83,13 +83,31 @@ async function setup() {
   const lands = [tileIdOf({ x: home.x + 1, y: home.y }), tileIdOf({ x: home.x - 1, y: home.y })]
   await seize(api, NINA, 'Brumeval', lands)
   await endow(api, NINA, { soldier: 20 })
+  // Nina a aussi un bourg, bâti et gardé, à quelques cases de son village.
+  const store = createEventStore(api.db)
+  const stream = `village-${NINA}`
+  const borough = tileIdOf({ x: home.x, y: home.y + 4 })
+  await store.append(stream, (await store.read(stream)).length, [
+    {
+      type: 'ColonyFounded',
+      data: { colonyId: 'b1', name: 'Hautbourg', tileId: borough, cost: {}, at: T0 },
+    },
+    {
+      type: 'SiteUnified',
+      data: { unificationId: 'u1', site: borough, kind: 'colony', rank: 1, at: T0 },
+    },
+    {
+      type: 'ColonyUpgraded',
+      data: { colonyId: 'b1', building: 'wall', toLevel: 1, cost: {}, at: T0 },
+    },
+  ] as unknown as NewEvent[])
   await settle(api)
-  return { api, nina, lands }
+  return { api, nina, lands, borough }
 }
 
 describe('Conquête du village principal', () => {
   it('prend les terres et le village, qui devient un bourg ; le vaincu perd son armée', async () => {
-    const { api, nina, lands } = await setup()
+    const { api, nina, lands, borough } = await setup()
     // 20 soldats et des défenses décuplées : 240 + 10 × 40 = 640, contre 60 × 28 = 1 680.
     await endow(api, 'alice', { knight: 60 })
     const ninaStock = (await villageOf(api, NINA)).stock
@@ -111,8 +129,15 @@ describe('Conquête du village principal', () => {
     expect(fallen.stock.wood).toBeGreaterThanOrEqual(ninaStock.wood)
     expect(fallen.reports[0]).toMatchObject({ role: 'defense', outcome: 'defeat', conquest: true })
 
+    // Le bourg de Nina tombe avec son village : il passe à Alice, bâtiments rasés.
+    expect(fallen.colonies).toEqual([])
+    expect(fallen.rank).toBe(0)
     const alice = await villageOf(api)
-    expect(alice.colonies).toMatchObject([{ tileId: site, name: 'Brumeval', borough: true }])
+    expect(alice.colonies).toMatchObject([
+      { tileId: site, name: 'Brumeval', borough: true },
+      { tileId: borough, name: 'Hautbourg', borough: true, garrison: {}, wall: { level: 0 } },
+    ])
+    expect(alice.rank).toBe(2)
     expect(alice.colonies[0]?.garrison.knight).toBeGreaterThan(0)
     expect(alice.campaigns).toEqual([])
     const territory = (await (await api.get('/api/territory')).json()) as TerritoryMap
@@ -124,7 +149,8 @@ describe('Conquête du village principal', () => {
     }
     const map = (await (await api.get('/api/map')).json()) as WorldMap
     expect(map.villages.map((v) => v.playerId)).toEqual(['alice'])
-    expect(map.colonies).toMatchObject([{ tileId: site, playerId: 'alice', borough: true }])
+    expect(map.colonies).toHaveLength(2)
+    expect(map.colonies.every((c) => c.playerId === 'alice' && c.borough)).toBe(true)
 
     // Le vaincu relève son village ailleurs, et on ne peut plus l'attaquer avant cela.
     expect(

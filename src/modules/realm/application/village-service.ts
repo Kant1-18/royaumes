@@ -217,25 +217,34 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
       }
       const messages: NewMessage[] = []
       // Bourg conquis : il passe à l'attaquant, avec ses terres et son titre.
-      const lost = decision.events.find((event) => event.type === 'ColonyLost')
-      const borough = lost?.type === 'ColonyLost' ? state.colonies[lost.data.colonyId] : undefined
-      // Village principal conquis : il devient un bourg du vainqueur, qui en prend le nom.
+      const lost = decision.events.flatMap((event) =>
+        event.type === 'ColonyLost' ? [state.colonies[event.data.colonyId]] : [],
+      )
+      const borough = lost[0]
+      // Village principal conquis : il devient un bourg du vainqueur, qui en prend le nom, et
+      // ses bourgs tombent avec lui.
       const fallen = decision.events.find((event) => event.type === 'VillageConquered')
       const colony =
         fallen?.type === 'VillageConquered'
           ? { tileId: fallen.data.site, name: state.name }
           : borough
-      if (lost?.type === 'ColonyLost' || fallen?.type === 'VillageConquered') {
-        const conquest: Conquest = {
-          conquestId: request.raidId,
-          site: colony?.tileId as string,
+      const boroughs = fallen
+        ? lost.flatMap((c) => (c ? [{ site: c.tileId, name: c.name }] : []))
+        : []
+      const conquest = (site: string, village: boolean, suffix = ''): NewMessage => {
+        const payload: Conquest = {
+          conquestId: `${request.raidId}${suffix}`,
+          site,
           from: request.defenderId,
           to: request.attackerId,
           toName: request.attackerName,
-          ...(fallen ? { village: true } : {}),
+          ...(village ? { village: true } : {}),
         }
-        messages.push({ topic: TERRITORY_TOPICS.conquest, payload: conquest })
+        return { topic: TERRITORY_TOPICS.conquest, payload }
       }
+      // Le village d'abord : toutes les terres passent ; puis chaque bourg, avec son titre.
+      if (colony) messages.push(conquest(colony.tileId, !!fallen))
+      for (const b of boroughs) messages.push(conquest(b.site, false, `:${b.site}`))
       for (const event of decision.events) {
         if (event.type !== 'RaidDefended') continue
         const { data } = event
@@ -249,7 +258,15 @@ export function createVillageService(repo: VillageRepository, clock = () => Date
           attackerLosses: data.attackerLosses,
           defenderLosses: data.defenderLosses,
           loot: data.loot,
-          ...(colony ? { conquered: { site: colony.tileId, name: colony.name } } : {}),
+          ...(colony
+            ? {
+                conquered: {
+                  site: colony.tileId,
+                  name: colony.name,
+                  ...(boroughs.length > 0 ? { boroughs } : {}),
+                },
+              }
+            : {}),
         }
         // Les survivants refont le chemin de l'aller ; un raid ancien rentre en ligne droite.
         // Les conquérants restent au bourg : la nouvelle est aussitôt connue.
