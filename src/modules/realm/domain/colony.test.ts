@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { COLONY_BASE_COST, MAX_COLONIES } from './catalog'
+import { COLONY_BASE_COST } from './catalog'
 import {
   colonyCap,
   colonyCost,
@@ -73,18 +73,20 @@ describe('Village - colonies', () => {
     })
   })
 
-  it('fait croître le coût, puis limite le nombre de colonies', () => {
+  it('fait croître le coût de chaque colonie, sans en limiter le nombre', () => {
     expect(colonyCost(1).wood).toBe((COLONY_BASE_COST.wood ?? 0) * 3)
     const many: VillageState = {
       ...rich,
       colonies: Object.fromEntries(
-        Array.from({ length: MAX_COLONIES }, (_, i) => [
+        Array.from({ length: 8 }, (_, i) => [
           `c${i}`,
           { colonyId: `c${i}`, name: 'x', tileId: `${i}-0`, levels: rich.levels, foundedAt: T0 },
         ]),
       ),
     }
-    expect(found(many)).toEqual({ ok: false, error: { code: 'COLONY_LIMIT', max: MAX_COLONIES } })
+    expect(toView(many, T0).nextColonyCost).toEqual(colonyCost(8))
+    const missing = found(many)
+    expect(missing.ok || missing.error.code).not.toBe('COLONY_LIMIT')
   })
 
   it('plafonne ses bâtiments à la moitié du village principal, et produit', () => {

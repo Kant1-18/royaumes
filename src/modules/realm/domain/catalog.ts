@@ -359,7 +359,6 @@ export const COLONY_BUILDINGS = ['sawmill', 'quarry', 'mine', 'farm', 'smelter']
 export type ColonyBuilding = (typeof COLONY_BUILDINGS)[number]
 
 /** Nombre maximal de colonies d'un joueur. */
-export const MAX_COLONIES = 5
 
 /** Coût de la première colonie ; chaque colonie suivante coûte COLONY_COST_GROWTH fois plus. */
 export const COLONY_BASE_COST: Partial<Stock> = {

@@ -26,7 +26,6 @@ import {
   GOLD_PER_TRAINING_MINUTE,
   type Levels,
   MAX_BATCH,
-  MAX_COLONIES,
   MAX_LEVEL,
   MOTTO_MAX,
   REPORTS_KEPT,
@@ -682,7 +681,6 @@ export type DomainError =
   | { code: 'SAPPERS_REQUIRED'; count: number }
   | { code: 'TILE_NOT_HELD' }
   | { code: 'TILE_ALREADY_SETTLED' }
-  | { code: 'COLONY_LIMIT'; max: number }
   | { code: 'COLONY_NOT_FOUND' }
   | { code: 'COLONY_LEVEL_CAP'; building: ColonyBuilding | 'wall'; max: number }
 
@@ -1519,9 +1517,6 @@ export function decide(state: VillageState, command: VillageCommand, now: number
     case 'FoundColony': {
       if (!state.founded) return { ok: false, error: { code: 'NOT_FOUNDED' } }
       const colonies = Object.values(state.colonies)
-      if (colonies.length >= MAX_COLONIES) {
-        return { ok: false, error: { code: 'COLONY_LIMIT', max: MAX_COLONIES } }
-      }
       if (colonies.some((colony) => colony.tileId === command.tileId)) {
         return { ok: false, error: { code: 'TILE_ALREADY_SETTLED' } }
       }
@@ -1827,12 +1822,8 @@ export function decide(state: VillageState, command: VillageCommand, now: number
         return { ok: false, error: { code: 'CANNOT_ATTACK_SELF' } }
       }
       if (command.targetName === null) return { ok: false, error: { code: 'TARGET_NOT_FOUND' } }
-      // Conquérir un bourg demande une place de colonie libre.
-      if (command.conquest) {
-        if (!command.site) return { ok: false, error: { code: 'TARGET_NOT_FOUND' } }
-        if (Object.keys(state.colonies).length >= MAX_COLONIES) {
-          return { ok: false, error: { code: 'COLONY_LIMIT', max: MAX_COLONIES } }
-        }
+      if (command.conquest && !command.site) {
+        return { ok: false, error: { code: 'TARGET_NOT_FOUND' } }
       }
       const units = Object.fromEntries(
         Object.entries(command.units).filter(([, count]) => (count ?? 0) > 0),
@@ -2010,7 +2001,7 @@ export interface VillageView {
   tiles: { tileId: string; yield: Partial<Stock> }[]
   /** Colonies, de la plus ancienne à la plus récente. */
   colonies: ColonyView[]
-  /** Coût de la prochaine colonie ; null lorsque le nombre maximal est atteint. */
+  /** Coût de la prochaine colonie : il croît avec le nombre de colonies, sans limite. */
   nextColonyCost: Partial<Stock> | null
   /** Rang de noblesse : nombre de territoires unifiés (1 baron … 6 roi). */
   rank: number
@@ -2108,10 +2099,7 @@ export function toView(state: VillageState, now: number): VillageView {
     colonies: Object.values(current.colonies)
       .sort((a, b) => a.foundedAt - b.foundedAt)
       .map((colony) => colonyView(colony, current.levels)),
-    nextColonyCost:
-      Object.keys(current.colonies).length >= MAX_COLONIES
-        ? null
-        : colonyCost(Object.keys(current.colonies).length),
+    nextColonyCost: colonyCost(Object.keys(current.colonies).length),
     rank: current.rank ?? 0,
     asOf: now,
   }

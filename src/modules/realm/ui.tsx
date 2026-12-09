@@ -61,7 +61,6 @@ import {
   hexOf,
   isClaimable,
   MAX_BATCH,
-  MAX_COLONIES,
   MAX_LEVEL,
   MAX_MARCH,
   MAX_RAID_MARCH,
@@ -121,7 +120,6 @@ const ERRORS: Record<ApiError['code'], string> = {
   SAPPERS_REQUIRED: 'Il faut au moins 2 sapeurs pour franchir ou occuper la montagne.',
   TILE_NOT_HELD: 'Une colonie se fonde sur une case que vous tenez.',
   TILE_ALREADY_SETTLED: 'Une colonie occupe déjà cette case.',
-  COLONY_LIMIT: 'Vous avez atteint le nombre maximal de colonies.',
   COLONY_NOT_FOUND: "Cette colonie n'existe pas.",
   COLONY_LEVEL_CAP: 'Améliorez d’abord ce bâtiment au village principal.',
 }
@@ -427,7 +425,7 @@ export function VillageScreen({ userId }: { userId: string }) {
       key: 'colonies',
       label: 'Colonies',
       icon: 'houses',
-      badge: `${view.colonies.length}/${MAX_COLONIES}`,
+      badge: String(view.colonies.length),
     },
     {
       key: 'blason',
@@ -873,10 +871,7 @@ function ColoniesPanel({
     <section className="panel" aria-label="Colonies">
       <div className="screen-head" style={{ marginBottom: 12 }}>
         <h2 style={{ margin: 0 }}>
-          <Icon name="houses" /> Colonies{' '}
-          <span className="badge">
-            {view.colonies.length} / {MAX_COLONIES}
-          </span>
+          <Icon name="houses" /> Colonies <span className="badge">{view.colonies.length}</span>
         </h2>
         {view.nextColonyCost && (
           <span className="cost-block">
@@ -1982,8 +1977,6 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
   /** Panneau d'un bourg rival : il se pille comme un village, derrière son propre rempart. */
   function boroughPanel(target: MapColony) {
     const lord = villages.find((v) => v.playerId === target.playerId)
-    // Une conquête demande une place de colonie libre.
-    const canConquer = (view?.nextColonyCost ?? null) !== null
     const travel =
       sent > 0 && route ? 2 * marchStepMs(sending, route.path.length) * route.path.length : null
     const at = hexOf(target.tileId) as Hex
@@ -2039,7 +2032,7 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
         <motion.button
           type="button"
           className="attack"
-          disabled={sent === 0 || !route || drawing || !canConquer}
+          disabled={sent === 0 || !route || drawing}
           whileTap={sent > 0 ? { scale: 0.95 } : undefined}
           onClick={() =>
             launch(
@@ -2053,9 +2046,6 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
         >
           <Icon name="crown" /> Conquérir ce bourg
         </motion.button>
-        {!canConquer && (
-          <p className="muted">Il vous faut une place de colonie libre pour conquérir un bourg.</p>
-        )}
       </>
     )
   }
@@ -2314,9 +2304,7 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
                   </button>
                 </div>
               </>
-            ) : (
-              <p className="muted">Vous avez fondé le nombre maximal de colonies.</p>
-            )}
+            ) : null}
           </div>
         )}
         {isMine && !owned?.unified && (
