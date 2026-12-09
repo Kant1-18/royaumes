@@ -1,20 +1,3 @@
-import {
-  Anvil,
-  Axe,
-  BrickWall,
-  Castle,
-  Crown,
-  FlameKindling,
-  Gem,
-  type LucideIcon,
-  Mountain,
-  Pickaxe,
-  Shield,
-  Sword,
-  Tent,
-  TreePine,
-  Wheat,
-} from 'lucide-react'
 import type { ReactElement } from 'react'
 import { HERALDRY } from './heraldry'
 
@@ -428,39 +411,13 @@ const ICONS = {
   ),
 } satisfies Record<string, ReactElement>
 
-/**
- * Icônes de la bibliothèque Lucide (celle de shadcn/ui), d'un dessin plus net et mieux
- * équilibré : elles servent aux objets forgés et aux bâtiments. Leur nom porte
- * le préfixe « lu- ».
- */
-const LUCIDE = {
-  'lu-castle': Castle,
-  'lu-crown': Crown,
-  'lu-axe': Axe,
-  'lu-pickaxe': Pickaxe,
-  'lu-shield': Shield,
-  'lu-sword': Sword,
-  'lu-pine': TreePine,
-  'lu-mountain': Mountain,
-  'lu-gem': Gem,
-  'lu-anvil': Anvil,
-  'lu-wheat': Wheat,
-  'lu-furnace': FlameKindling,
-  'lu-tent': Tent,
-  'lu-wall': BrickWall,
-} satisfies Record<string, LucideIcon>
-
-/**
- * Nom d'une icône du jeu : dessinée pour le jeu, tirée de Lucide (« lu- »), ou emblème
- * héraldique de game-icons.net (« gi- »).
- */
-export type IconName = keyof typeof ICONS | keyof typeof LUCIDE | keyof typeof HERALDRY
+/** Nom d'une icône du jeu : dessinée pour le jeu, ou tirée de game-icons.net (« gi- »). */
+export type IconName = keyof typeof ICONS | keyof typeof HERALDRY
 
 /** Vrai si le nom désigne une icône du jeu. */
-export const isIconName = (name: string): name is IconName =>
-  name in ICONS || name in LUCIDE || name in HERALDRY
+export const isIconName = (name: string): name is IconName => name in ICONS || name in HERALDRY
 
-/** Épaisseur du trait commune aux deux jeux d'icônes. */
+/** Épaisseur du trait des icônes dessinées pour le jeu. */
 const STROKE = 1.8
 
 /**
@@ -468,18 +425,13 @@ const STROKE = 1.8
  * Un nom inconnu donne un losange neutre.
  */
 export function IconPaths({ name }: { name: string }) {
-  // Un emblème héraldique est une silhouette pleine, dessinée sur une grille de 512.
+  // Une icône de game-icons.net est une silhouette pleine, dessinée sur une grille de 512.
   if (name in HERALDRY) {
     return (
       <svg width={24} height={24} viewBox="0 0 512 512" aria-hidden="true">
         <path fill="currentColor" d={HERALDRY[name as keyof typeof HERALDRY]} />
       </svg>
     )
-  }
-  // Une icône Lucide est un élément <svg> complet : imbriqué, il occupe la même grille.
-  if (name in LUCIDE) {
-    const Lucide = LUCIDE[name as keyof typeof LUCIDE]
-    return <Lucide width={24} height={24} strokeWidth={STROKE} absoluteStrokeWidth={false} />
   }
   return (
     <g

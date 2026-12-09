@@ -75,7 +75,7 @@ export function AccountScreen() {
       <section className="panel credits" aria-label="Crédits">
         <h2>Crédits</h2>
         <p className="muted">
-          Emblèmes, ressources et unités :{' '}
+          Emblèmes, ressources, unités, bâtiments et objets :{' '}
           <a href="https://game-icons.net" target="_blank" rel="noreferrer">
             game-icons.net
           </a>{' '}
@@ -83,11 +83,7 @@ export function AccountScreen() {
           <a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noreferrer">
             CC BY 3.0
           </a>
-          . Icônes des bâtiments et des objets :{' '}
-          <a href="https://lucide.dev" target="_blank" rel="noreferrer">
-            Lucide
-          </a>
-          , sous licence ISC.
+          .
         </p>
       </section>
     </>
