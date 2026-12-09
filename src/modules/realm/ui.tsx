@@ -1524,7 +1524,7 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
   const [error, setError] = useState<string | null>(null)
   const [selected, setSelected] = useState<string | null>(null)
   // Menu ouvert dans le volet de la carte, quand aucune case n'est choisie.
-  const [menu, setMenu] = useState<'army' | 'marches' | 'reports' | null>(null)
+  const [menu, setMenu] = useState<'army' | 'marches' | 'reports'>('army')
   const [units, setUnits] = useState<Army>(NO_UNITS)
   const [detail, setDetail] = useState<TileDetail | null>(null)
   const [colonyName, setColonyName] = useState('')
@@ -1615,24 +1615,22 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
       return
     }
     setSelected(tileId)
-    setMenu(null)
     setDrawn(null)
   }
 
-  /** Ouvre un menu dans le volet, ou le referme s'il est déjà ouvert. */
+  /** Ouvre un menu dans le panneau de droite. */
   function openMenu(next: 'army' | 'marches' | 'reports') {
     setError(null)
     setSelected(null)
     setDrawing(false)
     setDrawn(null)
-    setMenu((current) => (current === next ? null : next))
+    setMenu(next)
   }
 
-  /** Referme le volet : plus de case choisie, ni de menu, ni de chemin en cours de tracé. */
+  /** Revient au menu : plus de case choisie, ni de chemin en cours de tracé. */
   function close() {
     setError(null)
     setSelected(null)
-    setMenu(null)
     setDrawing(false)
     setDrawn(null)
   }
@@ -2550,77 +2548,62 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
           highlight={missing}
         />
 
-        {/* Menus de la carte : chacun s'ouvre dans le volet, par-dessus la carte. */}
-        <nav className="war-menu" aria-label="Menus de la carte">
-          <button
-            type="button"
-            aria-label="Mon village"
-            aria-pressed={selected === tileIdOf(home)}
-            onClick={() => choose(tileIdOf(home))}
-          >
-            <Icon name="castle" /> <span>Mon village</span>
-          </button>
-          <button
-            type="button"
-            aria-label="Armée"
-            aria-pressed={menu === 'army'}
-            onClick={() => openMenu('army')}
-          >
-            <Icon name="swords" /> <span>Armée</span>
-            <b className="menu-count">{headcount(army)}</b>
-          </button>
-          <button
-            type="button"
-            aria-label="Marches"
-            aria-pressed={menu === 'marches'}
-            onClick={() => openMenu('marches')}
-          >
-            <Icon name="flag" /> <span>Marches</span>
-            {marching > 0 && <b className="menu-count">{marching}</b>}
-          </button>
-          <button
-            type="button"
-            aria-label="Rapports"
-            aria-pressed={menu === 'reports'}
-            onClick={() => openMenu('reports')}
-          >
-            <Icon name="scales" /> <span>Rapports</span>
-            {view.reports.length > 0 && <b className="menu-count">{view.reports.length}</b>}
-          </button>
-        </nav>
-
-        <AnimatePresence>
-          {drawer && (
-            <motion.aside
-              className="panel war-drawer"
-              aria-label="Volet de la carte"
-              initial={{ opacity: 0, x: 24 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: 24 }}
-              transition={SPRING}
+        {/* Panneau des menus, à droite de la carte : un menu, ou la case choisie. */}
+        <aside className="panel war-side" aria-label="Panneau de la carte">
+          <nav className="war-menu" aria-label="Menus de la carte">
+            <button
+              type="button"
+              aria-label="Mon village"
+              aria-pressed={selected === tileIdOf(home)}
+              onClick={() => choose(tileIdOf(home))}
             >
-              <button
-                type="button"
-                className="ghost drawer-close"
-                aria-label="Fermer"
-                onClick={close}
-              >
-                ×
-              </button>
-              <AnimatePresence mode="wait">
-                <motion.div
-                  key={selected ?? menu ?? 'none'}
-                  initial={{ opacity: 0, y: 8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -8 }}
-                >
-                  {drawer}
-                  {errorLine}
-                </motion.div>
-              </AnimatePresence>
-            </motion.aside>
+              <Icon name="castle" /> <span>Mon village</span>
+            </button>
+            <button
+              type="button"
+              aria-label="Armée"
+              aria-pressed={!selected && menu === 'army'}
+              onClick={() => openMenu('army')}
+            >
+              <Icon name="swords" /> <span>Armée</span>
+              <b className="menu-count">{headcount(army)}</b>
+            </button>
+            <button
+              type="button"
+              aria-label="Marches"
+              aria-pressed={!selected && menu === 'marches'}
+              onClick={() => openMenu('marches')}
+            >
+              <Icon name="flag" /> <span>Marches</span>
+              {marching > 0 && <b className="menu-count">{marching}</b>}
+            </button>
+            <button
+              type="button"
+              aria-label="Rapports"
+              aria-pressed={!selected && menu === 'reports'}
+              onClick={() => openMenu('reports')}
+            >
+              <Icon name="scales" /> <span>Rapports</span>
+              {view.reports.length > 0 && <b className="menu-count">{view.reports.length}</b>}
+            </button>
+          </nav>
+          {selected && (
+            <button type="button" className="ghost war-back" onClick={close}>
+              ← Retour au menu
+            </button>
           )}
-        </AnimatePresence>
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={selected ?? menu}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+            >
+              {drawer}
+              {errorLine}
+            </motion.div>
+          </AnimatePresence>
+        </aside>
       </div>
     </>
   )

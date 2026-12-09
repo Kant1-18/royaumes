@@ -569,32 +569,29 @@ a.button {
 /* ---------------------------------------------------------------------------
  * Guerre : carte du royaume et panneau d'attaque.
  * ------------------------------------------------------------------------- */
-/* La carte occupe toute la largeur et presque toute la hauteur de l'écran ; les actions
-   s'ouvrent dans un volet posé par-dessus, et les menus dans une barre flottante. */
-.war-stage { position: relative; height: calc(100dvh - 240px); min-height: 520px; margin-bottom: 16px; }
-/* Sur un grand écran, la carte déborde de la colonne de texte, jusqu'aux bords de la fenêtre. */
+/* La carte, carrée, à gauche ; à droite, le panneau des menus, de la même hauteur. */
+.war-stage { --map-size: min(calc(100dvh - 250px), 62vw); display: grid; grid-template-columns: var(--map-size) minmax(320px, 1fr); gap: 16px; align-items: start; margin-bottom: 16px; }
+.war-stage .hex-map { aspect-ratio: 1 / 1; width: 100%; }
+/* Sur un grand écran, l'ensemble déborde de la colonne de texte, jusqu'aux bords de la fenêtre. */
 @media (min-width: 1240px) {
-  .war-stage { left: 50%; width: min(1760px, calc(100vw - 48px)); margin-left: calc(-1 * min(880px, 50vw - 24px)); }
+  .war-stage { position: relative; left: 50%; width: min(1760px, calc(100vw - 48px)); margin-left: calc(-1 * min(880px, 50vw - 24px)); }
 }
-.war-stage .hex-map { aspect-ratio: auto; height: 100%; }
-.war-menu { position: absolute; top: 12px; left: 12px; z-index: 3; display: flex; flex-wrap: wrap; gap: 6px; max-width: calc(100% - 80px); }
-.war-menu button { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 999px; font-size: 0.9rem; background: rgb(10 12 18 / 0.78); color: var(--ink); border: 1px solid var(--panel-border); box-shadow: 0 8px 20px -10px rgb(0 0 0 / 0.7); backdrop-filter: blur(6px); }
+.war-side { height: var(--map-size); overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 10px; }
+.war-side h2 { margin: 4px 0; font-family: var(--font-display); }
+.war-side > div > button.ghost { width: 100%; margin-top: 10px; }
+.war-side .offers, .war-side .reports { margin-top: 10px; }
+.war-menu { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 10px; border-bottom: 1px solid var(--panel-border); }
+.war-menu button { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 999px; font-size: 0.88rem; background: rgb(255 255 255 / 0.05); color: var(--ink); border: 1px solid var(--panel-border); box-shadow: none; }
 .war-menu button[aria-pressed='true'] { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
 .menu-count { min-width: 1.6em; padding: 0 6px; border-radius: 999px; background: rgb(255 255 255 / 0.14); font-size: 0.78rem; text-align: center; font-variant-numeric: tabular-nums; }
 .war-menu button[aria-pressed='true'] .menu-count { background: rgb(0 0 0 / 0.18); }
-.war-drawer { position: absolute; top: 12px; right: 60px; max-height: calc(100% - 24px); z-index: 4; width: min(420px, calc(100% - 84px)); overflow-y: auto; overscroll-behavior: contain; padding-top: 8px; background: var(--panel-solid); }
-.drawer-close { position: sticky; top: 0; float: right; z-index: 1; width: 36px; height: 36px; padding: 0; border-radius: 50%; font-size: 1.3rem; line-height: 1; margin: 0 0 4px 8px; }
-.war-drawer h2 { margin: 4px 0; font-family: var(--font-display); }
-.war-drawer > div > button.ghost { width: 100%; margin-top: 10px; }
-.war-drawer .offers, .war-drawer .reports { margin-top: 10px; }
+.war-back { align-self: flex-start; padding: 4px 10px; font-size: 0.85rem; }
+@media (max-width: 900px) {
+  /* Écran étroit : la carte carrée prend toute la largeur, le panneau passe dessous. */
+  .war-stage { --map-size: auto; grid-template-columns: 1fr; }
+  .war-side { height: auto; max-height: none; }
+}
 @media (max-width: 700px) {
-  /* Téléphone : la carte prend l'écran ; le volet monte du bas, la barre de menus en haut. */
-  .war-stage { height: calc(100dvh - 190px); min-height: 440px; }
-  .war-menu { top: 8px; left: 8px; max-width: calc(100% - 64px); gap: 4px; }
-  .war-menu button { padding: 7px 10px; font-size: 0.82rem; }
-  .war-menu button span { display: none; }
-  .war-drawer { top: auto; left: 8px; right: 8px; bottom: 8px; width: auto; max-height: 64%; }
-  /* En-tête resserré : la carte remonte et occupe l'écran. */
   .war-head { margin-bottom: 8px; }
   .war-head .eyebrow, .war-head .badge { display: none; }
   .war-head h1 { font-size: 1.5rem; margin: 0; }
@@ -614,7 +611,6 @@ a.button {
   .hex-legend { display: none; }
   /* Sur un téléphone, la carte est presque carrée : plus de cases visibles d'un coup. */
   .hex-map { aspect-ratio: 1 / 1.05; }
-  .war-stage .hex-map { aspect-ratio: auto; }
   .hex-controls { top: 8px; right: 8px; }
   .hex-controls button { width: 40px; height: 40px; }
   .screen-head .badge, .screen-head .status { font-size: 0.72rem; padding: 3px 8px; }
