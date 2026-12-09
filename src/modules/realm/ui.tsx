@@ -1441,6 +1441,8 @@ function ArmyPicker({
   onChange: (units: Army) => void
 }) {
   const available = UNITS.filter((unit) => army[unit] > 0)
+  // Toute l'armée présente est-elle déjà choisie ?
+  const whole = available.length > 0 && available.every((unit) => units[unit] >= army[unit])
   if (available.length === 0) {
     return (
       <p className="muted">
@@ -1503,8 +1505,14 @@ function ArmyPicker({
           </div>
         )
       })}
-      <button type="button" className="ghost" onClick={() => onChange(army)}>
-        Toute l'armée
+      {/* Bascule : tout prendre, ou, si tout est déjà pris, tout retirer de la sélection. */}
+      <button
+        type="button"
+        className="ghost"
+        aria-pressed={whole}
+        onClick={() => onChange(whole ? (unitsOf(0) as Army) : army)}
+      >
+        {whole ? 'Retirer toute l’armée' : 'Toute l’armée'}
       </button>
     </div>
   )
