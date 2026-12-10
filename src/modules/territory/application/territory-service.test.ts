@@ -109,3 +109,22 @@ describe('Service du Territoire - marche', () => {
     })
   })
 })
+
+describe('Service du Territoire - cœur protégé', () => {
+  const guarded = () =>
+    createTerritoryService(repo, reader, async () => null, {
+      clock: () => Date.UTC(2026, 0, 1),
+      sites: async () => [{ tileId: '20-20', playerId: 'g1~bob', kind: 'village' }],
+    })
+
+  it("n'établit aucune expédition à 3 cases d'une capitale adverse", async () => {
+    const seat = (id: string, tileId: string) => ({
+      ...arrival(id, tileId, 1),
+      playerId: 'g1~alice',
+    })
+    await guarded().arrive(seat('c1', '22-20'))
+    expect(await repo.heldTiles('g1')).toEqual([])
+    await guarded().arrive(seat('c2', '25-20'))
+    expect(await repo.heldTiles('g1')).toEqual(['25-20'])
+  })
+})

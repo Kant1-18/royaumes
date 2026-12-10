@@ -101,7 +101,14 @@ export function createApi({
   const seedOf = (game: string) => games.service.seedOf(game)
   const realm =
     remoteRealm ??
-    createRealmModule({ store, clock, dispatch: () => dispatcher.dispatch(), kick, seedOf })
+    createRealmModule({
+      store,
+      clock,
+      dispatch: () => dispatcher.dispatch(),
+      kick,
+      seedOf,
+      startOf: async (game) => (await games.service.record(game))?.createdAt ?? null,
+    })
   const games = createGamesModule({
     db,
     clock,

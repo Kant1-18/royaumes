@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { GameView, SeatView } from '@/modules/games/contracts'
 import type { WorldMap } from '@/modules/map/contracts'
-import type { VillageView } from '@/modules/realm/contracts'
+import { hexDistance, type VillageView } from '@/modules/realm/contracts'
 import { createTestApi } from './testing'
 
 type TestApi = Awaited<ReturnType<typeof createTestApi>>
@@ -109,6 +109,33 @@ describe('Parties', () => {
       units: { soldier: 1 },
     })
     expect(raid.status).toBe(404)
+  })
+
+  it('isole les capitales : écart de départ et paix de 48 h', async () => {
+    const api = await createTestApi()
+    const seat = await createGame(api, 'alice', 'Paix')
+    await call(
+      api,
+      'POST',
+      `/api/games/${seat.gameId}/join`,
+      'carol',
+      undefined,
+      seatInput('Cendrelac'),
+    )
+    const alice = await villageIn(api, 'alice', seat.gameId)
+    const carol = await villageIn(api, 'carol', seat.gameId)
+    // Distance entre les deux capitales : au moins l'écart de départ.
+    expect(alice?.home && carol?.home).toBeTruthy()
+    if (alice?.home && carol?.home) {
+      expect(hexDistance(alice.home, carol.home)).toBeGreaterThanOrEqual(12)
+    }
+
+    const raid = await call(api, 'POST', '/api/realm/village/raids', 'alice', seat.gameId, {
+      targetId: `${seat.gameId}~carol`,
+      units: { soldier: 1 },
+    })
+    expect(raid.status).toBe(409)
+    expect((await raid.json()).error.code).toBe('PEACE')
   })
 
   it('passe une partie close en consultation seule', async () => {

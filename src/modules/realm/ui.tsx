@@ -48,6 +48,7 @@ import {
   type Campaign,
   COLONY_BUILDINGS,
   COLONY_RANGE,
+  CORE_RADIUS,
   type ColonyBuilding,
   type ColonyView,
   canEnter,
@@ -147,6 +148,7 @@ const ERRORS: Record<ApiError['code'], string> = {
   HARBOR_REQUIRED: 'Améliorez d’abord votre port pour construire ce navire.',
   DECISION_LOCKED: 'Unifiez d’abord le territoire de votre village.',
   DECISION_COOLDOWN: 'Cette décision a déjà été prise récemment.',
+  PEACE: 'Paix de départ : aucun raid pendant les 48 premières heures de la partie.',
   FLEET_REQUIRED:
     'La mer ne se franchit qu’en flotte : il faut des navires qui portent toutes vos troupes (20 par transport, 5 par navire de guerre).',
 }
@@ -2475,7 +2477,11 @@ export function WarScreen({ userId }: { userId: string }) {
     const claimable = isClaimable(at, seed)
     const origin = expeditionOrigin(settlements, at)
     const distance = Math.min(...settlements.map((place) => hexDistance(place.hex, at)))
-    const inRange = origin !== null && !colonyHere
+    // Cœur protégé de la capitale d'un autre seigneur : aucune expédition ne s'y établit.
+    const core = villages.find(
+      (v) => !v.me && hexDistance(v, at) <= CORE_RADIUS && hexDistance(v, at) > 0,
+    )
+    const inRange = origin !== null && !colonyHere && !core
     const yields = Object.entries(yieldOf(at, seed))
     const isMine = owned?.ownerId === userId
     const travel =
@@ -2518,6 +2524,11 @@ export function WarScreen({ userId }: { userId: string }) {
             !origin &&
             ` · hors de portée (${EXPEDITION_RANGE} cases du village, ${COLONY_RANGE} d'une colonie, ${UNIFIED_REACH} d'une terre unifiée)`}
         </p>
+        {core && (
+          <p className="muted">
+            <Icon name="shield" /> Cœur protégé de {core.name} : aucune expédition ne s'y établit.
+          </p>
+        )}
         {colonyHere && (
           <p className="tile-owner">
             <Icon name={colonyHere.borough ? 'castle' : 'houses'} />{' '}

@@ -29,15 +29,24 @@ export interface RealmModuleDeps {
   kick?: () => void
   /** Graine de la carte d'une partie, fournie par le module Parties. */
   seedOf?: (game: string) => Promise<number | null>
+  /** Début d'une partie, fourni par le module Parties. */
+  startOf?: (game: string) => Promise<number | null>
 }
 
 /**
  * Fabrique du module : assemble l'adaptateur, le service, l'API, la règle du canal et les
  * gestionnaires de messages, que la racine de composition confie au distributeur.
  */
-export function createRealmModule({ store, clock, dispatch, kick, seedOf }: RealmModuleDeps) {
+export function createRealmModule({
+  store,
+  clock,
+  dispatch,
+  kick,
+  seedOf,
+  startOf,
+}: RealmModuleDeps) {
   const repo = createEventStoreVillageRepository(store)
-  const service = createVillageService(repo, clock, seedOf)
+  const service = createVillageService(repo, clock, seedOf, startOf)
 
   // Règle d'accès au canal temps réel : un joueur n'écoute que son propre village.
   const channelPolicy: ChannelPolicy = {

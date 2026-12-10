@@ -261,6 +261,18 @@ const MIN_CLAIMABLE_AROUND = 14
  */
 export const VILLAGE_SPACINGS = [8, 6, 4, 2, 1] as const
 
+/** Écarts d'une partie : les capitales s'isolent d'au moins 12 cases tant que la carte le permet. */
+export const CAPITAL_SPACINGS = [12, 10, ...VILLAGE_SPACINGS] as const
+
+/**
+ * Cœur protégé d'une capitale : aucun autre seigneur ne prend une case à cette distance d'elle,
+ * où se dressent ses bâtiments.
+ */
+export const CORE_RADIUS = 3
+
+/** Paix de départ : aucune capitale n'est attaquée pendant les premières heures d'une partie. */
+export const PEACE_MS = 48 * 3_600_000
+
 /** Cases à au plus `radius` pas d'une case, elle exclue, dans les limites de la carte. */
 /** Cases de la carte à une distance de 1 à radius d'une case, sans elle. */
 export function hexesWithin(center: Hex, radius: number): Hex[] {
@@ -333,9 +345,10 @@ export function chooseHome(
   occupied: readonly Hex[],
   seed: string,
   mapSeed: MapSeed = 0,
+  spacings: readonly number[] = VILLAGE_SPACINGS,
 ): Hex | null {
   const all = villageSites(mapSeed)
-  for (const spacing of VILLAGE_SPACINGS) {
+  for (const spacing of spacings) {
     const free = all.filter((site) => occupied.every((o) => hexDistance(o, site) >= spacing))
     if (free.length > 0) return free[fingerprint(seed) % free.length] ?? null
   }

@@ -109,6 +109,7 @@ export type { Hex, Settlement, Terrain } from './domain/world'
 export {
   COLONY_RANGE,
   CONTINENT_SEED_BASE,
+  CORE_RADIUS,
   canEnter,
   EXPEDITION_RANGE,
   expeditionOrigin,
@@ -122,6 +123,7 @@ export {
   MAX_RAID_MARCH,
   mapSizeOf,
   neighbours,
+  PEACE_MS,
   SAPPERS_REQUIRED,
   SEA_YIELD,
   shortestPath,

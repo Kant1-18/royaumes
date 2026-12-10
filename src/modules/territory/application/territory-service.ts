@@ -2,12 +2,14 @@ import { ARCHIVE_GAME, gameOf, qualify } from '@/modules/games/contracts'
 import {
   type Army,
   COLONY_RANGE,
+  CORE_RADIUS,
   coordinatesOf,
   EXPEDITION_RANGE,
   type ExpeditionRecallRequest,
   fight,
   type GarrisonArrivedRequest,
   type Hex,
+  hexDistance,
   hexesWithin,
   hexOf,
   isClaimable,
@@ -445,7 +447,22 @@ export function createTerritoryService(
       if ((request.world ?? 0) > map.world) {
         throw new Error(`Carte ${request.world} pas encore adoptée`)
       }
-      const blocked = (await g.villageOwner(request.tileId)) !== null
+      // Un village ou une colonie occupe la case ; ou bien elle est au cœur protégé de la
+      // capitale d'un autre seigneur, où il ne s'établit pas (un raid de passage, si). L'ancienne
+      // partie, fondée avant cette règle, en est exemptée.
+      const center = hexOf(request.tileId)
+      const core =
+        !passing &&
+        gameOf(request.playerId) !== ARCHIVE_GAME &&
+        center !== null &&
+        (await g.sites()).some(
+          (site) =>
+            site.kind === 'village' &&
+            site.playerId !== request.playerId &&
+            site.tileId !== request.tileId &&
+            hexDistance(hexOf(site.tileId) ?? { x: -99, y: -99 }, center) <= CORE_RADIUS,
+        )
+      const blocked = core || (await g.villageOwner(request.tileId)) !== null
       // Sur l'eau, la bataille est navale.
       const hex = hexOf(request.tileId)
       const naval = hex !== null && terrainOf(hex, map.seed) === 'water'

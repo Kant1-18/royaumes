@@ -33,7 +33,18 @@ import {
   type VillageView,
 } from '../domain/village'
 import { addUnits, coordinatesOf, NO_ARMY, travelBetweenMs } from '../domain/war'
-import { chooseHome, hexOf, tileIdOf } from '../domain/world'
+import {
+  CAPITAL_SPACINGS,
+  chooseHome,
+  hexOf,
+  PEACE_MS,
+  tileIdOf,
+  VILLAGE_SPACINGS,
+} from '../domain/world'
+
+/** Écarts entre capitales : larges dans une partie, ceux d'origine dans l'ancienne partie. */
+const spacingsOf = (game: string) => (game === ARCHIVE_GAME ? VILLAGE_SPACINGS : CAPITAL_SPACINGS)
+
 import type { VillageRepository } from './village-repository'
 
 /** Résultat d'une commande : la vue mise à jour, ou l'erreur métier. */
@@ -62,6 +73,8 @@ export function createVillageService(
   clock = () => Date.now(),
   /** Graine de la carte d'une partie, fournie par le module Parties. */
   seedOf: (game: string) => Promise<number | null> = async () => null,
+  /** Début d'une partie, fourni par le module Parties : il ouvre sa paix de départ. */
+  startOf: (game: string) => Promise<number | null> = async () => null,
 ) {
   /**
    * Traite une commande : charger, décider, enregistrer, puis renvoyer la vue.
@@ -128,9 +141,17 @@ export function createVillageService(
     conquest = false,
   ) {
     return withOptimisticRetry(async (): Promise<CommandResult> => {
-      // Un raid ne vise qu'un village de la même partie.
+      // Un raid ne vise qu'un village de la même partie, et aucun pendant la paix de départ.
       if (gameOf(targetId) !== gameOf(userId)) {
         return { ok: false as const, error: { code: 'TARGET_NOT_FOUND' as const } }
+      }
+      const game = gameOf(userId)
+      const startedAt = game === ARCHIVE_GAME ? null : await startOf(game)
+      if (startedAt !== null && clock() < startedAt + PEACE_MS) {
+        return {
+          ok: false as const,
+          error: { code: 'PEACE' as const, until: startedAt + PEACE_MS },
+        }
       }
       const target = await repo.load(targetId)
       const { state, version } = await repo.load(userId)
@@ -485,7 +506,7 @@ export function createVillageService(
    */
   async function foundVillage(userId: string, name: string, lifestyle?: Lifestyle) {
     const { game, world, seed } = await worldOf(userId)
-    const home = chooseHome(await repo.homes(game), userId, seed) ?? undefined
+    const home = chooseHome(await repo.homes(game), userId, seed, spacingsOf(game)) ?? undefined
     return execute(userId, {
       type: 'FoundVillage',
       name,
@@ -508,7 +529,8 @@ export function createVillageService(
    */
   async function joinWorld(userId: string): Promise<CommandResult> {
     const { game, seed } = await worldOf(userId)
-    const home = chooseHome(await repo.homes(game), userId, seed) ?? coordinatesOf(userId)
+    const home =
+      chooseHome(await repo.homes(game), userId, seed, spacingsOf(game)) ?? coordinatesOf(userId)
     return execute(userId, { type: 'JoinWorld', home })
   }
 
