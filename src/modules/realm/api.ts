@@ -218,6 +218,13 @@ export function createRealmApi(
           : c.json({ error: result.error }, STATUS[result.error.code])
       })
 
+      .get('/village/scout/:targetId', async (c) => {
+        const result = await service.scout(c.var.userId, c.req.param('targetId'))
+        return result.ok
+          ? c.json({ army: result.army, wall: result.wall })
+          : c.json({ error: result.error }, result.error.code === 'NOT_ALLOWED' ? 403 : 404)
+      })
+
       .post('/village/raids', validateJson(LaunchRaidInput), async (c) => {
         const { targetId, units, path, site, conquest } = c.req.valid('json')
         const result = await service.launchRaid(c.var.userId, targetId, units, path, site, conquest)

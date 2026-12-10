@@ -61,6 +61,7 @@ import {
   type VillageDecision,
   type VillageStyle,
 } from './catalog'
+import { effectsOf } from './lifestyle'
 import {
   addUnits,
   coordinatesOf,
@@ -828,6 +829,8 @@ export type RaidCommand =
       attackerId: string
       attackerName: string
       units: Partial<Army>
+      /** Mode de vie de l'attaquant : il peut majorer son attaque et son butin. */
+      attackerLifestyle?: Lifestyle
       /** Bourg attaqué, par sa case ; absent pour le village principal. */
       site?: string
       /**
@@ -945,6 +948,14 @@ export function capitalProduction(state: VillageState): Stock {
 
 /** Production par minute d'un village : ses bâtiments, ses colonies, puis les cases qu'il tient. */
 export function ratesOf(state: VillageState): Stock {
+  const rates = baseRatesOf(state)
+  const { production } = traits(state)
+  if (production !== 1) for (const resource of RESOURCES) rates[resource] *= production
+  return rates
+}
+
+/** Production par minute, hors mode de vie. */
+function baseRatesOf(state: VillageState): Stock {
   const rates = capitalProduction(state)
   for (const colony of Object.values(state.colonies)) {
     const extra = productionPerMinute(colony.levels)
@@ -1602,6 +1613,9 @@ function addTo(stock: Stock, amounts: Partial<Stock>, sign: 1 | -1): Stock {
   return result
 }
 
+/** Effets du mode de vie du village. */
+export const traits = (state: Pick<VillageState, 'lifestyle'>) => effectsOf(state.lifestyle)
+
 /** Reconstruit l'état d'un village à partir de la suite de ses événements. */
 export function replay(events: VillageEvent[]): VillageState {
   return events.reduce(evolve, initialState)
@@ -1612,8 +1626,8 @@ export function replay(events: VillageEvent[]): VillageState {
 // ---------------------------------------------------------------------------
 
 /** Coût pour faire passer un bâtiment du niveau level au niveau level + 1. */
-export function upgradeCost(building: Building, level: number): Partial<Stock> {
-  const factor = (level + 1) ** COST_EXPONENT * COST_GROWTH ** level
+export function upgradeCost(building: Building, level: number, discount = 1): Partial<Stock> {
+  const factor = (level + 1) ** COST_EXPONENT * COST_GROWTH ** level * discount
   const cost: Partial<Stock> = {}
   for (const [resource, amount] of Object.entries(CATALOG[building].baseCost)) {
     cost[resource as Resource] = Math.round((amount ?? 0) * factor)
@@ -1622,8 +1636,8 @@ export function upgradeCost(building: Building, level: number): Partial<Stock> {
 }
 
 /** Coût de la fondation d'une colonie, selon le nombre de colonies déjà fondées. */
-export function colonyCost(founded: number): Partial<Stock> {
-  const factor = COLONY_COST_GROWTH ** founded
+export function colonyCost(founded: number, discount = 1): Partial<Stock> {
+  const factor = COLONY_COST_GROWTH ** founded * discount
   const cost: Partial<Stock> = {}
   for (const [resource, amount] of Object.entries(COLONY_BASE_COST)) {
     cost[resource as Resource] = Math.round((amount ?? 0) * factor)
@@ -1740,8 +1754,10 @@ export function goldToHasten(ms: number) {
 }
 
 /** Durée d'entraînement d'une unité, réduite par chaque niveau de caserne au-delà du premier. */
-export function unitTrainingMs(unit: Unit, barracks: number) {
-  return Math.round(UNIT_CATALOG[unit].trainMs / (1 + BARRACKS_SPEEDUP * Math.max(0, barracks - 1)))
+export function unitTrainingMs(unit: Unit, barracks: number, pace = 1) {
+  return Math.round(
+    (UNIT_CATALOG[unit].trainMs * pace) / (1 + BARRACKS_SPEEDUP * Math.max(0, barracks - 1)),
+  )
 }
 
 /**
@@ -1750,7 +1766,7 @@ export function unitTrainingMs(unit: Unit, barracks: number) {
  */
 function readyAtFor(state: VillageState, unit: Unit, count: number, now: number) {
   const start = Math.max(now, state.training.at(-1)?.readyAt ?? now)
-  return start + count * unitTrainingMs(unit, state.levels.barracks)
+  return start + count * unitTrainingMs(unit, state.levels.barracks, traits(state).training)
 }
 
 /** Production par minute à l'instant donné, majorée pendant un grand festin. */
@@ -1769,7 +1785,9 @@ const unifiedLands = (state: VillageState) =>
 /** Instant à partir duquel une décision peut être reprise. */
 const decisionReadyAt = (state: VillageState, decision: VillageDecision) => {
   const last = state.decisions?.[decision]
-  return last === undefined ? 0 : last + DECISION_COOLDOWN_MS[decision]
+  return last === undefined
+    ? 0
+    : last + Math.round(DECISION_COOLDOWN_MS[decision] * traits(state).cooldown)
 }
 
 /** Coût et gain d'une décision, selon l'état présent du village. */
@@ -1780,11 +1798,15 @@ function decisionOffer(
   const lands = Math.max(1, unifiedLands(state))
   switch (decision) {
     case 'tax':
-      return { cost: {}, gain: { gold: lands * TAX_GOLD_PER_LAND }, units: {} }
+      return {
+        cost: {},
+        gain: { gold: Math.round(lands * TAX_GOLD_PER_LAND * traits(state).tax) },
+        units: {},
+      }
     case 'levy': {
       const soldiers = lands * LEVY_SOLDIERS_PER_LAND
       return {
-        cost: { food: soldiers * LEVY_FOOD_PER_SOLDIER },
+        cost: { food: Math.round(soldiers * LEVY_FOOD_PER_SOLDIER * traits(state).levyCost) },
         gain: {},
         units: { soldier: soldiers },
       }
@@ -1882,7 +1904,7 @@ export function decide(state: VillageState, command: VillageCommand, now: number
       }
       // Le stock est évalué à l'instant de la commande, production comprise.
       const current = accrue(state, now)
-      const cost = upgradeCost(building, level)
+      const cost = upgradeCost(building, level, traits(state).buildCost)
       const missing = missingFor(current.stock, cost)
       if (Object.keys(missing).length > 0) {
         return { ok: false, error: { code: 'INSUFFICIENT_RESOURCES', missing } }
@@ -1941,7 +1963,7 @@ export function decide(state: VillageState, command: VillageCommand, now: number
       const current = accrue(state, now)
       // L'achat immédiat paie en or le temps d'entraînement, en plus des ressources du lot.
       const gold = command.instant
-        ? goldToHasten(count * unitTrainingMs(unit, state.levels.barracks))
+        ? goldToHasten(count * unitTrainingMs(unit, state.levels.barracks, traits(state).training))
         : 0
       const base = trainingCost(unit, count)
       const cost = gold > 0 ? { ...base, gold: (base.gold ?? 0) + gold } : base
@@ -2044,7 +2066,7 @@ export function decide(state: VillageState, command: VillageCommand, now: number
         return { ok: false, error: { code: 'TILE_NOT_HELD' } }
       }
       const current = accrue(state, now)
-      const base = colonyCost(plannedColonies(state))
+      const base = colonyCost(plannedColonies(state), traits(state).colonyCost)
       const cost = command.withGold ? topUpWithGold(current.stock, base).cost : base
       const missing = missingFor(current.stock, cost)
       if (Object.keys(missing).length > 0) {
@@ -2079,7 +2101,7 @@ export function decide(state: VillageState, command: VillageCommand, now: number
       const max = colonyCap(state.levels[building])
       if (level >= max) return { ok: false, error: { code: 'COLONY_LEVEL_CAP', building, max } }
       const current = accrue(state, now)
-      const cost = upgradeCost(building, level)
+      const cost = upgradeCost(building, level, traits(state).buildCost)
       const missing = missingFor(current.stock, cost)
       if (Object.keys(missing).length > 0) {
         return { ok: false, error: { code: 'INSUFFICIENT_RESOURCES', missing } }
@@ -2337,7 +2359,7 @@ export function decide(state: VillageState, command: VillageCommand, now: number
       const sappers = escort.sapper ?? 0
       const needed = SAPPERS_REQUIRED[terrainOf(tile, state.seed)] ?? 0
       if (sappers < needed) return { ok: false, error: { code: 'SAPPERS_REQUIRED', count: needed } }
-      const base = colonyCost(plannedColonies(state))
+      const base = colonyCost(plannedColonies(state), traits(state).colonyCost)
       const cost = command.withGold ? topUpWithGold(current.stock, base).cost : base
       const missing = missingFor(current.stock, cost)
       if (Object.keys(missing).length > 0) {
@@ -2554,6 +2576,7 @@ export function decide(state: VillageState, command: VillageCommand, now: number
       // et un village n'est jamais supprimé : une cible inconnue révèle donc une anomalie.
       if (command.raidId in state.raids) return { ok: true, events: [] }
       if (!state.founded) return { ok: false, error: { code: 'NOT_FOUNDED' } }
+      const assailant = effectsOf(command.attackerLifestyle)
       const current = accrue(state, now)
       const battle0 = {
         raidId: command.raidId,
@@ -2576,6 +2599,7 @@ export function decide(state: VillageState, command: VillageCommand, now: number
         const outcome = fight(command.units, current.army, state.levels.wall, current.stock, {
           fortify: VILLAGE_CONQUEST_FORTIFICATION,
           plunder: false,
+          attackFactor: assailant.attack,
         })
         const events: VillageEvent[] = [
           { type: 'RaidDefended', data: { ...battle0, ...outcome, conquest: true, at: now } },
@@ -2623,6 +2647,7 @@ export function decide(state: VillageState, command: VillageCommand, now: number
         const defenders = { ...NO_ARMY, ...(borough?.garrison ?? {}) } as Army
         const outcome = borough
           ? fight(command.units, defenders, borough.levels.wall * 2, current.stock, {
+              attackFactor: assailant.attack,
               defenseFactor: CONQUEST_DEFENSE_FACTOR,
               plunder: false,
             })
@@ -2643,7 +2668,10 @@ export function decide(state: VillageState, command: VillageCommand, now: number
         return { ok: true, events }
       }
       const wall = borough ? borough.levels.wall : state.levels.wall
-      const outcome = fight(command.units, current.army, wall, current.stock)
+      const outcome = fight(command.units, current.army, wall, current.stock, {
+        attackFactor: assailant.attack,
+        lootFactor: assailant.loot,
+      })
       return {
         ok: true,
         events: [{ type: 'RaidDefended', data: { ...battle, ...outcome, at: now } }],
@@ -2724,6 +2752,8 @@ export interface VillageView {
   bonuses: Partial<Record<Building, number>>
   /** Vrai dans une partie : chaque bâtiment se pose sur une case à sa construction. */
   placesBuildings: boolean
+  /** Mode de vie du seigneur, choisi à l'entrée dans la partie ; null dans l'ancienne partie. */
+  lifestyle: Lifestyle | null
   /** Village conquis par un autre joueur : à replacer en rejoignant la carte. */
   ousted: boolean
   name: string
@@ -2783,7 +2813,7 @@ export interface ColonyView {
   garrison: Partial<Army>
 }
 
-function colonyView(colony: Colony, mainLevels: Levels): ColonyView {
+function colonyView(colony: Colony, mainLevels: Levels, discount = 1): ColonyView {
   const wallCap = colonyCap(mainLevels.wall)
   const wallLevel = colony.levels.wall ?? 0
   const levels = {} as Record<ColonyBuilding, number>
@@ -2793,7 +2823,7 @@ function colonyView(colony: Colony, mainLevels: Levels): ColonyView {
     levels[building] = colony.levels[building]
     caps[building] = colonyCap(mainLevels[building])
     nextCosts[building] =
-      levels[building] >= caps[building] ? null : upgradeCost(building, levels[building])
+      levels[building] >= caps[building] ? null : upgradeCost(building, levels[building], discount)
   }
   return {
     colonyId: colony.colonyId,
@@ -2810,7 +2840,7 @@ function colonyView(colony: Colony, mainLevels: Levels): ColonyView {
       ? {
           level: wallLevel,
           cap: wallCap,
-          nextCost: wallLevel >= wallCap ? null : upgradeCost('wall', wallLevel),
+          nextCost: wallLevel >= wallCap ? null : upgradeCost('wall', wallLevel, discount),
         }
       : null,
   }
@@ -2821,10 +2851,12 @@ export function toView(state: VillageState, now: number): VillageView {
   const nextCosts = {} as Record<Building, Partial<Stock> | null>
   for (const building of BUILDINGS) {
     const level = current.levels[building]
-    nextCosts[building] = level >= MAX_LEVEL ? null : upgradeCost(building, level)
+    nextCosts[building] =
+      level >= MAX_LEVEL ? null : upgradeCost(building, level, traits(current).buildCost)
   }
   return {
     name: current.name,
+    lifestyle: current.lifestyle ?? null,
     home: current.home,
     unplaced: current.unplaced === true,
     placements: current.placements ?? {},
@@ -2850,7 +2882,10 @@ export function toView(state: VillageState, now: number): VillageView {
       gold: goldToHasten(batch.readyAt - Math.max(now, current.training[i - 1]?.readyAt ?? now)),
     })),
     trainingMs: Object.fromEntries(
-      UNITS.map((unit) => [unit, unitTrainingMs(unit, current.levels.barracks)]),
+      UNITS.map((unit) => [
+        unit,
+        unitTrainingMs(unit, current.levels.barracks, traits(current).training),
+      ]),
     ) as Record<Unit, number>,
     campaigns: Object.values(current.campaigns).sort((a, b) => a.at - b.at),
     reports: current.reports,
@@ -2864,8 +2899,8 @@ export function toView(state: VillageState, now: number): VillageView {
       .map(([tileId, tile]) => ({ tileId, yield: tile.yield })),
     colonies: Object.values(current.colonies)
       .sort((a, b) => a.foundedAt - b.foundedAt)
-      .map((colony) => colonyView(colony, current.levels)),
-    nextColonyCost: colonyCost(plannedColonies(current)),
+      .map((colony) => colonyView(colony, current.levels, traits(current).buildCost)),
+    nextColonyCost: colonyCost(plannedColonies(current), traits(current).colonyCost),
     rank: current.rank ?? 0,
     decisions: VILLAGE_DECISIONS.map((id) => ({
       id,

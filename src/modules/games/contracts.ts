@@ -56,7 +56,7 @@ export type Victory = (typeof VICTORIES)[number]
 export const DEFAULT_VICTORIES: Victory[] = ['domination', 'empire', 'alliance', 'prestige']
 
 /** Modes de vie, à la manière de CK3 : choisis à l'entrée dans la partie (voir le Village). */
-export { LIFESTYLES, type Lifestyle } from '@/modules/realm/contracts'
+export { LIFESTYLE_TEXTS, LIFESTYLES, type Lifestyle } from '@/modules/realm/contracts'
 
 import { LIFESTYLES, type Lifestyle } from '@/modules/realm/contracts'
 
@@ -109,30 +109,6 @@ export interface SeatView {
 
 /** Durée pendant laquelle une partie accepte de nouveaux joueurs : sa paix de départ. */
 export const OPEN_MS = 48 * 3_600_000
-
-/** Présentation de chaque mode de vie, et de ses bonus. */
-export const LIFESTYLE_TEXTS: Record<Lifestyle, { name: string; bonus: string }> = {
-  martial: {
-    name: 'Martial',
-    bonus: '+15 % d’attaque, entraînement 20 % plus rapide, levée du ban moins chère',
-  },
-  stewardship: {
-    name: 'Intendance',
-    bonus: '+15 % de production, bâtiments 15 % moins chers, impôt royal majoré',
-  },
-  diplomacy: {
-    name: 'Diplomatie',
-    bonus: 'Deux traités de plus, rupture moins pénalisée, cadeaux aux autres seigneurs',
-  },
-  intrigue: {
-    name: 'Intrigue',
-    bonus: 'Garnisons ennemies dévoilées, raids qui pillent 25 % de plus',
-  },
-  learning: {
-    name: 'Érudition',
-    bonus: 'Délais des décisions réduits de 30 %, colonies 20 % moins chères',
-  },
-}
 
 /** Présentation de chaque victoire. */
 export const VICTORY_TEXTS: Record<Victory, { name: string; rule: string }> = {

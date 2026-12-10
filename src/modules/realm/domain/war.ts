@@ -153,15 +153,24 @@ export function fight(
   stock: Stock,
   /**
    * defenseFactor multiplie la défense ; fortify multiplie les seules défenses du village
-   * (milice et rempart) ; sans pillage (plunder faux), rien n'est emporté.
+   * (milice et rempart) ; sans pillage (plunder faux), rien n'est emporté. attackFactor
+   * multiplie l'attaque, lootFactor la part pillée (modes de vie de l'attaquant).
    */
   {
     defenseFactor = 1,
     fortify = 1,
     plunder = true,
-  }: { defenseFactor?: number; fortify?: number; plunder?: boolean } = {},
+    attackFactor = 1,
+    lootFactor = 1,
+  }: {
+    defenseFactor?: number
+    fortify?: number
+    plunder?: boolean
+    attackFactor?: number
+    lootFactor?: number
+  } = {},
 ): BattleOutcome {
-  const attack = attackOf(attackers)
+  const attack = attackOf(attackers) * attackFactor
   const standing = effectiveWall(attackers, wall)
   const defense =
     (defenseOf(defenders, standing) + (fortify - 1) * (MILITIA_DEFENSE + WALL_DEFENSE * standing)) *
@@ -180,7 +189,7 @@ export function fight(
     const capacity = carryOf(survivors)
     const lootable = RESOURCES.map((resource) => ({
       resource,
-      amount: Math.max(0, Math.floor(stock[resource] * LOOT_SHARE)),
+      amount: Math.max(0, Math.floor(stock[resource] * Math.min(1, LOOT_SHARE * lootFactor))),
     }))
     const total = lootable.reduce((sum, { amount }) => sum + amount, 0)
     // Les survivants emportent tout ce qui est pillable s'ils le peuvent ; sinon, chaque

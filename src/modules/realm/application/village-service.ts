@@ -28,8 +28,10 @@ import {
   homeOf,
   type TransferCommand,
   toView,
+  traits,
   type VillageCommand,
   type VillageEvent,
+  type VillageState,
   type VillageView,
 } from '../domain/village'
 import { addUnits, coordinatesOf, NO_ARMY, travelBetweenMs } from '../domain/war'
@@ -46,6 +48,12 @@ import {
 const spacingsOf = (game: string) => (game === ARCHIVE_GAME ? VILLAGE_SPACINGS : CAPITAL_SPACINGS)
 
 import type { VillageRepository } from './village-repository'
+
+/** Facteur d'attaque d'une armée qui part, d'après le mode de vie de son joueur. */
+const might = (state: VillageState) => {
+  const { attack } = traits(state)
+  return attack === 1 ? {} : { might: attack }
+}
 
 /** Résultat d'une commande : la vue mise à jour, ou l'erreur métier. */
 export type CommandResult = { ok: true; view: VillageView } | { ok: false; error: DomainError }
@@ -199,6 +207,7 @@ export function createVillageService(
           expeditionId: event.data.raidId,
           playerId: userId,
           playerName: state.name,
+          ...might(state),
           tileId: steps.at(-1) as string,
           units: event.data.units,
           world: state.world,
@@ -236,6 +245,7 @@ export function createVillageService(
           attackerId: request.attackerId,
           attackerName: request.attackerName,
           units: request.units,
+          ...(attacker.state.lifestyle ? { attackerLifestyle: attacker.state.lifestyle } : {}),
           ...(request.site ? { site: request.site } : {}),
           ...(request.conquest ? { conquest: true } : {}),
           homeTile: tileIdOf(homeOf(state, request.defenderId)),
@@ -412,6 +422,7 @@ export function createVillageService(
           expeditionId: event.data.expeditionId,
           playerId: userId,
           playerName: state.name,
+          ...might(state),
           tileId,
           units: event.data.units,
           world: state.world,
@@ -574,6 +585,7 @@ export function createVillageService(
           expeditionId: data.expeditionId,
           playerId: userId,
           playerName: state.name,
+          ...might(state),
           tileId,
           units: data.units,
           world: state.world,
@@ -617,6 +629,7 @@ export function createVillageService(
           expeditionId: data.expeditionId,
           playerId: userId,
           playerName: state.name,
+          ...might(state),
           tileId: data.tileId,
           units: data.units,
           world: state.world,
@@ -648,7 +661,27 @@ export function createVillageService(
     })
   }
 
+  /**
+   * Espionnage : l'armée présente au village d'un seigneur de la même partie. Réservé au mode
+   * de vie Intrigue.
+   */
+  async function scout(userId: string, targetId: string) {
+    if (gameOf(targetId) !== gameOf(userId) || targetId === userId) {
+      return { ok: false as const, error: { code: 'TARGET_NOT_FOUND' as const } }
+    }
+    const { state } = await repo.load(userId)
+    if (!traits(state).seesArmies) {
+      return { ok: false as const, error: { code: 'NOT_ALLOWED' as const } }
+    }
+    const target = await repo.load(targetId)
+    if (!target.state.founded) {
+      return { ok: false as const, error: { code: 'TARGET_NOT_FOUND' as const } }
+    }
+    return { ok: true as const, army: target.state.army, wall: target.state.levels.wall }
+  }
+
   return {
+    scout,
     /** Oublie les états de village gardés en mémoire (après une réécriture du journal). */
     forget: () => repo.forget?.(),
     execute,

@@ -19,6 +19,8 @@ export interface March {
   world: number
   /** Case où l'armée rentre : le village ou la colonie d'où elle est partie. */
   returnTo?: string
+  /** Facteur d'attaque de l'armée. */
+  might?: number
   /** Raid : le village visé, au bout du chemin, où la bataille est livrée. */
   raid?: { defenderId: string; site?: string; conquest?: boolean }
   /** Renfort de la garnison d'un bourg du joueur, au bout du chemin. */

@@ -67,6 +67,7 @@ export {
   WARLORD_AURA,
   WARLORD_MAX,
 } from './domain/catalog'
+export { effectsOf, LIFESTYLE_TEXTS, type LifestyleEffects } from './domain/lifestyle'
 export type {
   BarracksRecord,
   Campaign,

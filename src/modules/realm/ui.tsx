@@ -70,6 +70,7 @@ import {
   isAfloat,
   isClaimable,
   LEVY_SOLDIERS_PER_LAND,
+  LIFESTYLE_TEXTS,
   MAX_BATCH,
   MAX_LEVEL,
   MAX_MARCH,
@@ -414,6 +415,11 @@ export function VillageScreen({ userId }: { userId: string }) {
         {view && titleOf(view.rank) && (
           <span className="title-chip">
             <Icon name="crown" /> {titleOf(view.rank)}
+          </span>
+        )}
+        {view?.lifestyle && (
+          <span className="title-chip" title={LIFESTYLE_TEXTS[view.lifestyle].bonus}>
+            <Icon name="star" /> {LIFESTYLE_TEXTS[view.lifestyle].name}
           </span>
         )}
         {style?.motto && <p className="motto">« {style.motto} »</p>}
@@ -1815,6 +1821,40 @@ const capped = (units: Army, army: Army) =>
  * Écran de la Carte : carte hexagonale du royaume, terres, raids et expéditions. Un
  * administrateur peut y tirer une nouvelle carte.
  */
+/** Rapport des espions (mode de vie Intrigue) : l'armée et le rempart d'un village rival. */
+function Spies({ targetId }: { targetId: string }) {
+  const [report, setReport] = useState<{ army: Partial<Army>; wall: number } | null>(null)
+  useEffect(() => {
+    let live = true
+    setReport(null)
+    client.village.scout[':targetId']
+      .$get({ param: { targetId } })
+      .then(async (res) => {
+        if (live && res.ok) setReport((await res.json()) as { army: Partial<Army>; wall: number })
+      })
+      .catch(() => undefined)
+    return () => {
+      live = false
+    }
+  }, [targetId])
+  if (!report) return null
+  const present = UNITS.filter((u) => (report.army[u] ?? 0) > 0)
+  return (
+    <p className="spies">
+      <Icon name="key" /> Vos espions rapportent :{' '}
+      {present.length === 0
+        ? 'aucune troupe'
+        : present.map((u, i) => (
+            <span key={u}>
+              {i > 0 && ', '}
+              <Entity kind={u} /> {report.army[u]}
+            </span>
+          ))}{' '}
+      · rempart niveau {report.wall}
+    </p>
+  )
+}
+
 export function WarScreen({ userId }: { userId: string }) {
   const { view, setView, refresh, status } = useVillage()
   const now = useNow(250)
@@ -2407,6 +2447,7 @@ export function WarScreen({ userId }: { userId: string }) {
           {target.online ? 'Seigneur connecté' : 'Seigneur absent'} · {target.levels} niveaux de
           bâtiments · à {hexDistance(home, target)} cases
         </p>
+        {view?.lifestyle === 'intrigue' && <Spies targetId={target.playerId} />}
         <ArmyPicker army={army} units={units} onChange={setUnits} />
         <dl className="stats">
           <div>

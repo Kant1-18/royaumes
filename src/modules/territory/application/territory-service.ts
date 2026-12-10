@@ -63,13 +63,14 @@ const NOTHING = { wood: 0, stone: 0, gold: 0, food: 0, iron: 0 }
 
 /** Règles de la bataille du Village, appliquées à la garnison d'une case, sans rempart. */
 const rules: Rules = {
-  fight(attackers, defenders, naval) {
+  fight(attackers, defenders, naval, might = 1) {
     if (naval) return navalBattle(attackers, defenders)
     const { victory, attackerLosses, defenderLosses } = fight(
       attackers,
       { ...NO_ARMY, ...defenders } as Army,
       0,
       NOTHING,
+      { attackFactor: might },
     )
     return { victory, attackerLosses, defenderLosses }
   },
@@ -534,6 +535,7 @@ export function createTerritoryService(
             units: march.units,
             world: march.world,
             returnTo: march.returnTo,
+            ...(march.might ? { might: march.might } : {}),
           },
           passing: march.raid !== undefined,
         })
