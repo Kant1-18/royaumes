@@ -87,7 +87,7 @@ describe('Diplomatie', () => {
     const id = (await viewOf(await call(api, 'GET', '/api/diplomacy', 'bob', game))).treaties[0]?.id
     await call(api, 'POST', `/api/diplomacy/${id}/accept`, 'bob', game)
 
-    // Après la paix de départ, le pacte interdit toujours le raid.
+    // Le pacte interdit le raid.
     api.advance(49 * 60)
     const raid = await call(api, 'POST', '/api/realm/village/raids', 'alice', game, {
       targetId: bob,

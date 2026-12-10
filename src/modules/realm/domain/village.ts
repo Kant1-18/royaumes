@@ -943,8 +943,6 @@ export type DomainError =
   | { code: 'PLACEMENT_INVALID'; reason: string }
   /** Les navires se construisent au port. */
   | { code: 'HARBOR_REQUIRED'; unit: Unit; level: number }
-  /** Paix de départ : aucune capitale n'est attaquée avant until. */
-  | { code: 'PEACE'; until: number }
   /** Un traité interdit d'attaquer ce seigneur. */
   | { code: 'TREATY' }
   /** La décision demande un rang de noblesse plus élevé. */

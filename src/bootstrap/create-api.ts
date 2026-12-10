@@ -125,7 +125,6 @@ export function createApi({
       dispatch: () => dispatcher.dispatch(),
       kick,
       seedOf,
-      startOf: async (game) => (await games.service.record(game))?.createdAt ?? null,
       relations: {
         forbidsAttack: (a, b) => diplomacy.relations.forbidsAttack(a, b),
         defenders: (seat) => diplomacy.relations.defenders(seat),

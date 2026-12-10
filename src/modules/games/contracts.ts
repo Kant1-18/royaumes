@@ -107,7 +107,7 @@ export interface SeatView {
   lifestyle: Lifestyle | null
 }
 
-/** Durée pendant laquelle une partie accepte de nouveaux joueurs : sa paix de départ. */
+/** Durée pendant laquelle une partie accepte de nouveaux joueurs. */
 export const OPEN_MS = 48 * 3_600_000
 
 /** Présentation de chaque victoire. */

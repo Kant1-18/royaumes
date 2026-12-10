@@ -128,7 +128,6 @@ export {
   MAX_RAID_MARCH,
   mapSizeOf,
   neighbours,
-  PEACE_MS,
   SAPPERS_REQUIRED,
   SEA_YIELD,
   shortestPath,

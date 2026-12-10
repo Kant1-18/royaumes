@@ -35,14 +35,7 @@ import {
   type VillageView,
 } from '../domain/village'
 import { addUnits, coordinatesOf, NO_ARMY, travelBetweenMs } from '../domain/war'
-import {
-  CAPITAL_SPACINGS,
-  chooseHome,
-  hexOf,
-  PEACE_MS,
-  tileIdOf,
-  VILLAGE_SPACINGS,
-} from '../domain/world'
+import { CAPITAL_SPACINGS, chooseHome, hexOf, tileIdOf, VILLAGE_SPACINGS } from '../domain/world'
 
 /** Écarts entre capitales : larges dans une partie, ceux d'origine dans l'ancienne partie. */
 const spacingsOf = (game: string) => (game === ARCHIVE_GAME ? VILLAGE_SPACINGS : CAPITAL_SPACINGS)
@@ -94,8 +87,6 @@ export function createVillageService(
   clock = () => Date.now(),
   /** Graine de la carte d'une partie, fournie par le module Parties. */
   seedOf: (game: string) => Promise<number | null> = async () => null,
-  /** Début d'une partie, fourni par le module Parties : il ouvre sa paix de départ. */
-  startOf: (game: string) => Promise<number | null> = async () => null,
   /** Traités entre seigneurs, fournis par la Diplomatie. */
   relations: Relations = NO_RELATIONS,
 ) {
@@ -164,17 +155,9 @@ export function createVillageService(
     conquest = false,
   ) {
     return withOptimisticRetry(async (): Promise<CommandResult> => {
-      // Un raid ne vise qu'un village de la même partie, et aucun pendant la paix de départ.
+      // Un raid ne vise qu'un village de la même partie.
       if (gameOf(targetId) !== gameOf(userId)) {
         return { ok: false as const, error: { code: 'TARGET_NOT_FOUND' as const } }
-      }
-      const game = gameOf(userId)
-      const startedAt = game === ARCHIVE_GAME ? null : await startOf(game)
-      if (startedAt !== null && clock() < startedAt + PEACE_MS) {
-        return {
-          ok: false as const,
-          error: { code: 'PEACE' as const, until: startedAt + PEACE_MS },
-        }
       }
       if (await relations.forbidsAttack(userId, targetId)) {
         return { ok: false as const, error: { code: 'TREATY' as const } }

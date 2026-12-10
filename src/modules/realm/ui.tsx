@@ -152,7 +152,6 @@ const ERRORS: Record<ApiError['code'], string> = {
   HARBOR_REQUIRED: 'Améliorez d’abord votre port pour construire ce navire.',
   DECISION_LOCKED: 'Unifiez d’abord le territoire de votre village.',
   DECISION_COOLDOWN: 'Cette décision a déjà été prise récemment.',
-  PEACE: 'Paix de départ : aucun raid pendant les 48 premières heures de la partie.',
   TITLE_REQUIRED: 'Cette décision demande un titre plus élevé.',
   TREATY: 'Un traité vous lie à ce seigneur : rompez-le d’abord, au risque du parjure.',
   WONDER_BUILT: 'Votre Merveille est déjà achevée.',

@@ -111,7 +111,7 @@ describe('Parties', () => {
     expect(raid.status).toBe(404)
   })
 
-  it('isole les capitales : écart de départ et paix de 48 h', async () => {
+  it('isole les capitales par un écart de départ, sans paix de départ', async () => {
     const api = await createTestApi()
     const seat = await createGame(api, 'alice', 'Paix')
     await call(
@@ -130,12 +130,12 @@ describe('Parties', () => {
       expect(hexDistance(alice.home, carol.home)).toBeGreaterThanOrEqual(12)
     }
 
+    // Aucune paix de départ : seule l'armée manque pour attaquer dès le début.
     const raid = await call(api, 'POST', '/api/realm/village/raids', 'alice', seat.gameId, {
       targetId: `${seat.gameId}~carol`,
       units: { soldier: 1 },
     })
-    expect(raid.status).toBe(409)
-    expect((await raid.json()).error.code).toBe('PEACE')
+    expect((await raid.json()).error.code).toBe('NOT_ENOUGH_UNITS')
   })
 
   it('proclame le vainqueur au Prestige quand la partie arrive à son terme', async () => {

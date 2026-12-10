@@ -29,8 +29,6 @@ export interface RealmModuleDeps {
   kick?: () => void
   /** Graine de la carte d'une partie, fournie par le module Parties. */
   seedOf?: (game: string) => Promise<number | null>
-  /** Début d'une partie, fourni par le module Parties. */
-  startOf?: (game: string) => Promise<number | null>
   /** Traités entre seigneurs, fournis par la Diplomatie. */
   relations?: Relations
 }
@@ -45,11 +43,10 @@ export function createRealmModule({
   dispatch,
   kick,
   seedOf,
-  startOf,
   relations,
 }: RealmModuleDeps) {
   const repo = createEventStoreVillageRepository(store)
-  const service = createVillageService(repo, clock, seedOf, startOf, relations)
+  const service = createVillageService(repo, clock, seedOf, relations)
 
   // Règle d'accès au canal temps réel : un joueur n'écoute que son propre village.
   const channelPolicy: ChannelPolicy = {

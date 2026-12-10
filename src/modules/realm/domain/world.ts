@@ -270,9 +270,6 @@ export const CAPITAL_SPACINGS = [12, 10, ...VILLAGE_SPACINGS] as const
  */
 export const CORE_RADIUS = 3
 
-/** Paix de départ : aucune capitale n'est attaquée pendant les premières heures d'une partie. */
-export const PEACE_MS = 48 * 3_600_000
-
 /** Cases à au plus `radius` pas d'une case, elle exclue, dans les limites de la carte. */
 /** Cases de la carte à une distance de 1 à radius d'une case, sans elle. */
 export function hexesWithin(center: Hex, radius: number): Hex[] {
