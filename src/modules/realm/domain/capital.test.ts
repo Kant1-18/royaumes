@@ -71,8 +71,8 @@ describe('La capitale sur la carte', () => {
     if (!decision.ok) throw new Error(decision.error.code)
     const built = decision.events.reduce(evolve, state)
     expect(built.placements?.farm).toBe(best?.tileId)
-    // La ferme de niveau 1 produit 8 nourriture, majorée de son bonus de terrain.
-    expect(ratesOf(built).food).toBeCloseTo(8 * (1 + (best?.bonus ?? 0)), 5)
+    // La ferme de niveau 1 produit 12 nourriture, majorée de son bonus de terrain.
+    expect(ratesOf(built).food).toBeCloseTo(12 * (1 + (best?.bonus ?? 0)), 5)
   })
 
   it('compte le terrain favori sous le bâtiment et autour', () => {

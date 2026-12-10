@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { COLONY_BASE_COST } from './catalog'
+import { COLONY_BASE_COST, COLONY_COST_GROWTH } from './catalog'
 import {
   colonyCap,
   colonyCost,
@@ -74,7 +74,7 @@ describe('Village - colonies', () => {
   })
 
   it('fait croître le coût de chaque colonie, sans en limiter le nombre', () => {
-    expect(colonyCost(1).wood).toBe((COLONY_BASE_COST.wood ?? 0) * 3)
+    expect(colonyCost(1).wood).toBe(Math.round((COLONY_BASE_COST.wood ?? 0) * COLONY_COST_GROWTH))
     const many: VillageState = {
       ...rich,
       colonies: Object.fromEntries(
@@ -101,7 +101,7 @@ describe('Village - colonies', () => {
       ok: false,
       error: { code: 'COLONY_LEVEL_CAP', building: 'quarry', max: 2 },
     })
-    expect(ratesOf(state).stone).toBe(before + 2 * 6)
+    expect(ratesOf(state).stone).toBe(before + 2 * 10)
   })
 
   it('étend la portée des expéditions autour de la colonie', () => {
@@ -141,7 +141,7 @@ describe('Village - coût des colonies', () => {
   it("complète en or les ressources qui manquent, l'or restant à payer", () => {
     const poor: VillageState = {
       ...rich,
-      stock: { wood: 1000, stone: 3000, food: 2000, iron: 0, gold: 5000 },
+      stock: { wood: 1000, stone: 1500, food: 1000, iron: 0, gold: 5000 },
     }
     expect(found(poor)).toMatchObject({ ok: false, error: { code: 'INSUFFICIENT_RESOURCES' } })
     const decision = decide(
@@ -149,18 +149,18 @@ describe('Village - coût des colonies', () => {
       { type: 'FoundColony', colonyId: 'c1', name: 'Bourg', tileId: EDGE, withGold: true },
       T0,
     )
-    // 2 000 bois à 0,3 or et 400 fer à 1 or : 1 000 or de plus que les 600 du coût.
+    // 500 bois à 0,3 or et 200 fer à 1 or : 350 or de plus que les 300 du coût.
     expect(decision).toMatchObject({
       ok: true,
       events: [
         {
           type: 'ColonyFounded',
-          data: { cost: { wood: 1000, stone: 3000, food: 2000, gold: 1600 } },
+          data: { cost: { wood: 1000, stone: 1500, food: 1000, gold: 650 } },
         },
       ],
     })
     const state = apply(poor, decision)
-    expect(state.stock).toMatchObject({ wood: 0, stone: 0, food: 0, iron: 0, gold: 3400 })
+    expect(state.stock).toMatchObject({ wood: 0, stone: 0, food: 0, iron: 0, gold: 4350 })
   })
 
   it("refuse si l'or ne suffit pas à compléter", () => {

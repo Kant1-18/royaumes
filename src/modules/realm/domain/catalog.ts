@@ -43,26 +43,27 @@ export const CATALOG: Record<
   Building,
   { produces: Resource | null; perMinute: number; baseCost: Partial<Stock> }
 > = {
-  sawmill: { produces: 'wood', perMinute: 10, baseCost: { wood: 40, stone: 20 } },
-  quarry: { produces: 'stone', perMinute: 6, baseCost: { wood: 60, stone: 10 } },
-  mine: { produces: 'gold', perMinute: 2, baseCost: { wood: 80, stone: 60 } },
+  sawmill: { produces: 'wood', perMinute: 15, baseCost: { wood: 40, stone: 20 } },
+  quarry: { produces: 'stone', perMinute: 10, baseCost: { wood: 60, stone: 10 } },
+  mine: { produces: 'gold', perMinute: 4, baseCost: { wood: 80, stone: 60 } },
   forge: { produces: null, perMinute: 0, baseCost: { wood: 120, stone: 200 } },
-  farm: { produces: 'food', perMinute: 8, baseCost: { wood: 50, stone: 20 } },
-  smelter: { produces: 'iron', perMinute: 3, baseCost: { wood: 90, stone: 60 } },
+  farm: { produces: 'food', perMinute: 12, baseCost: { wood: 50, stone: 20 } },
+  smelter: { produces: 'iron', perMinute: 5, baseCost: { wood: 90, stone: 60 } },
   barracks: { produces: null, perMinute: 0, baseCost: { wood: 100, stone: 80, food: 40 } },
   wall: { produces: null, perMinute: 0, baseCost: { wood: 40, stone: 150 } },
   // Le port, sur la côte : il pêche, et ouvre les chantiers des navires.
-  harbor: { produces: 'food', perMinute: 5, baseCost: { wood: 150, stone: 60 } },
+  harbor: { produces: 'food', perMinute: 8, baseCost: { wood: 150, stone: 60 } },
 }
 
 /**
  * Règle de coût : coût de base × (niveau + 1) ^ COST_EXPONENT × COST_GROWTH ^ niveau.
  * Le terme exponentiel l'emporte peu à peu sur la production, linéaire : les premiers
- * niveaux s'enchaînent en quelques minutes, le niveau 50 se gagne en plusieurs heures,
- * et le niveau 100 reste un objectif de longue haleine.
+ * niveaux s'enchaînent en quelques minutes. Une capitale qui ne fait que bâtir monte ses
+ * bâtiments de production au niveau 10 en une quinzaine d'heures, et au niveau 20 en quatre
+ * à cinq jours : une partie de 14 jours laisse le temps de la guerre et des colonies.
  */
-export const COST_EXPONENT = 1.5
-export const COST_GROWTH = 1.18
+export const COST_EXPONENT = 1.4
+export const COST_GROWTH = 1.15
 
 /**
  * Stock et niveaux d'un village au moment de sa fondation. Les bâtiments ajoutés après les
@@ -136,7 +137,7 @@ export const UNIT_CATALOG: Record<
 > = {
   soldier: {
     cost: { food: 20, wood: 10, iron: 5 },
-    trainMs: 20_000,
+    trainMs: 12_000,
     attack: 10,
     defense: 12,
     carry: 15,
@@ -146,7 +147,7 @@ export const UNIT_CATALOG: Record<
   },
   spearman: {
     cost: { food: 15, wood: 25 },
-    trainMs: 18_000,
+    trainMs: 11_000,
     attack: 5,
     defense: 18,
     carry: 5,
@@ -156,7 +157,7 @@ export const UNIT_CATALOG: Record<
   },
   archer: {
     cost: { food: 25, wood: 25, iron: 5 },
-    trainMs: 30_000,
+    trainMs: 18_000,
     attack: 14,
     defense: 8,
     carry: 10,
@@ -166,7 +167,7 @@ export const UNIT_CATALOG: Record<
   },
   berserker: {
     cost: { food: 30, iron: 10 },
-    trainMs: 30_000,
+    trainMs: 18_000,
     attack: 24,
     defense: 4,
     carry: 10,
@@ -176,7 +177,7 @@ export const UNIT_CATALOG: Record<
   },
   knight: {
     cost: { food: 40, iron: 25, gold: 15 },
-    trainMs: 60_000,
+    trainMs: 36_000,
     attack: 28,
     defense: 22,
     carry: 40,
@@ -186,7 +187,7 @@ export const UNIT_CATALOG: Record<
   },
   guardian: {
     cost: { food: 35, iron: 20 },
-    trainMs: 45_000,
+    trainMs: 27_000,
     attack: 8,
     defense: 45,
     carry: 5,
@@ -196,7 +197,7 @@ export const UNIT_CATALOG: Record<
   },
   sapper: {
     cost: { food: 25, wood: 20, iron: 10 },
-    trainMs: 40_000,
+    trainMs: 24_000,
     attack: 6,
     defense: 6,
     carry: 30,
@@ -206,7 +207,7 @@ export const UNIT_CATALOG: Record<
   },
   champion: {
     cost: { food: 50, iron: 30, gold: 20 },
-    trainMs: 75_000,
+    trainMs: 45_000,
     attack: 55,
     defense: 35,
     carry: 30,
@@ -216,7 +217,7 @@ export const UNIT_CATALOG: Record<
   },
   warlord: {
     cost: { food: 200, iron: 100, gold: 200 },
-    trainMs: 300_000,
+    trainMs: 180_000,
     attack: 40,
     defense: 40,
     carry: 0,
@@ -227,36 +228,36 @@ export const UNIT_CATALOG: Record<
   // Colon : il ne combat pas, et ne sert qu'à fonder une colonie loin du territoire du
   // village. Coûteux et tardif, il empêche un joueur de s'étendre sur toute la carte d'un coup.
   settler: {
-    cost: { food: 3000, wood: 2500, stone: 2500, gold: 1500, iron: 700 },
-    trainMs: 900_000,
+    cost: { food: 1200, wood: 1000, stone: 1000, gold: 400, iron: 250 },
+    trainMs: 300_000,
     attack: 0,
     defense: 2,
     carry: 0,
     msPerTile: 9_000,
-    barracks: 10,
+    barracks: 6,
     equipment: null,
   },
   // Marine : le navire de transport porte les troupes sur l'eau ; le navire de guerre livre
   // les batailles navales, et tient la mer.
   transport: {
     cost: { wood: 300, food: 60, iron: 40 },
-    trainMs: 90_000,
+    trainMs: 54_000,
     attack: 2,
     defense: 10,
     carry: 100,
     msPerTile: 3_500,
-    barracks: 6,
+    barracks: 4,
     harbor: 1,
     equipment: null,
   },
   warship: {
     cost: { wood: 500, iron: 150, gold: 60 },
-    trainMs: 150_000,
+    trainMs: 90_000,
     attack: 35,
     defense: 30,
     carry: 20,
     msPerTile: 3_500,
-    barracks: 9,
+    barracks: 7,
     harbor: 3,
     equipment: null,
   },
@@ -298,10 +299,10 @@ export const SAPPER_MAX_WALL_SHARE = 0.5
 export const MAX_BATCH = 500
 
 /** Or payé par minute d'entraînement épargnée : l'achat immédiat, ou la fin d'un lot en cours. */
-export const GOLD_PER_TRAINING_MINUTE = 10
+export const GOLD_PER_TRAINING_MINUTE = 6
 
 /** Réduction de la durée d'entraînement par niveau de caserne au-delà du premier. */
-export const BARRACKS_SPEEDUP = 0.08
+export const BARRACKS_SPEEDUP = 0.1
 
 /** Défense de la milice d'un village, et défense ajoutée par niveau de rempart. */
 export const MILITIA_DEFENSE = 40
@@ -426,13 +427,13 @@ export type ColonyBuilding = (typeof COLONY_BUILDINGS)[number]
 
 /** Coût de la première colonie ; chaque colonie suivante coûte COLONY_COST_GROWTH fois plus. */
 export const COLONY_BASE_COST: Partial<Stock> = {
-  wood: 3000,
-  stone: 3000,
-  food: 2000,
-  gold: 600,
-  iron: 400,
+  wood: 1500,
+  stone: 1500,
+  food: 1000,
+  gold: 300,
+  iron: 200,
 }
-export const COLONY_COST_GROWTH = 3
+export const COLONY_COST_GROWTH = 1.4
 
 /**
  * Or payé par unité de ressource manquante, quand l'or complète le coût d'une colonie : la
@@ -464,14 +465,14 @@ export const DECISION_COOLDOWN_MS: Record<VillageDecision, number> = {
 }
 
 /** Impôt royal : or levé par terre unifiée. */
-export const TAX_GOLD_PER_LAND = 20
+export const TAX_GOLD_PER_LAND = 25
 
 /** Lever le ban : fantassins levés par terre unifiée, et nourriture pour chacun. */
 export const LEVY_SOLDIERS_PER_LAND = 1
 export const LEVY_FOOD_PER_SOLDIER = 20
 
 /** Grand festin : son coût, le bonus de production qu'il donne, et sa durée. */
-export const FEAST_COST: Partial<Stock> = { food: 3000, gold: 800 }
+export const FEAST_COST: Partial<Stock> = { food: 2000, gold: 500 }
 export const FEAST_BONUS = 0.25
 
 /** Traité de commerce : chacun majore de 5 % la production des deux seigneurs. */
@@ -482,11 +483,11 @@ export const TRADE_BONUS = 0.05
  * capitale développée (chaque bâtiment de production au niveau requis) et un coût immense.
  */
 export const WONDER_COST: Stock = {
-  wood: 150_000,
-  stone: 120_000,
-  gold: 60_000,
-  food: 100_000,
-  iron: 60_000,
+  wood: 180_000,
+  stone: 150_000,
+  gold: 80_000,
+  food: 120_000,
+  iron: 80_000,
 }
 export const WONDER_LEVEL = 12
 export const WONDER_BUILDINGS = ['sawmill', 'quarry', 'mine', 'farm', 'smelter'] as const

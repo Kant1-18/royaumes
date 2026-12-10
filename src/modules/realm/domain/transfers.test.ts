@@ -22,7 +22,7 @@ function play(state: typeof founded, command: VillageCommand, now: number) {
 
 describe('Village - mouvements de ressources', () => {
   it('prélève les ressources lorsque le stock suffit, production comprise', () => {
-    // Une minute après la fondation, le stock de bois est de 110.
+    // Une minute après la fondation, le stock de bois est de 115.
     const decision = decide(founded, withdraw('t1', 105), T0 + MINUTE)
     expect(decision).toEqual({
       ok: true,
@@ -33,7 +33,7 @@ describe('Village - mouvements de ressources', () => {
         },
       ],
     })
-    expect(play(founded, withdraw('t1', 105), T0 + MINUTE).stock.wood).toBe(5)
+    expect(play(founded, withdraw('t1', 105), T0 + MINUTE).stock.wood).toBe(10)
   })
 
   it('refuse le prélèvement lorsque le stock ne suffit pas, et enregistre le refus', () => {

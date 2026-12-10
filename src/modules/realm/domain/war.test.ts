@@ -53,7 +53,7 @@ describe('Village - entraînement des unités', () => {
   })
 
   it("fait payer l'entraînement, puis ajoute les unités à l'armée à leur échéance", () => {
-    // Une ferme au niveau 5 produit 40 nourriture par minute : 400 en dix minutes.
+    // Une ferme au niveau 5 produit 60 nourriture par minute : 600 en dix minutes.
     const start = replay([founded('Valombre'), built('barracks', 1), built('farm', 5)])
     const state = { ...start, stock: { ...start.stock, iron: 100 } }
     const now = T0 + 10 * MINUTE
@@ -65,16 +65,16 @@ describe('Village - entraînement des unités', () => {
           unit: 'soldier',
           count: 3,
           cost: { food: 60, wood: 30, iron: 15 },
-          readyAt: now + 60_000,
+          readyAt: now + 36_000,
           at: now,
         },
       },
     ])
     const after = events.reduce(evolve, state)
     expect(toView(after, now).army.soldier).toBe(0)
-    expect(toView(after, now + 59_999).army.soldier).toBe(0)
-    expect(toView(after, now + 60_000).army.soldier).toBe(3)
-    expect(toView(after, now).stock.food).toBe(400 - 60)
+    expect(toView(after, now + 35_999).army.soldier).toBe(0)
+    expect(toView(after, now + 36_000).army.soldier).toBe(3)
+    expect(toView(after, now).stock.food).toBe(600 - 60)
   })
 
   it('entraîne les lots les uns après les autres', () => {
@@ -87,9 +87,9 @@ describe('Village - entraînement des unités', () => {
     ] as const) {
       state = eventsOf(state, command, now).reduce(evolve, state)
     }
-    // Caserne niveau 3 : durées divisées par 1,16. L'archer commence à la fin du soldat.
-    const soldier = Math.round(20_000 / 1.16)
-    const archer = Math.round(30_000 / 1.16)
+    // Caserne niveau 3 : durées divisées par 1,2. L'archer commence à la fin du soldat.
+    const soldier = Math.round(12_000 / 1.2)
+    const archer = Math.round(18_000 / 1.2)
     expect(state.training.map((batch) => batch.readyAt)).toEqual([
       now + soldier,
       now + soldier + archer,
@@ -218,7 +218,7 @@ describe('Guerre - attaque de village à village', () => {
     const defended = battle.reduce(evolve, bob)
     expect(defended.army.soldier).toBe(0)
     expect(defended.reports[0]).toMatchObject({ role: 'defense', outcome: 'defeat' })
-    expect(defended.stock.wood).toBe(200 - 60)
+    expect(defended.stock.wood).toBe(250 - 75)
 
     // Une seconde remise du même message ne livre pas une seconde bataille.
     expect(
@@ -253,7 +253,7 @@ describe('Guerre - attaque de village à village', () => {
     expect(home.army.knight).toBe(10 - fought.data.attackerLosses.knight)
     expect(home.campaigns).toEqual({})
     expect(home.reports[0]).toMatchObject({ role: 'attack', outcome: 'victory' })
-    expect(Math.round(home.stock.wood - toView(marching, arrival + travel).stock.wood)).toBe(60)
+    expect(Math.round(home.stock.wood - toView(marching, arrival + travel).stock.wood)).toBe(75)
     // Le retour, lui aussi, n'est enregistré qu'une fois.
     expect(decide(home, back, arrival + travel)).toEqual({ ok: true, events: [] })
   })

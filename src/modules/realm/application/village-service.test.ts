@@ -39,7 +39,7 @@ describe('Service du Village', () => {
 
     const view = await service().getView('alice')
     expect(view?.levels.mine).toBe(1)
-    expect(view?.stock).toEqual({ wood: 170, stone: 80, gold: 20, food: 0, iron: 0 })
+    expect(view?.stock).toEqual({ wood: 245, stone: 140, gold: 40, food: 0, iron: 0 })
   })
 
   it("renvoie l'erreur métier sans rien enregistrer", async () => {
@@ -72,7 +72,7 @@ describe('Service du Village', () => {
     expect(results.map((r) => r.ok).sort()).toEqual([false, true])
     expect(results.find((r) => !r.ok)).toEqual({
       ok: false,
-      error: { code: 'INSUFFICIENT_RESOURCES', missing: { wood: 273, stone: 132 } },
+      error: { code: 'INSUFFICIENT_RESOURCES', missing: { wood: 192, stone: 84 } },
     })
     expect((await service().getView('alice'))?.levels.sawmill).toBe(2)
   })

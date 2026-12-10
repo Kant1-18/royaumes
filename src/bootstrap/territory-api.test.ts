@@ -75,7 +75,7 @@ describe('API du territoire', () => {
     ])
     const alice = await villageOf(api)
     expect(alice.expeditions).toEqual([])
-    expect(alice.ratesPerMinute.wood).toBe(woodBefore + 6)
+    expect(alice.ratesPerMinute.wood).toBe(woodBefore + 9)
     expect(alice.tiles).toMatchObject([{ tileId: TILE }])
 
     // Nina attaque avec une armée plus nombreuse.

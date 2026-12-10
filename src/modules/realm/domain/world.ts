@@ -28,15 +28,15 @@ export type Terrain = (typeof TERRAINS)[number]
  * aussi du fer ; elle ne s'atteint qu'avec des sapeurs.
  */
 export const TERRAIN_YIELD: Record<Terrain, Partial<Stock>> = {
-  plains: { food: 2, wood: 2 },
-  fields: { food: 6 },
-  forest: { wood: 6 },
-  hills: { stone: 5 },
-  goldvein: { gold: 3 },
-  ironvein: { iron: 3 },
-  ruins: { wood: 3, food: 3, gold: 3 },
+  plains: { food: 3, wood: 3 },
+  fields: { food: 9 },
+  forest: { wood: 9 },
+  hills: { stone: 8 },
+  goldvein: { gold: 5 },
+  ironvein: { iron: 5 },
+  ruins: { wood: 4, food: 4, gold: 4 },
   water: {},
-  mountain: { stone: 9, iron: 4 },
+  mountain: { stone: 12, iron: 6 },
 }
 
 /** Terrains que les armées ne traversent pas. */
@@ -203,7 +203,7 @@ export function terrainOf(hex: Hex, seed: MapSeed = 0): Terrain {
  * Pêche d'une case d'eau, sur une carte de continents : la mer s'y occupe avec une flotte.
  * Sur une carte plus ancienne, l'eau ne produit rien et ne s'occupe pas.
  */
-export const SEA_YIELD: Partial<Stock> = { food: 3 }
+export const SEA_YIELD: Partial<Stock> = { food: 4 }
 
 /** Production d'une case ; objet vide pour une case qui ne produit rien. */
 export function yieldOf(hex: Hex, seed: MapSeed = 0): Partial<Stock> {

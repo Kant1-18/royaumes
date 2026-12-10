@@ -51,9 +51,9 @@ describe('Village - fondation', () => {
 
 describe('Village - production paresseuse', () => {
   it('accumule la production en fonction du temps écoulé', () => {
-    // Scierie 1 et carrière 1 : 10 bois et 6 pierres par minute.
+    // Scierie 1 et carrière 1 : 15 bois et 10 pierres par minute.
     const view = toView(replay([founded]), T0 + minutes(5))
-    expect(view.stock).toEqual({ wood: 150, stone: 80, gold: 0, food: 0, iron: 0 })
+    expect(view.stock).toEqual({ wood: 175, stone: 100, gold: 0, food: 0, iron: 0 })
   })
 
   it("reproduit l'exemple du support : amélioration de la mine à 5 minutes", () => {
@@ -63,13 +63,13 @@ describe('Village - production paresseuse', () => {
     )
     const after = replay([founded, ...events])
 
-    // Juste après l'amélioration : 150 - 80 bois, 80 - 60 pierres.
-    expect(after.stock).toEqual({ wood: 70, stone: 20, gold: 0, food: 0, iron: 0 })
-    // Dix minutes plus tard, la mine produit 2 unités d'or par minute.
+    // Juste après l'amélioration : 175 - 80 bois, 100 - 60 pierres.
+    expect(after.stock).toEqual({ wood: 95, stone: 40, gold: 0, food: 0, iron: 0 })
+    // Dix minutes plus tard, la mine produit 4 unités d'or par minute.
     expect(toView(after, T0 + minutes(15)).stock).toEqual({
-      wood: 170,
-      stone: 80,
-      gold: 20,
+      wood: 245,
+      stone: 140,
+      gold: 40,
       food: 0,
       iron: 0,
     })
@@ -78,8 +78,8 @@ describe('Village - production paresseuse', () => {
   it("extrapole le stock côté interface à partir d'une vue", () => {
     const view = toView(replay([founded]), T0)
     expect(stockAt(view, T0 + minutes(1))).toEqual({
-      wood: 110,
-      stone: 56,
+      wood: 115,
+      stone: 60,
       gold: 0,
       food: 0,
       iron: 0,
@@ -89,8 +89,8 @@ describe('Village - production paresseuse', () => {
 
 describe('Village - amélioration', () => {
   it('applique la règle de coût', () => {
-    expect(upgradeCost('sawmill', 1)).toEqual({ wood: 134, stone: 67 })
-    expect(upgradeCost('sawmill', 2)).toEqual({ wood: 289, stone: 145 })
+    expect(upgradeCost('sawmill', 1)).toEqual({ wood: 121, stone: 61 })
+    expect(upgradeCost('sawmill', 2)).toEqual({ wood: 246, stone: 123 })
   })
 
   it('améliore un bâtiment et déduit son coût', () => {
@@ -100,8 +100,8 @@ describe('Village - amélioration', () => {
     const state = replay([founded, ...events])
 
     expect(state.levels.quarry).toBe(2)
-    // 100 + 20 minutes x 10 = 300 bois, moins 200 pour la carrière.
-    expect(state.stock.wood).toBe(100)
+    // 100 + 20 minutes x 15 = 400 bois, moins 182 pour la carrière.
+    expect(state.stock.wood).toBe(218)
   })
 
   it('indique les ressources manquantes', () => {
@@ -151,7 +151,7 @@ describe('Village - forge', () => {
     }
     const view = toView(replay([founded, forgeAtMax]), T0 + minutes(10))
 
-    expect(view.ratesPerMinute).toEqual({ wood: 10, stone: 6, gold: 0, food: 0, iron: 0 })
-    expect(view.stock).toEqual({ wood: 200, stone: 110, gold: 0, food: 0, iron: 0 })
+    expect(view.ratesPerMinute).toEqual({ wood: 15, stone: 10, gold: 0, food: 0, iron: 0 })
+    expect(view.stock).toEqual({ wood: 250, stone: 150, gold: 0, food: 0, iron: 0 })
   })
 })

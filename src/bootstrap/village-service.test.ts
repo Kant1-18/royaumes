@@ -105,8 +105,8 @@ describe("Village extrait - contrat avec l'application", () => {
     await api.get('/api/market/offers', 'bob')
     const res = await api.get(`/api/market/offers/${offerId}`)
     expect(((await res.json()) as { view: OfferView }).view.status).toBe('open')
-    // 100 bois au départ, 10 produits par la scierie pendant la minute écoulée, 60 en séquestre.
-    expect((await stockOf(api, 'alice')).wood).toBe(50)
+    // 100 bois au départ, 15 produits par la scierie pendant la minute écoulée, 60 en séquestre.
+    expect((await stockOf(api, 'alice')).wood).toBe(55)
   })
 
   it("exporte et efface les données du Village par l'intermédiaire du service", async () => {

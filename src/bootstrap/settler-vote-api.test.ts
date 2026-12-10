@@ -86,7 +86,7 @@ describe('Colon', () => {
       { tileId, units: { settler: 1, soldier: 3 }, settle: { name: 'Lointaine' } },
     ])
     // Le coût de la colonie est payé au départ.
-    expect(marching.stock.wood).toBeLessThan(woodBefore - 2_000)
+    expect(marching.stock.wood).toBeLessThan(woodBefore - 1_000)
 
     api.advance(15)
     const after = await villageOf(api)
