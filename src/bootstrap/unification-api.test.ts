@@ -293,3 +293,32 @@ describe('Décision « unifier le royaume »', () => {
     expect((await decisions())?.tiles).toEqual([])
   })
 })
+
+describe('Décision « rappeler les garnisons »', () => {
+  it('rend à l’armée les troupes de toutes les cases gardées', async () => {
+    const api = await createTestApi()
+    await arm(api, 'alice', 'Valombre', 3)
+    const alice = await villageOf(api)
+    const home = tileIdOf(alice.home as Hex)
+    const before = await unificationOf(api, home)
+    await seize(api, 'alice', 'Valombre', before.missing)
+    await settle(api)
+    await api.post(`/api/territory/unification/${home}`, {})
+    await settle(api)
+    const homeHex = alice.home as Hex
+    const out = hexesWithin(homeHex, 9).filter(
+      (h) => hexDistance(homeHex, h) === 8 && isClaimable(h, 0) && terrainOf(h, 0) !== 'water',
+    )
+    const guarded = out.slice(0, 2).map(tileIdOf)
+    await seize(api, 'alice', 'Valombre', guarded)
+    await settle(api)
+    const soldiers = (await villageOf(api)).army.soldier
+
+    expect((await api.post('/api/territory/decisions/recall-garrisons', {})).status).toBe(200)
+    await settle(api)
+    const tiles = ((await (await api.get('/api/territory')).json()) as TerritoryMap).tiles
+    expect(tiles.filter((t) => guarded.includes(t.tileId))).toEqual([])
+    // Chaque case rendait un fantassin de garnison.
+    expect((await villageOf(api)).army.soldier).toBe(soldiers + guarded.length)
+  })
+})

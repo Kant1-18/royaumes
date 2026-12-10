@@ -127,9 +127,14 @@ export function useDecisions(position: number | undefined) {
   return { decisions, refresh }
 }
 
-/** Prend la décision « unifier le royaume » ; renvoie le code de l'erreur, ou null. */
-export async function unifyRealm(): Promise<string | null> {
-  const res = await client.decisions['unify-realm'].$post()
+/** Prend une décision du Territoire ; renvoie le code de l'erreur, ou null. */
+export async function takeTerritoryDecision(
+  id: 'unify-realm' | 'recall-garrisons',
+): Promise<string | null> {
+  const res =
+    id === 'unify-realm'
+      ? await client.decisions['unify-realm'].$post()
+      : await client.decisions['recall-garrisons'].$post()
   if (res.ok) return null
   const body = (await res.json().catch(() => ({}))) as { error?: { code?: string } }
   return body.error?.code ?? 'ERROR'

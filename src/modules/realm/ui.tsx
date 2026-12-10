@@ -19,8 +19,8 @@ import { type TileDetail, titleOf } from '@/modules/territory/contracts'
 import {
   recallGarrison,
   recallMarch,
+  takeTerritoryDecision,
   tileDetail,
-  unifyRealm,
   unifyTerritory,
   useDecisions,
   useTerritory,
@@ -52,11 +52,14 @@ import {
   canEnter,
   carryOf,
   coordinatesOf,
+  DECISION_COOLDOWN_MS,
   type DomainError,
   defenseOf,
   EMBLEMS,
   EXPEDITION_RANGE,
   expeditionOrigin,
+  FEAST_BONUS,
+  FEAST_MS,
   goldToHasten,
   type Hex,
   headcount,
@@ -64,6 +67,7 @@ import {
   hexOf,
   isAfloat,
   isClaimable,
+  LEVY_SOLDIERS_PER_LAND,
   MAX_BATCH,
   MAX_LEVEL,
   MAX_MARCH,
@@ -82,6 +86,7 @@ import {
   type Stock,
   shortestPath,
   stockAt,
+  TAX_GOLD_PER_LAND,
   terrainOf,
   tileIdOf,
   topUpWithGold,
@@ -91,6 +96,7 @@ import {
   UNITS,
   type Unit,
   VILLAGE_CONQUEST_FORTIFICATION,
+  type VillageDecisionView,
   type VillageStyle,
   type VillageView,
   villageChannel,
@@ -134,6 +140,8 @@ const ERRORS: Record<ApiError['code'], string> = {
   ALREADY_PLACED: 'Votre village est déjà sur la carte.',
   SETTLER_REQUIRED: 'Il faut un colon, entraîné à la caserne, pour fonder une colonie lointaine.',
   SETTLER_RESERVED: 'Le colon ne part que pour fonder une colonie.',
+  DECISION_LOCKED: 'Unifiez d’abord le territoire de votre village.',
+  DECISION_COOLDOWN: 'Cette décision a déjà été prise récemment.',
   FLEET_REQUIRED:
     'La mer ne se franchit qu’en flotte : il faut des navires qui portent toutes vos troupes (20 par transport, 5 par navire de guerre).',
 }
@@ -1068,33 +1076,93 @@ const UNIFY_ERRORS: Record<string, string> = {
  * Unification du territoire autour du village ou d'une colonie : avancement (cases tenues sur
  * cases à tenir), puis bouton d'unification une fois toutes les cases tenues.
  */
+/** Présentation de chaque décision : nom, icône et effet. */
+const DECISION_TEXTS = {
+  'unify-realm': {
+    icon: 'crown',
+    name: 'Unifier le royaume',
+    text: 'Toutes les terres que vous tenez, reliées à votre village par des cases gardées par vos troupes ou déjà unifiées (ou par vos colonies), deviennent des terres unifiées : elles vous appartiennent pour de bon, et leurs garnisons sont dissoutes. La mer relie, mais ne s’unifie pas.',
+    confirm: 'Les garnisons de ces terres seront dissoutes.',
+  },
+  'recall-garrisons': {
+    icon: 'shield',
+    name: 'Rappeler les garnisons',
+    text: 'Toutes les troupes qui gardent vos cases (hors terres unifiées) rentrent aussitôt au village. Les cases redeviennent libres.',
+    confirm: 'Ces cases redeviendront libres, à la merci de vos voisins.',
+  },
+  tax: {
+    icon: 'gi-gold',
+    name: 'Impôt royal',
+    text: `Vos terres unifiées paient l’impôt : ${TAX_GOLD_PER_LAND} or par terre. Une fois toutes les ${DECISION_COOLDOWN_MS.tax / 3_600_000} heures.`,
+    confirm: null,
+  },
+  levy: {
+    icon: 'swords',
+    name: 'Lever le ban',
+    text: `Vos terres unifiées fournissent chacune ${LEVY_SOLDIERS_PER_LAND} fantassin${LEVY_SOLDIERS_PER_LAND > 1 ? 's' : ''}, aussitôt dans votre armée, contre leur nourriture. Une fois par jour.`,
+    confirm: null,
+  },
+  feast: {
+    icon: 'gi-food',
+    name: 'Grand festin',
+    text: `Un festin pour vos vassaux : toute votre production augmente de ${Math.round(FEAST_BONUS * 100)} % pendant ${FEAST_MS / 3_600_000} heures. Une fois par jour.`,
+    confirm: null,
+  },
+} as const
+
 /**
  * Décisions du village, à la manière des grandes stratégies : ouvertes après l'unification du
- * territoire du village principal. La seule, pour l'heure : unifier le royaume.
+ * territoire du village principal. Celles du Territoire (unifier le royaume, rappeler les
+ * garnisons), puis celles du Village (impôt, levée du ban, festin), avec leur délai.
  */
-function Decisions({ position, onDone }: { position: number | undefined; onDone: () => void }) {
+function Decisions({
+  view,
+  now,
+  position,
+  onView,
+  onDone,
+}: {
+  view: VillageView
+  now: number
+  position: number | undefined
+  onView: (view: VillageView) => void
+  onDone: () => void
+}) {
   const { decisions, refresh } = useDecisions(position)
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState<string | null>(null)
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null)
-  const realm = decisions?.find((decision) => decision.id === 'unify-realm')
-  if (!realm) return null
+  const unlocked = view.decisions.some((decision) => decision.unlocked)
+  const stock = stockAt(view, now)
 
-  async function take() {
+  async function takeTerritory(id: 'unify-realm' | 'recall-garrisons', count: number) {
+    const texts = DECISION_TEXTS[id]
     const sure = window.confirm(
-      `Unifier le royaume ?\n\n${realm?.tiles.length ?? 0} terres reliées à votre village vous ` +
-        'appartiendront pour de bon. Leurs garnisons seront dissoutes.',
+      `${texts.name} ?\n\n${count} case${count > 1 ? 's' : ''} : ${texts.confirm}`,
     )
     if (!sure) return
-    setBusy(true)
-    const error = await unifyRealm()
-    setBusy(false)
+    setBusy(id)
+    const error = await takeTerritoryDecision(id)
+    setBusy(null)
     setMessage(
       error
         ? { ok: false, text: UNIFY_ERRORS[error] ?? 'La décision n’a pas pu être prise.' }
-        : { ok: true, text: 'Le royaume est unifié : vos terres reliées vous sont acquises.' },
+        : { ok: true, text: `${texts.name} : c’est fait.` },
     )
     refresh()
     onDone()
+  }
+
+  async function takeVillage(id: VillageDecisionView['id']) {
+    setBusy(id)
+    const res = await client.village.decisions[':decision'].$post({ param: { decision: id } })
+    const body = (await res.json()) as { view: VillageView } | { error: ApiError }
+    setBusy(null)
+    if ('error' in body) {
+      setMessage({ ok: false, text: ERRORS[body.error.code] ?? 'Décision impossible.' })
+      return
+    }
+    onView(body.view)
+    setMessage({ ok: true, text: `${DECISION_TEXTS[id].name} : c’est fait.` })
   }
 
   return (
@@ -1102,34 +1170,85 @@ function Decisions({ position, onDone }: { position: number | undefined; onDone:
       <h3>
         <Icon name="flag" /> Décisions
       </h3>
-      <div className="decision">
-        <b>Unifier le royaume</b>
-        <p className="muted">
-          Toutes les terres que vous tenez, reliées à votre village par des cases gardées par vos
-          troupes ou déjà unifiées (ou par vos colonies), deviennent des terres unifiées : elles
-          vous appartiennent pour de bon, et leurs garnisons sont dissoutes. La mer relie, mais ne
-          s'unifie pas.
+      {!unlocked && (
+        <p className="muted">Disponibles après l'unification du territoire de votre village.</p>
+      )}
+      {decisions?.map((decision) => {
+        const texts = DECISION_TEXTS[decision.id]
+        const count = decision.tiles.length
+        return (
+          <div key={decision.id} className="decision" data-locked={!decision.unlocked}>
+            <b>
+              <Icon name={texts.icon} /> {texts.name}
+            </b>
+            <p className="muted">{texts.text}</p>
+            {decision.unlocked && (
+              <button
+                type="button"
+                disabled={busy !== null || count === 0}
+                onClick={() => takeTerritory(decision.id, count)}
+              >
+                {count === 0
+                  ? 'Aucune case concernée'
+                  : `${texts.name} (${count} case${count > 1 ? 's' : ''})`}
+              </button>
+            )}
+          </div>
+        )
+      })}
+      {view.decisions.map((decision) => {
+        const texts = DECISION_TEXTS[decision.id]
+        const waiting = decision.readyAt > now
+        const gain = Object.keys(decision.gain).length > 0 ? decision.gain : null
+        const recruits = decision.units.soldier ?? 0
+        const affordable =
+          canAfford(stock, decision.cost) || Object.keys(decision.cost).length === 0
+        return (
+          <div key={decision.id} className="decision" data-locked={!decision.unlocked}>
+            <b>
+              <Icon name={texts.icon} /> {texts.name}
+            </b>
+            <p className="muted">{texts.text}</p>
+            {decision.unlocked && (
+              <>
+                <div className="costs">
+                  {Object.keys(decision.cost).length > 0 && (
+                    <Cost cost={decision.cost} stock={stock} />
+                  )}
+                  {gain &&
+                    Object.entries(gain).map(([r, n]) => (
+                      <span key={r} className="cost">
+                        <Entity kind={r} /> +{compact(n ?? 0)}
+                      </span>
+                    ))}
+                  {recruits > 0 && (
+                    <span className="cost">
+                      <Entity kind="soldier" /> +{recruits}
+                    </span>
+                  )}
+                </div>
+                {decision.activeUntil && decision.activeUntil > now && (
+                  <p className="unify-count">
+                    Festin en cours : encore {duration(decision.activeUntil - now)}
+                  </p>
+                )}
+                <button
+                  type="button"
+                  disabled={busy !== null || waiting || !affordable}
+                  onClick={() => takeVillage(decision.id)}
+                >
+                  {waiting ? `Disponible dans ${duration(decision.readyAt - now)}` : texts.name}
+                </button>
+              </>
+            )}
+          </div>
+        )
+      })}
+      {message && (
+        <p className={message.ok ? 'muted' : 'error'} role="status">
+          {message.text}
         </p>
-        {!realm.unlocked ? (
-          <p className="muted">Disponible après l'unification du territoire de votre village.</p>
-        ) : (
-          <>
-            <p className="unify-count">
-              {realm.tiles.length === 0
-                ? 'Aucune terre reliée à unifier pour le moment.'
-                : `${realm.tiles.length} terre${realm.tiles.length > 1 ? 's' : ''} à unifier`}
-            </p>
-            <button type="button" disabled={busy || realm.tiles.length === 0} onClick={take}>
-              <Icon name="crown" /> Unifier le royaume
-            </button>
-          </>
-        )}
-        {message && (
-          <p className={message.ok ? 'muted' : 'error'} role="status">
-            {message.text}
-          </p>
-        )}
-      </div>
+      )}
     </div>
   )
 }
@@ -2802,7 +2921,13 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
             onUnified={unified}
             onMissing={setMissing}
           />
-          <Decisions position={territory?.position} onDone={unified} />
+          <Decisions
+            view={view}
+            now={now}
+            position={territory?.position}
+            onView={setView}
+            onDone={unified}
+          />
           <p className="muted">
             Les cases éclaircies sont à portée d'expédition : {EXPEDITION_RANGE} cases autour du
             village, {COLONY_RANGE} autour de chaque colonie et {UNIFIED_REACH} autour des terres

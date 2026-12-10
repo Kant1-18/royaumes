@@ -177,7 +177,7 @@ export interface TileDetail extends OwnedTile {
 }
 
 /** Décisions du joueur sur son territoire, à la manière des grandes stratégies. */
-export const DECISIONS = ['unify-realm'] as const
+export const DECISIONS = ['unify-realm', 'recall-garrisons'] as const
 export type DecisionId = (typeof DECISIONS)[number]
 
 /** Décision présentée au joueur : ouverte ou non, et ce qu'elle ferait maintenant. */

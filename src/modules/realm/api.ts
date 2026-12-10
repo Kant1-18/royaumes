@@ -16,6 +16,8 @@ import {
   TrainUnitsInput,
   UpgradeBuildingInput,
   UpgradeColonyInput,
+  VILLAGE_DECISIONS,
+  type VillageDecision,
 } from './contracts'
 
 /** Code HTTP associé à chaque erreur métier. */
@@ -45,6 +47,8 @@ const STATUS: Record<DomainError['code'], 404 | 409 | 422> = {
   SETTLER_REQUIRED: 422,
   SETTLER_RESERVED: 422,
   FLEET_REQUIRED: 422,
+  DECISION_LOCKED: 409,
+  DECISION_COOLDOWN: 409,
 }
 
 /**
@@ -96,6 +100,21 @@ export function createRealmApi(
         if (!result) return c.json({ error: { code: 'NOT_FOUNDED' as const } }, 404)
         if (result.reset) await dispatch?.()
         return c.json(result)
+      })
+
+      // Décisions du village : impôt royal, levée du ban, grand festin.
+      .post('/village/decisions/:decision', async (c) => {
+        const decision = c.req.param('decision')
+        if (!(VILLAGE_DECISIONS as readonly string[]).includes(decision)) {
+          return c.json({ error: { code: 'INVALID_INPUT' as const } }, 404)
+        }
+        const result = await service.execute(c.var.userId, {
+          type: 'TakeDecision',
+          decision: decision as VillageDecision,
+        })
+        return result.ok
+          ? c.json({ view: result.view })
+          : c.json({ error: result.error }, STATUS[result.error.code])
       })
 
       // Rejoindre la partie en cours, après une nouvelle carte : le village y est placé.

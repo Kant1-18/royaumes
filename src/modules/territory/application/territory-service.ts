@@ -680,8 +680,15 @@ export function createTerritoryService(
 
   /** Rappelle la garnison d'une case : elle rentre au village, et la case redevient libre. */
   async function recall(playerId: string, tileId: string): Promise<TileResult> {
+    const result = await recallTile(playerId, tileId)
+    if (result.ok) await dispatch?.()
+    return result
+  }
+
+  /** Rappel d'une garnison, sans distribuer la boîte d'envoi. */
+  async function recallTile(playerId: string, tileId: string): Promise<TileResult> {
     if (!hexOf(tileId)) return { ok: false, error: { code: 'NOT_FOUND' } }
-    const result = await withOptimisticRetry(async (): Promise<TileResult> => {
+    return withOptimisticRetry(async (): Promise<TileResult> => {
       const map = await repo.world()
       const { state, version } = await repo.load(tileId)
       const decision = decide(
@@ -695,8 +702,32 @@ export function createTerritoryService(
       await repo.save(tileId, version, decision.events, messages)
       return { ok: true }
     })
-    if (result.ok) await dispatch?.()
-    return result
+  }
+
+  /** Cases gardées par les troupes du joueur, hors terres unifiées (qui n'ont plus de garnison). */
+  async function garrisonedLands(playerId: string) {
+    return (await reader.map()).tiles
+      .filter((tile) => tile.ownerId === playerId && !tile.unified)
+      .map((tile) => tile.tileId)
+  }
+
+  /**
+   * Décision « rappeler les garnisons » : toutes les troupes des cases tenues rentrent aussitôt
+   * au village, et ces cases redeviennent libres. Renvoie le nombre de cases rappelées.
+   */
+  async function recallGarrisons(playerId: string): Promise<UnifyResult> {
+    const deps = nobilityRepository()
+    const { world } = await repo.world()
+    const { state } = await deps.nobility.load(playerId)
+    const sites = currentNobility(state, world).sites
+    if (!Object.values(sites).some((site) => site.kind === 'village')) {
+      return { ok: false, error: { code: 'VILLAGE_FIRST' } }
+    }
+    const lands = await garrisonedLands(playerId)
+    if (lands.length === 0) return { ok: false, error: { code: 'NOTHING_TO_UNIFY' } }
+    for (const tileId of lands) await recallTile(playerId, tileId)
+    await dispatch?.()
+    return { ok: true, rank: Object.keys(sites).length }
   }
 
   /**
@@ -971,7 +1002,10 @@ export function createTerritoryService(
       (site) => site.kind === 'village',
     )
     const realm = unlocked ? await realmLands(playerId) : null
-    return [{ id: 'unify-realm', unlocked, tiles: realm?.lands ?? [] }]
+    return [
+      { id: 'unify-realm', unlocked, tiles: realm?.lands ?? [] },
+      { id: 'recall-garrisons', unlocked, tiles: unlocked ? await garrisonedLands(playerId) : [] },
+    ]
   }
 
   /**
@@ -1067,6 +1101,7 @@ export function createTerritoryService(
     unify,
     decisions,
     unifyRealm,
+    recallGarrisons,
     unifyTile,
     conquer,
     transferTile,

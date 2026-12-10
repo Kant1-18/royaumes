@@ -439,3 +439,30 @@ export const GOLD_EXCHANGE: Record<'wood' | 'stone' | 'food' | 'iron', number> =
 
 /** Part du niveau du village principal qu'un bâtiment de colonie peut atteindre. */
 export const COLONY_LEVEL_RATIO = 0.5
+
+// ---------------------------------------------------------------------------
+// Décisions du village : ouvertes après l'unification de son territoire
+// ---------------------------------------------------------------------------
+
+/** Décisions que le Village prend lui-même (les autres appartiennent au Territoire). */
+export const VILLAGE_DECISIONS = ['tax', 'levy', 'feast'] as const
+export type VillageDecision = (typeof VILLAGE_DECISIONS)[number]
+
+/** Délai avant de pouvoir reprendre chaque décision. */
+export const DECISION_COOLDOWN_MS: Record<VillageDecision, number> = {
+  tax: 12 * 3_600_000,
+  levy: 24 * 3_600_000,
+  feast: 24 * 3_600_000,
+}
+
+/** Impôt royal : or levé par terre unifiée. */
+export const TAX_GOLD_PER_LAND = 20
+
+/** Lever le ban : fantassins levés par terre unifiée, et nourriture pour chacun. */
+export const LEVY_SOLDIERS_PER_LAND = 1
+export const LEVY_FOOD_PER_SOLDIER = 20
+
+/** Grand festin : son coût, le bonus de production qu'il donne, et sa durée. */
+export const FEAST_COST: Partial<Stock> = { food: 3000, gold: 800 }
+export const FEAST_BONUS = 0.25
+export const FEAST_MS = 2 * 3_600_000

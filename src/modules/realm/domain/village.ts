@@ -20,11 +20,17 @@ import {
   COST_EXPONENT,
   COST_GROWTH,
   type ColonyBuilding,
+  DECISION_COOLDOWN_MS,
   DEFAULT_STYLE,
   EMBLEMS,
   type Equipment,
+  FEAST_BONUS,
+  FEAST_COST,
+  FEAST_MS,
   GOLD_EXCHANGE,
   GOLD_PER_TRAINING_MINUTE,
+  LEVY_FOOD_PER_SOLDIER,
+  LEVY_SOLDIERS_PER_LAND,
   type Levels,
   MAX_BATCH,
   MAX_LEVEL,
@@ -37,10 +43,13 @@ import {
   STARTING_LEVELS,
   STARTING_STOCK,
   type Stock,
+  TAX_GOLD_PER_LAND,
   UNIT_CATALOG,
   UNITS,
   type Unit,
   VILLAGE_CONQUEST_FORTIFICATION,
+  VILLAGE_DECISIONS,
+  type VillageDecision,
   type VillageStyle,
 } from './catalog'
 import {
@@ -96,6 +105,10 @@ export interface VillageState {
   ousted?: true
   /** Territoire du village principal unifié : son titre se perd avec le village conquis. */
   villageUnified?: true
+  /** Décisions prises, avec l'instant de la dernière : elles ne se reprennent qu'après un délai. */
+  decisions?: Partial<Record<VillageDecision, number>>
+  /** Grand festin en cours : la production est majorée de FEAST_BONUS entre ces deux instants. */
+  feast?: { from: number; until: number }
   /**
    * Carte sur laquelle se trouve le village : son numéro (0 pour la carte d'origine) et sa
    * graine, dont découle le terrain de chaque case. Une nouvelle carte remet le compte à zéro.
@@ -375,6 +388,19 @@ export type VillageEvent =
     }
   /** Le joueur rejoint la partie en cours : son village reçoit une case de la carte. */
   | { type: 'VillageJoined'; data: { home: Hex; at: number } }
+  /** Décision du village : son coût, ce qu'elle rapporte, et le festin qu'elle ouvre. */
+  | {
+      type: 'DecisionTaken'
+      data: {
+        decision: VillageDecision
+        cost: Partial<Stock>
+        gain: Partial<Stock>
+        units: Partial<Army>
+        /** Grand festin : fin de la production majorée. */
+        until?: number
+        at: number
+      }
+    }
   /**
    * Village principal conquis : il devient un bourg du vainqueur, ses terres passent à celui-ci,
    * et le vaincu, qui garde bâtiments et ressources, devra replacer son village.
@@ -657,6 +683,8 @@ export type VillageCommand =
       conquest?: boolean
     }
   | { type: 'CustomizeVillage'; style: VillageStyle }
+  /** Prend une décision du village : impôt royal, levée du ban ou grand festin. */
+  | { type: 'TakeDecision'; decision: VillageDecision }
   /** Envoie des troupes renforcer la garnison d'un bourg du joueur. */
   | {
       type: 'SendGarrison'
@@ -827,6 +855,10 @@ export type DomainError =
   | { code: 'SETTLER_RESERVED' }
   /** La mer ne s'atteint qu'en flotte : des navires qui portent toutes les troupes. */
   | { code: 'FLEET_REQUIRED' }
+  /** Les décisions s'ouvrent avec l'unification du territoire du village. */
+  | { code: 'DECISION_LOCKED' }
+  /** Décision déjà prise récemment : elle se reprend à readyAt. */
+  | { code: 'DECISION_COOLDOWN'; readyAt: number }
 
 export type Decision = { ok: true; events: VillageEvent[] } | { ok: false; error: DomainError }
 
@@ -875,8 +907,15 @@ export function accrue(state: VillageState, at: number): VillageState {
   if (at > state.asOf) {
     const minutes = (at - state.asOf) / 60_000
     const rates = ratesOf(state)
+    // Le grand festin majore la production pendant sa durée.
+    const feast = state.feast
+    const feasting = feast
+      ? Math.max(0, Math.min(at, feast.until) - Math.max(state.asOf, feast.from)) / 60_000
+      : 0
     const stock = { ...state.stock }
-    for (const resource of RESOURCES) stock[resource] += rates[resource] * minutes
+    for (const resource of RESOURCES) {
+      stock[resource] += rates[resource] * (minutes + feasting * FEAST_BONUS)
+    }
     current = { ...state, stock, asOf: at }
   }
   // Les lots dont l'entraînement est terminé rejoignent l'armée, comme la production
@@ -1227,6 +1266,18 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
         settled: {},
         colonies: {},
         rank: 0,
+      }
+    }
+
+    case 'DecisionTaken': {
+      const current = accrue(state, event.data.at)
+      const { decision, cost, gain, units, until, at } = event.data
+      return {
+        ...current,
+        stock: addTo(addTo(current.stock, cost, -1), gain, 1),
+        army: addUnits(current.army, units),
+        decisions: { ...(current.decisions ?? {}), [decision]: at },
+        ...(until ? { feast: { from: at, until } } : {}),
       }
     }
 
@@ -1627,6 +1678,59 @@ export function unitTrainingMs(unit: Unit, barracks: number) {
 function readyAtFor(state: VillageState, unit: Unit, count: number, now: number) {
   const start = Math.max(now, state.training.at(-1)?.readyAt ?? now)
   return start + count * unitTrainingMs(unit, state.levels.barracks)
+}
+
+/** Production par minute à l'instant donné, majorée pendant un grand festin. */
+function feastRates(state: VillageState, at: number): Stock {
+  const rates = ratesOf(state)
+  if (!state.feast || at < state.feast.from || at >= state.feast.until) return rates
+  const result = { ...rates }
+  for (const resource of RESOURCES) result[resource] = rates[resource] * (1 + FEAST_BONUS)
+  return result
+}
+
+/** Terres unifiées que tient le village : elles fondent l'impôt royal et la levée du ban. */
+const unifiedLands = (state: VillageState) =>
+  Object.values(state.territory).filter((tile) => tile.held && tile.unified).length
+
+/** Instant à partir duquel une décision peut être reprise. */
+const decisionReadyAt = (state: VillageState, decision: VillageDecision) => {
+  const last = state.decisions?.[decision]
+  return last === undefined ? 0 : last + DECISION_COOLDOWN_MS[decision]
+}
+
+/** Coût et gain d'une décision, selon l'état présent du village. */
+function decisionOffer(
+  state: VillageState,
+  decision: VillageDecision,
+): { cost: Partial<Stock>; gain: Partial<Stock>; units: Partial<Army> } {
+  const lands = Math.max(1, unifiedLands(state))
+  switch (decision) {
+    case 'tax':
+      return { cost: {}, gain: { gold: lands * TAX_GOLD_PER_LAND }, units: {} }
+    case 'levy': {
+      const soldiers = lands * LEVY_SOLDIERS_PER_LAND
+      return {
+        cost: { food: soldiers * LEVY_FOOD_PER_SOLDIER },
+        gain: {},
+        units: { soldier: soldiers },
+      }
+    }
+    case 'feast':
+      return { cost: FEAST_COST, gain: {}, units: {} }
+  }
+}
+
+/** Décision présentée au joueur : ouverte ou non, son délai, son coût et ce qu'elle rapporte. */
+export interface VillageDecisionView {
+  id: VillageDecision
+  unlocked: boolean
+  readyAt: number
+  cost: Partial<Stock>
+  gain: Partial<Stock>
+  units: Partial<Army>
+  /** Grand festin en cours : sa fin. */
+  activeUntil?: number
 }
 
 /** Quantités manquantes pour payer un coût ; objet vide si le stock suffit. */
@@ -2048,6 +2152,34 @@ export function decide(state: VillageState, command: VillageCommand, now: number
         ok: true,
         events: [
           { type: 'VillageRelocated', data: { world, seed, ...(home ? { home } : {}), at: now } },
+        ],
+      }
+    }
+
+    case 'TakeDecision': {
+      if (!state.founded) return { ok: false, error: { code: 'NOT_FOUNDED' } }
+      if (!state.villageUnified) return { ok: false, error: { code: 'DECISION_LOCKED' } }
+      const { decision } = command
+      const readyAt = decisionReadyAt(state, decision)
+      if (readyAt > now) return { ok: false, error: { code: 'DECISION_COOLDOWN', readyAt } }
+      const current = accrue(state, now)
+      const offer = decisionOffer(current, decision)
+      const missing = missingFor(current.stock, offer.cost)
+      if (Object.keys(missing).length > 0) {
+        return { ok: false, error: { code: 'INSUFFICIENT_RESOURCES', missing } }
+      }
+      return {
+        ok: true,
+        events: [
+          {
+            type: 'DecisionTaken',
+            data: {
+              decision,
+              ...offer,
+              ...(decision === 'feast' ? { until: now + FEAST_MS } : {}),
+              at: now,
+            },
+          },
         ],
       }
     }
@@ -2502,6 +2634,8 @@ export interface VillageView {
   nextColonyCost: Partial<Stock> | null
   /** Rang de noblesse : nombre de territoires unifiés (1 baron … 6 roi). */
   rank: number
+  /** Décisions du village : impôt royal, levée du ban, grand festin. */
+  decisions: VillageDecisionView[]
   /** Instant auquel la vue a été calculée. */
   asOf: number
 }
@@ -2575,7 +2709,8 @@ export function toView(state: VillageState, now: number): VillageView {
     seed: current.seed,
     stock: current.stock,
     levels: current.levels,
-    ratesPerMinute: ratesOf(current),
+    // Pendant un grand festin, la production affichée est celle du festin.
+    ratesPerMinute: feastRates(current, now),
     nextCosts,
     army: current.army,
     // Chaque lot porte l'or qui le termine : celui de son propre temps restant.
@@ -2601,6 +2736,15 @@ export function toView(state: VillageState, now: number): VillageView {
       .map((colony) => colonyView(colony, current.levels)),
     nextColonyCost: colonyCost(plannedColonies(current)),
     rank: current.rank ?? 0,
+    decisions: VILLAGE_DECISIONS.map((id) => ({
+      id,
+      unlocked: current.villageUnified === true,
+      readyAt: decisionReadyAt(current, id),
+      ...decisionOffer(current, id),
+      ...(id === 'feast' && current.feast && current.feast.until > now
+        ? { activeUntil: current.feast.until }
+        : {}),
+    })),
     asOf: now,
   }
 }

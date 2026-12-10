@@ -880,3 +880,5 @@ details.fold[open] > summary::after { transform: rotate(-135deg); }
 .admin-password input { flex: 1 1 200px; font-family: ui-monospace, monospace; }
 .decisions .decision { border: 1px solid var(--panel-border); border-radius: var(--radius); padding: 10px 12px; margin-top: 8px; }
 .decisions .decision p { margin: 6px 0; }
+.decisions .decision[data-locked='true'] { opacity: 0.6; }
+.decisions .decision button { margin-top: 6px; }

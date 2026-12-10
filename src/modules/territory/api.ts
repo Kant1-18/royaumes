@@ -43,6 +43,11 @@ export function createTerritoryApi(service: TerritoryService, dispatch?: () => P
         if (result.ok) return c.json({ ok: true })
         return c.json({ error: result.error }, result.error.code === 'NOT_FOUND' ? 404 : 409)
       })
+      .post('/decisions/recall-garrisons', async (c) => {
+        const result = await service.recallGarrisons(c.var.userId)
+        if (result.ok) return c.json({ ok: true })
+        return c.json({ error: result.error }, 409)
+      })
       // Rappel d'une expédition en marche : l'armée fait demi-tour.
       .post('/marches/:id/recall', async (c) => {
         const result = await service.recallMarch(c.var.userId, c.req.param('id'))

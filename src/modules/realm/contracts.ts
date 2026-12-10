@@ -32,6 +32,7 @@ export type {
   Season,
   Stock,
   Unit,
+  VillageDecision,
   VillageStyle,
 } from './domain/catalog'
 export {
@@ -40,8 +41,12 @@ export {
   CATALOG,
   COLONY_BUILDINGS,
   COLONY_LEVEL_RATIO,
+  DECISION_COOLDOWN_MS,
   DEFAULT_STYLE,
   EMBLEMS,
+  FEAST_BONUS,
+  FEAST_MS,
+  LEVY_SOLDIERS_PER_LAND,
   MAP_SIZE,
   MAX_BATCH,
   MAX_LEVEL,
@@ -52,9 +57,11 @@ export {
   SAPPERS_PER_WALL_LEVEL,
   SEASONS,
   SETTLE_CLEARANCE,
+  TAX_GOLD_PER_LAND,
   UNIT_CATALOG,
   UNITS,
   VILLAGE_CONQUEST_FORTIFICATION,
+  VILLAGE_DECISIONS,
   WARLORD_AURA,
   WARLORD_MAX,
 } from './domain/catalog'
@@ -69,6 +76,7 @@ export type {
   RaidOutcome,
   RaidReport,
   TrainingBatch,
+  VillageDecisionView,
   VillageView,
 } from './domain/village'
 export {
