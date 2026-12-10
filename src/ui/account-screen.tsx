@@ -106,7 +106,7 @@ async function current() {
 
 /**
  * Adresse électronique du compte : elle se change sans lien de vérification, mais avec le mot
- * de passe actuel. L'ancienne adresse est avertie du changement.
+ * de passe actuel.
  */
 function EmailSection() {
   const [email, setEmail] = useState<string | null>(null)
@@ -153,15 +153,14 @@ function EmailSection() {
     }
     setEmail(after)
     formElement.reset()
-    setMessage({ ok: true, text: 'Adresse changée. L’ancienne adresse en a été avertie.' })
+    setMessage({ ok: true, text: 'Adresse changée.' })
   }
 
   return (
     <section className="panel" aria-label="Adresse électronique">
       <h2>Adresse électronique</h2>
       <p>
-        Adresse actuelle : <b>{email ?? '…'}</b>. Elle sert à vous connecter et à recevoir le lien
-        de mot de passe oublié.
+        Adresse actuelle : <b>{email ?? '…'}</b>. Elle sert à vous connecter.
       </p>
       <form className="email-form" onSubmit={submit}>
         <input

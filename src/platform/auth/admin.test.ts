@@ -9,7 +9,7 @@ let db: Db
 let auth: AuthPort
 beforeEach(async () => {
   db = await createTestDatabase()
-  auth = createBetterAuth(db, { mailer: { send: async () => {} } })
+  auth = createBetterAuth(db)
 })
 
 function post(path: string, body: unknown) {

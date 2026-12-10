@@ -3,9 +3,7 @@ import { drizzleAdapter } from 'better-auth/adapters/drizzle'
 import { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/api'
 import { asc, eq, ilike, or, sql } from 'drizzle-orm'
 import type { Db } from '../db/client'
-import { createMailerFromEnv, type Mailer } from '../mail/mailer'
 import type { AuthAdmin, AuthPort } from './port'
-import { emailChangedMail, passwordChangedMail, resetPasswordMail } from './reset-mail'
 import { account, rateLimit, session, user, verification } from './schema'
 
 /** Vrai lorsque l'application est hébergée sur Railway, qui définit cette variable. */
@@ -50,22 +48,8 @@ function resolveSecret(): string {
 const MIN_PASSWORD = 8
 const MAX_PASSWORD = 128
 
-/** Durée de validité d'un lien de réinitialisation du mot de passe : 30 minutes. */
-export const RESET_TOKEN_TTL_SECONDS = 30 * 60
-
-/**
- * Envoie un courriel sans le faire attendre à la requête : la réponse à une demande de
- * réinitialisation met ainsi le même temps, que l'adresse soit connue ou non. Un échec est
- * écrit dans le journal, sans l'adresse ni le lien.
- */
-function sendInBackground(mailer: Mailer, mail: Parameters<Mailer['send']>[0]) {
-  mailer.send(mail).catch((error: unknown) => {
-    console.error(`Courriel « ${mail.subject} » non envoyé :`, (error as Error).message)
-  })
-}
-
 /** Adaptateur du port d'authentification fondé sur Better Auth. */
-export function createBetterAuth(db: Db, { mailer = createMailerFromEnv() } = {}): AuthPort {
+export function createBetterAuth(db: Db): AuthPort {
   const baseUrl = resolveBaseUrl()
   const auth = betterAuth({
     // Les comptes et les sessions sont conservés dans la base du projet, par Drizzle.
@@ -78,26 +62,13 @@ export function createBetterAuth(db: Db, { mailer = createMailerFromEnv() } = {}
       enabled: true,
       minPasswordLength: MIN_PASSWORD,
       maxPasswordLength: MAX_PASSWORD,
-      // Mot de passe oublié : un lien à usage unique, valable 30 minutes, est envoyé par
-      // courriel. La réponse est la même que l'adresse soit connue ou non.
-      resetPasswordTokenExpiresIn: RESET_TOKEN_TTL_SECONDS,
-      async sendResetPassword({ user, token }) {
-        const link = `${baseUrl}/reset-password?token=${encodeURIComponent(token)}`
-        sendInBackground(mailer, resetPasswordMail(user, link, RESET_TOKEN_TTL_SECONDS))
-      },
-      // Un mot de passe changé ferme toutes les sessions ouvertes, et le joueur en est averti.
-      revokeSessionsOnPasswordReset: true,
-      async onPasswordReset({ user }) {
-        sendInBackground(mailer, passwordChangedMail(user, `${baseUrl}/forgot-password`))
-      },
+      // Aucun courriel n'est envoyé : un mot de passe oublié est remplacé par un administrateur,
+      // depuis le back-office.
     },
-    // Les jetons à usage unique (réinitialisation) ne sont conservés en base que hachés : une
-    // copie de la base ne permet pas de s'en servir.
-    verification: { storeIdentifier: 'hashed' },
     // Champ supplémentaire du compte, lu avec la session. input: false interdit qu'il soit
     // renseigné à l'inscription : seul un accès direct à la base désigne un administrateur.
     // Changement d'adresse depuis l'application, sans lien de vérification : il exige le mot
-    // de passe actuel (crochet ci-dessous), et l'ancienne adresse en est avertie.
+    // de passe actuel (crochet ci-dessous).
     user: {
       changeEmail: { enabled: true, updateEmailWithoutVerification: true },
       additionalFields: {
@@ -107,9 +78,8 @@ export function createBetterAuth(db: Db, { mailer = createMailerFromEnv() } = {}
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
         if (ctx.path !== '/change-email') return
-        // Une session volée ne suffit pas à changer d'adresse, puis à reprendre le compte par
-        // « mot de passe oublié » : le mot de passe actuel est exigé.
-        const body = (ctx.body ?? {}) as { newEmail?: unknown; password?: unknown }
+        // Une session volée ne suffit pas à changer d'adresse : le mot de passe actuel est exigé.
+        const body = (ctx.body ?? {}) as { password?: unknown }
         const session = await getSessionFromCtx(ctx)
         if (!session) throw new APIError('UNAUTHORIZED')
         const account = await ctx.context.internalAdapter.findCredentialAccount(session.user.id)
@@ -122,17 +92,6 @@ export function createBetterAuth(db: Db, { mailer = createMailerFromEnv() } = {}
             message: 'Mot de passe incorrect',
             code: 'INVALID_PASSWORD',
           })
-        }
-        // L'ancienne adresse est avertie du changement, si la nouvelle est libre.
-        const next = typeof body.newEmail === 'string' ? body.newEmail.toLowerCase() : ''
-        if (next && next !== session.user.email) {
-          const taken = await ctx.context.internalAdapter.findUserByEmail(next)
-          if (!taken) {
-            sendInBackground(
-              mailer,
-              emailChangedMail(session.user, next, `${baseUrl}/forgot-password`),
-            )
-          }
         }
       }),
     },
@@ -150,9 +109,6 @@ export function createBetterAuth(db: Db, { mailer = createMailerFromEnv() } = {}
       customRules: {
         '/sign-up/email': { window: 60, max: 40 },
         '/sign-in/email': { window: 60, max: 60 },
-        // Peu de demandes de lien, pour ne pas inonder une boîte : 5 par adresse IP en 10 min.
-        '/request-password-reset': { window: 600, max: 5 },
-        '/reset-password': { window: 60, max: 10 },
         '/change-email': { window: 60, max: 10 },
       },
     },
