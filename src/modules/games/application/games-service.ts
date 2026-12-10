@@ -10,6 +10,7 @@ import {
   seatOf,
   type Victory,
 } from '../contracts'
+import { type Claims, judge, type Standing } from '../domain/victories'
 
 /** Partie enregistrée. */
 export interface GameRecord {
@@ -23,6 +24,8 @@ export interface GameRecord {
   victories: Victory[]
   endedAt: number | null
   outcome: GameView['outcome']
+  /** Conditions de victoire qui doivent durer : depuis quand chaque seigneur les remplit. */
+  claims?: Claims
 }
 
 /** Siège enregistré. */
@@ -45,6 +48,7 @@ export interface GamesRepository {
   /** Ajoute un siège ; faux si le joueur en a déjà un dans cette partie. */
   addSeat(seat: SeatRecord): Promise<boolean>
   end(gameId: string, at: number, outcome: NonNullable<GameView['outcome']>): Promise<void>
+  setClaims(gameId: string, claims: Claims): Promise<void>
 }
 
 /** Ce que les autres modules fournissent au module Parties. */
@@ -56,6 +60,8 @@ export interface GamesDeps {
   /** Graine d'une nouvelle carte de continents. */
   newSeed: () => number
   clock?: () => number
+  /** État des seigneurs d'une partie et terres de sa carte, pour juger les victoires. */
+  standings?: (game: GameRecord) => Promise<{ lords: Standing[]; land: number }>
 }
 
 export type GameResult<T> = { ok: true; value: T } | { ok: false; error: { code: GameError } }
@@ -211,12 +217,29 @@ export function createGamesService(repo: GamesRepository, deps: GamesDeps) {
     async seedOf(gameId: string) {
       return (await repo.get(gameId))?.seed ?? null
     },
-    /** Parties en cours, pour la vérification des victoires. */
+    /** Parties sans issue encore, pour la vérification des victoires. */
     async running() {
-      const now = clock()
-      return (await repo.list()).filter(
-        (game) => game.endedAt === null && now < game.endsAt + 3_600_000,
-      )
+      return (await repo.list()).filter((game) => game.endedAt === null)
+    },
+    /**
+     * Juge chaque partie sans issue : une victoire acquise, ou le terme atteint, la clôt.
+     * Renvoie les parties closes.
+     */
+    async checkVictories() {
+      if (!deps.standings) return []
+      const closed: string[] = []
+      for (const game of (await repo.list()).filter((g) => g.endedAt === null)) {
+        const now = clock()
+        const { lords, land } = await deps.standings(game)
+        const verdict = judge(game.victories, lords, land, game.claims ?? {}, now, game.endsAt)
+        if (verdict.outcome) {
+          await repo.end(game.id, now, verdict.outcome)
+          closed.push(game.id)
+        } else if (JSON.stringify(verdict.claims) !== JSON.stringify(game.claims ?? {})) {
+          await repo.setClaims(game.id, verdict.claims)
+        }
+      }
+      return closed
     },
     /** Clôt une partie, avec son issue. */
     end: (gameId: string, outcome: NonNullable<GameView['outcome']>) =>

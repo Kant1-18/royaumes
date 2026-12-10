@@ -20,4 +20,5 @@ export function createGamesModule({ db, ...deps }: GamesModuleDeps) {
 }
 
 export type { GamesApi } from './api'
-export type { GamesService } from './application/games-service'
+export type { GameRecord, GamesService } from './application/games-service'
+export type { Standing } from './domain/victories'

@@ -73,6 +73,11 @@ export function createRealmModule({
     },
     /** Tribut d'un vassal : une part de ses ressources passe à son suzerain. */
     tribute: service.tribute,
+    /** Ce que le juge des victoires sait d'un village : capitale debout, Merveille achevée. */
+    async standing(seatId: string) {
+      const view = await service.getView(seatId)
+      return { placed: view !== null && !view.unplaced, wonder: view?.wonder.builtAt != null }
+    },
     /** Vrai si le compte a un village dans l'ancienne partie. */
     async hasVillage(playerId: string) {
       return (await service.getView(playerId)) !== null

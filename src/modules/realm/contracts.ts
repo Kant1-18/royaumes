@@ -66,6 +66,9 @@ export {
   VILLAGE_DECISIONS,
   WARLORD_AURA,
   WARLORD_MAX,
+  WONDER_BUILDINGS,
+  WONDER_COST,
+  WONDER_LEVEL,
 } from './domain/catalog'
 export { effectsOf, LIFESTYLE_TEXTS, type LifestyleEffects } from './domain/lifestyle'
 export type {

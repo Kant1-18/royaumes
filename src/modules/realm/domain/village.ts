@@ -63,6 +63,9 @@ import {
   VILLAGE_DECISIONS,
   type VillageDecision,
   type VillageStyle,
+  WONDER_BUILDINGS,
+  WONDER_COST,
+  WONDER_LEVEL,
 } from './catalog'
 import { effectsOf } from './lifestyle'
 import {
@@ -187,6 +190,8 @@ export interface VillageState {
    * ses colonies). 1 fait un baron, 6 un roi.
    */
   rank: number
+  /** Merveille achevée : son instant. */
+  wonderAt?: number
 }
 
 /** Village secondaire, aux bâtiments de production plafonnés par ceux du village principal. */
@@ -420,6 +425,8 @@ export type VillageEvent =
     }
   /** Le joueur rejoint la partie en cours : son village reçoit une case de la carte. */
   | { type: 'VillageJoined'; data: { home: Hex; at: number } }
+  /** Merveille achevée. */
+  | { type: 'WonderBuilt'; data: { cost: Partial<Stock>; at: number } }
   /** Relations du seigneur, tenues par la Diplomatie : commerce et parjure. */
   | { type: 'RelationsChanged'; data: { trade: number; perjuredUntil: number | null; at: number } }
   /** Décision du village : son coût, ce qu'elle rapporte, et le festin qu'elle ouvre. */
@@ -732,6 +739,8 @@ export type VillageCommand =
       conquest?: boolean
     }
   | { type: 'CustomizeVillage'; style: VillageStyle }
+  /** Achève la Merveille du village. */
+  | { type: 'BuildWonder' }
   /** Prend une décision du village : impôt royal, levée du ban ou grand festin. */
   | { type: 'TakeDecision'; decision: VillageDecision }
   /** Relations du seigneur, annoncées par la Diplomatie. */
@@ -919,6 +928,9 @@ export type DomainError =
   | { code: 'PEACE'; until: number }
   /** Un traité interdit d'attaquer ce seigneur. */
   | { code: 'TREATY' }
+  /** Merveille : déjà achevée, ou capitale encore trop peu développée. */
+  | { code: 'WONDER_BUILT' }
+  | { code: 'WONDER_LOCKED'; level: number }
   /** Les décisions s'ouvrent avec l'unification du territoire du village. */
   | { code: 'DECISION_LOCKED' }
   /** Décision déjà prise récemment : elle se reprend à readyAt. */
@@ -1368,6 +1380,15 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
       }
     }
 
+    case 'WonderBuilt': {
+      const current = accrue(state, event.data.at)
+      return {
+        ...current,
+        stock: addTo(current.stock, event.data.cost, -1),
+        wonderAt: event.data.at,
+      }
+    }
+
     case 'RelationsChanged': {
       const current = accrue(state, event.data.at)
       const { trade, perjuredUntil } = event.data
@@ -1637,6 +1658,14 @@ function addTo(stock: Stock, amounts: Partial<Stock>, sign: 1 | -1): Stock {
     result[resource as Resource] += sign * (amount ?? 0)
   }
   return result
+}
+
+/** Coût de la Merveille, allégé par le mode de vie Intendance. */
+function wonderCost(state: VillageState): Partial<Stock> {
+  const discount = traits(state).buildCost
+  return Object.fromEntries(
+    Object.entries(WONDER_COST).map(([r, n]) => [r, Math.round(n * discount)]),
+  ) as Partial<Stock>
 }
 
 /** Effets du mode de vie du village. */
@@ -2341,6 +2370,22 @@ export function decide(state: VillageState, command: VillageCommand, now: number
       }
     }
 
+    case 'BuildWonder': {
+      if (!state.founded) return { ok: false, error: { code: 'NOT_FOUNDED' } }
+      if (state.wonderAt) return { ok: false, error: { code: 'WONDER_BUILT' } }
+      const lacking = WONDER_BUILDINGS.filter((b) => state.levels[b] < WONDER_LEVEL)
+      if (lacking.length > 0) {
+        return { ok: false, error: { code: 'WONDER_LOCKED', level: WONDER_LEVEL } }
+      }
+      const current = accrue(state, now)
+      const cost = wonderCost(current)
+      const missing = missingFor(current.stock, cost)
+      if (Object.keys(missing).length > 0) {
+        return { ok: false, error: { code: 'INSUFFICIENT_RESOURCES', missing } }
+      }
+      return { ok: true, events: [{ type: 'WonderBuilt', data: { cost, at: now } }] }
+    }
+
     case 'SetRelations': {
       if (!state.founded) return { ok: true, events: [] }
       const trade = Math.max(0, Math.floor(command.trade))
@@ -2848,6 +2893,8 @@ export interface VillageView {
   nextColonyCost: Partial<Stock> | null
   /** Rang de noblesse : nombre de territoires unifiés (1 baron … 6 roi). */
   rank: number
+  /** Merveille : son coût, et l'instant de son achèvement (null tant qu'elle ne l'est pas). */
+  wonder: { cost: Partial<Stock>; level: number; builtAt: number | null }
   /** Décisions du village : impôt royal, levée du ban, grand festin. */
   decisions: VillageDecisionView[]
   /** Instant auquel la vue a été calculée. */
@@ -2963,6 +3010,11 @@ export function toView(state: VillageState, now: number): VillageView {
       .map((colony) => colonyView(colony, current.levels, traits(current).buildCost)),
     nextColonyCost: colonyCost(plannedColonies(current), traits(current).colonyCost),
     rank: current.rank ?? 0,
+    wonder: {
+      cost: wonderCost(current),
+      level: WONDER_LEVEL,
+      builtAt: current.wonderAt ?? null,
+    },
     decisions: VILLAGE_DECISIONS.map((id) => ({
       id,
       unlocked: current.villageUnified === true,

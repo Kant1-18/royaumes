@@ -4,13 +4,13 @@ import { createMiddleware } from 'hono/factory'
 import { createAchievementsModule } from '@/modules/achievements'
 import { createDiplomacyModule } from '@/modules/diplomacy'
 import { createForgeModule } from '@/modules/forge'
-import { createGamesModule } from '@/modules/games'
+import { createGamesModule, type Standing } from '@/modules/games'
 import { ARCHIVE_GAME, GAME_COOKIE } from '@/modules/games/contracts'
 import { createMapModule } from '@/modules/map'
 import { createMarketModule } from '@/modules/market'
 import { createRankingModule } from '@/modules/ranking'
 import { createRealmModule, createRemoteRealmModule } from '@/modules/realm'
-import { CONTINENT_SEED_BASE } from '@/modules/realm/contracts'
+import { CONTINENT_SEED_BASE, MAP_SIZE, terrainOf } from '@/modules/realm/contracts'
 import { createSystemModule } from '@/modules/system'
 import { createTerritoryModule } from '@/modules/territory'
 import { createAdminApi } from '@/platform/admin/admin-api'
@@ -69,6 +69,23 @@ export interface ApiDeps {
  * la plateforme technique et l'ensemble des modules.
  * Ajouter un module consiste à l'instancier ici, puis à monter son API.
  */
+/** Rythme du jugement des victoires. */
+const JUDGE_EVERY_MS = 5 * 60_000
+
+/** Terres d'une carte de continents (toute case hors de l'eau), mémorisées par graine. */
+const lands = new Map<number, number>()
+function landOf(seed: number) {
+  let count = lands.get(seed)
+  if (count === undefined) {
+    count = 0
+    for (let y = 0; y < MAP_SIZE; y++) {
+      for (let x = 0; x < MAP_SIZE; x++) if (terrainOf({ x, y }, seed) !== 'water') count++
+    }
+    lands.set(seed, count)
+  }
+  return count
+}
+
 export function createApi({
   auth,
   db,
@@ -119,6 +136,27 @@ export function createApi({
     clock,
     newSeed: () => CONTINENT_SEED_BASE + 1 + Math.floor(Math.random() * 1_000_000),
     foundVillage: 'foundVillage' in realm ? realm.foundVillage : undefined,
+    standings: async (game) => {
+      const seats = await games.service.seats(game.id)
+      const { entries } = await ranking.top(1000, game.id)
+      const lords: Standing[] = []
+      for (const seat of seats) {
+        const entry = entries.find((e) => e.playerId === seat.seatId)
+        const village =
+          'standing' in realm ? await realm.standing(seat.seatId) : { placed: true, wonder: false }
+        lords.push({
+          seatId: seat.seatId,
+          name: seat.villageName,
+          score: entry?.score ?? 0,
+          nobility: entry?.nobility ?? 0,
+          tiles: entry?.tiles ?? 0,
+          ...village,
+          suzerain: await diplomacy.relations.suzerainOf(seat.seatId),
+          allies: await diplomacy.relations.allies(seat.seatId),
+        })
+      }
+      return { lords, land: landOf(game.seed) }
+    },
     hasArchiveVillage: 'hasVillage' in realm ? realm.hasVillage : undefined,
   })
   // Diplomatie : les traités entre seigneurs d'une partie. Le Village et le Territoire lui
@@ -136,6 +174,7 @@ export function createApi({
     ...('tribute' in realm ? { tribute: realm.tribute } : {}),
   })
   const ranking = createRankingModule({ db, projections })
+  let lastJudged = 0
   // Le Marché déclenche la distribution après ses commandes et ses consultations.
   const market = createMarketModule({
     store,
@@ -278,8 +317,16 @@ export function createApi({
         ...(remoteRealm ? { realm: remoteRealm.dailyTask } : {}),
       },
       cronSecret,
-      // Battement : distribution des messages arrivés à échéance (pas des marches, batailles).
-      () => dispatcher.dispatch(),
+      // Battement : distribution des messages arrivés à échéance (pas des marches, batailles),
+      // puis, au plus toutes les cinq minutes, le jugement des victoires des parties.
+      async () => {
+        await dispatcher.dispatch()
+        const now = (clock ?? Date.now)()
+        if (now - lastJudged >= JUDGE_EVERY_MS) {
+          lastJudged = now
+          await games.service.checkVictories()
+        }
+      },
     ),
   )
 

@@ -35,6 +35,8 @@ export function createRankingModule({ db, projections }: RankingModuleDeps) {
 
   return {
     api: createRankingApi(reader),
+    /** Seigneurs d'une partie, par score : pour juger le Prestige et l'Hégémonie. */
+    top: reader.top,
     channelPolicy,
     personalData: createRankingPersonalData(db, projections),
   }

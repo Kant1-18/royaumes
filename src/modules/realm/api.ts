@@ -48,6 +48,8 @@ const STATUS: Record<DomainError['code'], 404 | 409 | 422> = {
   FLEET_REQUIRED: 422,
   PEACE: 409,
   TREATY: 409,
+  WONDER_BUILT: 409,
+  WONDER_LOCKED: 409,
   PLACEMENT_REQUIRED: 422,
   PLACEMENT_INVALID: 422,
   HARBOR_REQUIRED: 409,
@@ -84,6 +86,13 @@ export function createRealmApi(
       .get('/world', async (c) => c.json(await service.currentWorld(c.var.userId)))
 
       // Décisions du village : impôt royal, levée du ban, grand festin.
+      .post('/village/wonder', async (c) => {
+        const result = await service.execute(c.var.userId, { type: 'BuildWonder' })
+        return result.ok
+          ? c.json({ view: result.view })
+          : c.json({ error: result.error }, STATUS[result.error.code])
+      })
+
       .post('/village/decisions/:decision', async (c) => {
         const decision = c.req.param('decision')
         if (!(VILLAGE_DECISIONS as readonly string[]).includes(decision)) {

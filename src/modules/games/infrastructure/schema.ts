@@ -18,6 +18,8 @@ export const gamesTable = games.table('games', {
   /** Fin effective, et son issue ; nulles tant que la partie dure. */
   endedAt: bigint('ended_at', { mode: 'number' }),
   outcome: jsonb('outcome'),
+  /** Conditions de victoire qui doivent durer (Empire, Hégémonie) : depuis quand. */
+  claims: jsonb('claims').notNull().default({}),
 })
 
 /** Sièges : un par joueur et par partie, avec son village et son mode de vie. */

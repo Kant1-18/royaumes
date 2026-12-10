@@ -106,6 +106,7 @@ import {
   villageChannel,
   WARLORD_AURA,
   WARLORD_MAX,
+  WONDER_BUILDINGS,
   yieldOf,
 } from './contracts'
 import { HexMap, TERRAIN_ICONS, TERRAIN_LABELS } from './hex-map'
@@ -151,6 +152,8 @@ const ERRORS: Record<ApiError['code'], string> = {
   DECISION_COOLDOWN: 'Cette décision a déjà été prise récemment.',
   PEACE: 'Paix de départ : aucun raid pendant les 48 premières heures de la partie.',
   TREATY: 'Un traité vous lie à ce seigneur : rompez-le d’abord, au risque du parjure.',
+  WONDER_BUILT: 'Votre Merveille est déjà achevée.',
+  WONDER_LOCKED: 'La Merveille demande une capitale plus développée.',
   FLEET_REQUIRED:
     'La mer ne se franchit qu’en flotte : il faut des navires qui portent toutes vos troupes (20 par transport, 5 par navire de guerre).',
 }
@@ -357,6 +360,11 @@ export function VillageScreen({ userId }: { userId: string }) {
     setPlacing(null)
     handle(await res.json())
   }
+  async function buildWonder() {
+    if (!window.confirm('Achever la Merveille ? Son coût est immense, et sans retour.')) return
+    const res = await client.village.wonder.$post()
+    handle((await res.json()) as { view: VillageView } | { error: ApiError })
+  }
   async function upgradeColony(colonyId: string, building: ColonyBuilding | 'wall') {
     const res = await client.village.colonies[':colonyId'].upgrade.$post({
       param: { colonyId },
@@ -516,6 +524,38 @@ export function VillageScreen({ userId }: { userId: string }) {
           )}
         </section>
       ) : null}
+
+      {view.placesBuildings && (
+        <section className="panel wonder" aria-label="Merveille">
+          <h2>
+            <Icon name="columns" /> Merveille
+          </h2>
+          {view.wonder.builtAt ? (
+            <p>
+              Votre Merveille domine la capitale : la victoire de Prospérité vous revient, si la
+              partie la compte.
+            </p>
+          ) : (
+            <>
+              <p className="muted">
+                Son achèvement donne la victoire de Prospérité. Il demande la scierie, la carrière,
+                la mine, la ferme et la fonderie au niveau {view.wonder.level}.
+              </p>
+              <Cost cost={view.wonder.cost} stock={stock} />
+              <button
+                type="button"
+                disabled={
+                  WONDER_BUILDINGS.some((b) => view.levels[b] < view.wonder.level) ||
+                  !canAfford(stock, view.wonder.cost)
+                }
+                onClick={buildWonder}
+              >
+                Achever la Merveille
+              </button>
+            </>
+          )}
+        </section>
+      )}
 
       <Tabs items={tabs} value={tab} onChange={setTab} label="Sections du village" />
 

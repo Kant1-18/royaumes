@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { GameView, SeatView } from '@/modules/games/contracts'
 import type { WorldMap } from '@/modules/map/contracts'
 import { hexDistance, type VillageView } from '@/modules/realm/contracts'
-import { createTestApi } from './testing'
+import { createTestApi, TEST_CRON_SECRET } from './testing'
 
 type TestApi = Awaited<ReturnType<typeof createTestApi>>
 
@@ -136,6 +136,49 @@ describe('Parties', () => {
     })
     expect(raid.status).toBe(409)
     expect((await raid.json()).error.code).toBe('PEACE')
+  })
+
+  it('proclame le vainqueur au Prestige quand la partie arrive à son terme', async () => {
+    const api = await createTestApi()
+    const seat = await createGame(api, 'alice', 'Courte')
+    await call(
+      api,
+      'POST',
+      `/api/games/${seat.gameId}/join`,
+      'bob',
+      undefined,
+      seatInput('Brumeval'),
+    )
+    // Alice bâtit un rempart : son score dépasse celui de Bob.
+    api.advance(30)
+    const wall = await call(api, 'POST', '/api/realm/village/upgrade', 'alice', seat.gameId, {
+      building: 'wall',
+    })
+    expect(wall.status).toBe(200)
+    const pulse = () =>
+      api.api.request('/api/cron/pulse', {
+        headers: { authorization: `Bearer ${TEST_CRON_SECRET}` },
+      })
+    await pulse()
+    const before = (await (
+      await call(api, 'GET', '/api/games/current', 'alice', seat.gameId)
+    ).json()) as {
+      game: GameView
+    }
+    expect(before.game.outcome).toBeNull()
+
+    // Sept jours plus tard, la partie est terminée et le juge la clôt.
+    api.advance(7 * 24 * 60 + 10)
+    await pulse()
+    const after = (await (
+      await call(api, 'GET', '/api/games/current', 'bob', seat.gameId)
+    ).json()) as {
+      game: GameView
+    }
+    expect(after.game).toMatchObject({
+      status: 'ended',
+      outcome: { victory: 'prestige', winners: ['Village de alice'] },
+    })
   })
 
   it('passe une partie close en consultation seule', async () => {

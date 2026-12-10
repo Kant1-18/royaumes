@@ -477,6 +477,20 @@ export const FEAST_BONUS = 0.25
 /** Traité de commerce : chacun majore de 5 % la production des deux seigneurs. */
 export const TRADE_BONUS = 0.05
 
+/**
+ * Merveille : l'œuvre d'une partie, qui donne la victoire de Prospérité. Elle demande une
+ * capitale développée (chaque bâtiment de production au niveau requis) et un coût immense.
+ */
+export const WONDER_COST: Stock = {
+  wood: 40_000,
+  stone: 40_000,
+  gold: 25_000,
+  food: 25_000,
+  iron: 15_000,
+}
+export const WONDER_LEVEL = 10
+export const WONDER_BUILDINGS = ['sawmill', 'quarry', 'mine', 'farm', 'smelter'] as const
+
 /** Parjure : les décisions coûtent moitié plus, et l'impôt royal rapporte moitié moins. */
 export const PERJURY_SURCHARGE = 1.5
 

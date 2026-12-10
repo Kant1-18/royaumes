@@ -1,3 +1,4 @@
+import type { GameView } from '@/modules/games/contracts'
 import { createBetterAuth } from '@/platform/auth/better-auth'
 import type { AuthPort, AuthUser } from '@/platform/auth/port'
 import { createDatabase } from '@/platform/db/client'
@@ -65,15 +66,19 @@ export function getServer(): Server {
  * Partie ouverte par le joueur connecté (cookie), pour les pages rendues sur le serveur : son nom
  * et si elle est terminée ; null s'il n'en a ouvert aucune où il joue.
  */
-export async function currentGame(
-  headers: Headers,
-): Promise<{ id: string; name: string; ended: boolean; seatId: string } | null> {
+export async function currentGame(headers: Headers): Promise<{
+  id: string
+  name: string
+  ended: boolean
+  seatId: string
+  outcome: GameView['outcome']
+} | null> {
   const { api, ready } = getServer()
   await ready
   const res = await api.request('/api/games/current', { headers })
   if (!res.ok) return null
   const body = (await res.json()) as {
-    game: { id: string; name: string; status: string } | null
+    game: { id: string; name: string; status: string; outcome: GameView['outcome'] } | null
     seat: { seatId: string } | null
   }
   return body.game && body.seat
@@ -82,6 +87,7 @@ export async function currentGame(
         name: body.game.name,
         ended: body.game.status === 'ended',
         seatId: body.seat.seatId,
+        outcome: body.game.outcome,
       }
     : null
 }

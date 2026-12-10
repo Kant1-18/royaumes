@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation'
 import type { ReactNode } from 'react'
 import { currentGame, currentUser } from '@/bootstrap/server'
 import { AchievementToasts } from '@/modules/achievements/ui'
+import { GameOver } from '@/modules/games/ui'
 import { PresenceBeacon } from '@/modules/map/ui'
 import { ResourceBar, VillageProvider } from '@/modules/realm/ui'
 import { AppShell } from '@/ui/app-shell'
@@ -33,6 +34,7 @@ export default async function GameLayout({ children }: { children: ReactNode }) 
         game={current}
         toolbar={<ResourceBar />}
       >
+        {current.ended && <GameOver outcome={current.outcome} />}
         {children}
         <PresenceBeacon />
         <AchievementToasts />

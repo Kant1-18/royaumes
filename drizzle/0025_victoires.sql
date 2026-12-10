@@ -1,0 +1,1 @@
+ALTER TABLE "games"."games" ADD COLUMN "claims" jsonb DEFAULT '{}'::jsonb NOT NULL;

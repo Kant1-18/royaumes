@@ -7,6 +7,7 @@ const toGame = (row: typeof gamesTable.$inferSelect): GameRecord => ({
   ...row,
   victories: row.victories as GameRecord['victories'],
   outcome: (row.outcome ?? null) as GameRecord['outcome'],
+  claims: (row.claims ?? {}) as NonNullable<GameRecord['claims']>,
 })
 
 const toSeat = (row: typeof seats.$inferSelect): SeatRecord => ({
@@ -45,6 +46,9 @@ export function createDrizzleGamesRepository(db: Db): GamesRepository {
         .onConflictDoNothing()
         .returning({ seatId: seats.seatId })
       return added.length > 0
+    },
+    async setClaims(gameId, claims) {
+      await db.update(gamesTable).set({ claims }).where(eq(gamesTable.id, gameId))
     },
     async end(gameId, at, outcome) {
       await db.update(gamesTable).set({ endedAt: at, outcome }).where(eq(gamesTable.id, gameId))

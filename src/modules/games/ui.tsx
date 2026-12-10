@@ -1,7 +1,9 @@
 'use client'
 import { hc } from 'hono/client'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { type FormEvent, useCallback, useEffect, useState } from 'react'
+import { Icon } from '@/ui/icons'
 import type { GamesApi } from './api'
 import {
   ARCHIVE_GAME,
@@ -300,5 +302,34 @@ export function LobbyScreen() {
         </section>
       )}
     </>
+  )
+}
+
+/**
+ * Fin de partie : la victoire et ses vainqueurs, en tête de chaque écran d'une partie close.
+ * La partie se consulte encore, sans plus se jouer.
+ */
+export function GameOver({ outcome }: { outcome: GameView['outcome'] }) {
+  return (
+    <section className="panel game-over" aria-label="Fin de la partie">
+      <span className="eyebrow">Partie terminée</span>
+      {outcome ? (
+        <h2>
+          <Icon name="trophy" />{' '}
+          {outcome.victory === 'time'
+            ? 'Le temps est écoulé, sans vainqueur'
+            : `${VICTORY_TEXTS[outcome.victory].name} : ${outcome.winners.join(', ')}`}
+        </h2>
+      ) : (
+        <h2>Le temps est écoulé : le vainqueur va être proclamé.</h2>
+      )}
+      {outcome && outcome.victory !== 'time' && (
+        <p className="muted">{VICTORY_TEXTS[outcome.victory].rule}</p>
+      )}
+      <p className="muted">
+        La partie se consulte encore, sans plus se jouer.{' '}
+        <Link href="/parties">Retour au salon</Link>
+      </p>
+    </section>
   )
 }
