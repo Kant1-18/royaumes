@@ -222,6 +222,27 @@ export function createGamesService(repo: GamesRepository, deps: GamesDeps) {
       return (await repo.list()).filter((game) => game.endedAt === null)
     },
     /**
+     * Clôt une partie avant son terme (administration) : elle est jugée comme si le temps
+     * était écoulé, le Prestige désignant le vainqueur s'il compte. Faux si elle est inconnue.
+     */
+    async close(gameId: string) {
+      const game = await repo.get(gameId)
+      if (!game) return false
+      if (game.endedAt !== null) return true
+      const now = clock()
+      const { lords, land } = deps.standings ? await deps.standings(game) : { lords: [], land: 0 }
+      const verdict = judge(
+        game.victories,
+        lords,
+        land,
+        game.claims ?? {},
+        Math.max(now, game.endsAt),
+        game.endsAt,
+      )
+      await repo.end(gameId, now, verdict.outcome ?? { victory: 'time', winners: [] })
+      return true
+    },
+    /**
      * Juge chaque partie sans issue : une victoire acquise, ou le terme atteint, la clôt.
      * Renvoie les parties closes.
      */

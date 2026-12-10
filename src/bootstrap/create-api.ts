@@ -402,11 +402,7 @@ export function createApi({
     .route('/account', createPrivacyApi(privacy))
     .route(
       '/admin',
-      createAdminApi(auth.admin, privacy, async (gameId) => {
-        if (!(await games.service.record(gameId))) return false
-        await games.service.end(gameId, { victory: 'time', winners: [] })
-        return true
-      }),
+      createAdminApi(auth.admin, privacy, (gameId) => games.service.close(gameId)),
     )
     .route('/games', games.api)
     .route('/stream', createRealtimeApi({ store, policies, ...realtime }))

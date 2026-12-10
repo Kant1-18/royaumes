@@ -86,7 +86,7 @@ export function AppShell({
             Royaumes
           </Link>
           <Link href="/parties" className="game-chip" title="Changer de partie">
-            {game ? game.name : 'Parties'}
+            <span className="game-name">{game ? game.name : 'Parties'}</span>
             {game?.ended && <span className="badge">terminée</span>}
           </Link>
 
