@@ -12,6 +12,7 @@ import { look } from './theme'
 export const NAV = [
   { href: '/village', kind: 'village', label: 'Village' },
   { href: '/war', kind: 'war', label: 'Carte' },
+  { href: '/diplomacy', kind: 'diplomacy', label: 'Diplomatie' },
   { href: '/forge', kind: 'forge', label: 'Forge' },
   { href: '/market', kind: 'market', label: 'Marché' },
   { href: '/ranking', kind: 'ranking', label: 'Classement' },

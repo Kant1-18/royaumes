@@ -49,13 +49,15 @@ import {
 import { type March, returnDelay, stepDelay, stepOutcome } from '../domain/march'
 import { current as currentNobility, decideNobility, type NobilityError } from '../domain/nobility'
 import { decide, headcount, type Rules, type TileEvent, type Units } from '../domain/tile'
-import type {
-  MarchRepository,
-  NobilityRepository,
-  SiteLocator,
-  TerritoryReader,
-  TileRepository,
-  VillageLocator,
+import {
+  type MarchRepository,
+  NO_PACTS,
+  type NobilityRepository,
+  type Pacts,
+  type SiteLocator,
+  type TerritoryReader,
+  type TileRepository,
+  type VillageLocator,
 } from './ports'
 
 /** Réserves de ressources d'une case : elle n'en a pas, il n'y a rien à piller. */
@@ -388,7 +390,10 @@ export function createTerritoryService(
     marches,
     sites,
     nobility,
+    pacts = NO_PACTS,
   }: {
+    /** Traités entre seigneurs, fournis par la Diplomatie. */
+    pacts?: Pacts
     dispatch?: () => Promise<unknown>
     clock?: () => number
     marches?: MarchRepository
@@ -463,11 +468,17 @@ export function createTerritoryService(
             site.tileId !== request.tileId &&
             hexDistance(hexOf(site.tileId) ?? { x: -99, y: -99 }, center) <= CORE_RADIUS,
         )
-      const blocked = core || (await g.villageOwner(request.tileId)) !== null
+      const { state, version } = await g.load(request.tileId)
+      // Un traité interdit d'assaillir la case d'un seigneur lié : l'armée rentre.
+      const holder = state.owner?.id
+      const bound =
+        holder !== undefined &&
+        holder !== request.playerId &&
+        (await pacts.forbidsAttack(request.playerId, holder))
+      const blocked = core || bound || (await g.villageOwner(request.tileId)) !== null
       // Sur l'eau, la bataille est navale.
       const hex = hexOf(request.tileId)
       const naval = hex !== null && terrainOf(hex, map.seed) === 'water'
-      const { state, version } = await g.load(request.tileId)
       const decision = decide(
         state,
         { type: 'Arrive', ...request, blocked, passing, naval },
@@ -554,7 +565,15 @@ export function createTerritoryService(
         const owner = await g.villageOwner(tileId)
         // Une case unifiée se traverse librement : elle n'a pas de garnison à combattre.
         const tile = (await g.load(tileId)).state
-        const holder = tile.unified ? null : (tile.owner?.id ?? null)
+        const owned = tile.unified ? null : (tile.owner?.id ?? null)
+        // Droit de passage : la case d'un seigneur qui l'accorde se traverse sans combat.
+        const holder =
+          owned !== null &&
+          owned !== march.playerId &&
+          index < march.path.length - 1 &&
+          (await pacts.grantsPassage(march.playerId, owned))
+            ? null
+            : owned
         const outcome = stepOutcome(march, index, holder, owner)
         // Un colon ne combat pas : une route barrée, ou un voisin trop proche à l'arrivée, le
         // fait rentrer avec son escorte. Sinon, la colonie est fondée, l'escorte en garnison.

@@ -14,6 +14,7 @@ import {
   placesBuildings,
 } from './capital'
 import {
+  ALLY_DEFENSE_BONUS,
   type Army,
   BANNER_COLORS,
   BARRACKS_SPEEDUP,
@@ -44,6 +45,7 @@ import {
   MAX_BATCH,
   MAX_LEVEL,
   MOTTO_MAX,
+  PERJURY_SURCHARGE,
   REPORTS_KEPT,
   RESOURCES,
   type Resource,
@@ -53,6 +55,7 @@ import {
   STARTING_STOCK,
   type Stock,
   TAX_GOLD_PER_LAND,
+  TRADE_BONUS,
   UNIT_CATALOG,
   UNITS,
   type Unit,
@@ -123,6 +126,10 @@ export interface VillageState {
   decisions?: Partial<Record<VillageDecision, number>>
   /** Grand festin en cours : la production est majorée de FEAST_BONUS entre ces deux instants. */
   feast?: { from: number; until: number }
+  /** Traités de commerce en vigueur : chacun majore la production. */
+  trade?: number
+  /** Parjure : jusqu'à cet instant, les décisions coûtent plus et l'impôt rapporte moins. */
+  perjuredUntil?: number
   /**
    * Carte sur laquelle se trouve le village : son numéro (0 pour la carte d'origine) et sa
    * graine, dont découle le terrain de chaque case. Une nouvelle carte remet le compte à zéro.
@@ -413,6 +420,8 @@ export type VillageEvent =
     }
   /** Le joueur rejoint la partie en cours : son village reçoit une case de la carte. */
   | { type: 'VillageJoined'; data: { home: Hex; at: number } }
+  /** Relations du seigneur, tenues par la Diplomatie : commerce et parjure. */
+  | { type: 'RelationsChanged'; data: { trade: number; perjuredUntil: number | null; at: number } }
   /** Décision du village : son coût, ce qu'elle rapporte, et le festin qu'elle ouvre. */
   | {
       type: 'DecisionTaken'
@@ -725,6 +734,8 @@ export type VillageCommand =
   | { type: 'CustomizeVillage'; style: VillageStyle }
   /** Prend une décision du village : impôt royal, levée du ban ou grand festin. */
   | { type: 'TakeDecision'; decision: VillageDecision }
+  /** Relations du seigneur, annoncées par la Diplomatie. */
+  | { type: 'SetRelations'; trade: number; perjuredUntil: number | null }
   /** Envoie des troupes renforcer la garnison d'un bourg du joueur. */
   | {
       type: 'SendGarrison'
@@ -831,6 +842,8 @@ export type RaidCommand =
       units: Partial<Army>
       /** Mode de vie de l'attaquant : il peut majorer son attaque et son butin. */
       attackerLifestyle?: Lifestyle
+      /** Alliés défensifs du village attaqué : chacun majore sa défense. */
+      allies?: number
       /** Bourg attaqué, par sa case ; absent pour le village principal. */
       site?: string
       /**
@@ -904,6 +917,8 @@ export type DomainError =
   | { code: 'HARBOR_REQUIRED'; unit: Unit; level: number }
   /** Paix de départ : aucune capitale n'est attaquée avant until. */
   | { code: 'PEACE'; until: number }
+  /** Un traité interdit d'attaquer ce seigneur. */
+  | { code: 'TREATY' }
   /** Les décisions s'ouvrent avec l'unification du territoire du village. */
   | { code: 'DECISION_LOCKED' }
   /** Décision déjà prise récemment : elle se reprend à readyAt. */
@@ -949,8 +964,8 @@ export function capitalProduction(state: VillageState): Stock {
 /** Production par minute d'un village : ses bâtiments, ses colonies, puis les cases qu'il tient. */
 export function ratesOf(state: VillageState): Stock {
   const rates = baseRatesOf(state)
-  const { production } = traits(state)
-  if (production !== 1) for (const resource of RESOURCES) rates[resource] *= production
+  const factor = traits(state).production * (1 + TRADE_BONUS * (state.trade ?? 0))
+  if (factor !== 1) for (const resource of RESOURCES) rates[resource] *= factor
   return rates
 }
 
@@ -1350,6 +1365,17 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
         settled: {},
         colonies: {},
         rank: 0,
+      }
+    }
+
+    case 'RelationsChanged': {
+      const current = accrue(state, event.data.at)
+      const { trade, perjuredUntil } = event.data
+      const { trade: _t, perjuredUntil: _p, ...rest } = current
+      return {
+        ...rest,
+        ...(trade > 0 ? { trade } : {}),
+        ...(perjuredUntil ? { perjuredUntil } : {}),
       }
     }
 
@@ -1792,6 +1818,25 @@ const decisionReadyAt = (state: VillageState, decision: VillageDecision) => {
 
 /** Coût et gain d'une décision, selon l'état présent du village. */
 function decisionOffer(
+  state: VillageState,
+  decision: VillageDecision,
+  now: number,
+): { cost: Partial<Stock>; gain: Partial<Stock>; units: Partial<Army> } {
+  const offer = baseOffer(state, decision)
+  // Le parjure renchérit les décisions et réduit l'impôt.
+  if (!state.perjuredUntil || now >= state.perjuredUntil) return offer
+  const scale = (stock: Partial<Stock>, factor: number) =>
+    Object.fromEntries(
+      Object.entries(stock).map(([r, n]) => [r, Math.round((n ?? 0) * factor)]),
+    ) as Partial<Stock>
+  return {
+    ...offer,
+    cost: scale(offer.cost, PERJURY_SURCHARGE),
+    gain: scale(offer.gain, 1 / PERJURY_SURCHARGE),
+  }
+}
+
+function baseOffer(
   state: VillageState,
   decision: VillageDecision,
 ): { cost: Partial<Stock>; gain: Partial<Stock>; units: Partial<Army> } {
@@ -2296,6 +2341,19 @@ export function decide(state: VillageState, command: VillageCommand, now: number
       }
     }
 
+    case 'SetRelations': {
+      if (!state.founded) return { ok: true, events: [] }
+      const trade = Math.max(0, Math.floor(command.trade))
+      const perjuredUntil = command.perjuredUntil ?? null
+      if ((state.trade ?? 0) === trade && (state.perjuredUntil ?? null) === perjuredUntil) {
+        return { ok: true, events: [] }
+      }
+      return {
+        ok: true,
+        events: [{ type: 'RelationsChanged', data: { trade, perjuredUntil, at: now } }],
+      }
+    }
+
     case 'TakeDecision': {
       if (!state.founded) return { ok: false, error: { code: 'NOT_FOUNDED' } }
       if (!state.villageUnified) return { ok: false, error: { code: 'DECISION_LOCKED' } }
@@ -2303,7 +2361,7 @@ export function decide(state: VillageState, command: VillageCommand, now: number
       const readyAt = decisionReadyAt(state, decision)
       if (readyAt > now) return { ok: false, error: { code: 'DECISION_COOLDOWN', readyAt } }
       const current = accrue(state, now)
-      const offer = decisionOffer(current, decision)
+      const offer = decisionOffer(current, decision, now)
       const missing = missingFor(current.stock, offer.cost)
       if (Object.keys(missing).length > 0) {
         return { ok: false, error: { code: 'INSUFFICIENT_RESOURCES', missing } }
@@ -2577,6 +2635,7 @@ export function decide(state: VillageState, command: VillageCommand, now: number
       if (command.raidId in state.raids) return { ok: true, events: [] }
       if (!state.founded) return { ok: false, error: { code: 'NOT_FOUNDED' } }
       const assailant = effectsOf(command.attackerLifestyle)
+      const guard = 1 + ALLY_DEFENSE_BONUS * (command.allies ?? 0)
       const current = accrue(state, now)
       const battle0 = {
         raidId: command.raidId,
@@ -2600,6 +2659,7 @@ export function decide(state: VillageState, command: VillageCommand, now: number
           fortify: VILLAGE_CONQUEST_FORTIFICATION,
           plunder: false,
           attackFactor: assailant.attack,
+          defenseFactor: guard,
         })
         const events: VillageEvent[] = [
           { type: 'RaidDefended', data: { ...battle0, ...outcome, conquest: true, at: now } },
@@ -2648,7 +2708,7 @@ export function decide(state: VillageState, command: VillageCommand, now: number
         const outcome = borough
           ? fight(command.units, defenders, borough.levels.wall * 2, current.stock, {
               attackFactor: assailant.attack,
-              defenseFactor: CONQUEST_DEFENSE_FACTOR,
+              defenseFactor: CONQUEST_DEFENSE_FACTOR * guard,
               plunder: false,
             })
           : { victory: true, attackerLosses: NO_ARMY, defenderLosses: NO_ARMY, loot: {} }
@@ -2671,6 +2731,7 @@ export function decide(state: VillageState, command: VillageCommand, now: number
       const outcome = fight(command.units, current.army, wall, current.stock, {
         attackFactor: assailant.attack,
         lootFactor: assailant.loot,
+        defenseFactor: guard,
       })
       return {
         ok: true,
@@ -2906,7 +2967,7 @@ export function toView(state: VillageState, now: number): VillageView {
       id,
       unlocked: current.villageUnified === true,
       readyAt: decisionReadyAt(current, id),
-      ...decisionOffer(current, id),
+      ...decisionOffer(current, id, now),
       ...(id === 'feast' && current.feast && current.feast.until > now
         ? { activeUntil: current.feast.until }
         : {}),

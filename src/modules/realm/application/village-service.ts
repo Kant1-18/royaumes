@@ -21,7 +21,7 @@ import {
   type TransferResult,
   type UnitsReturnRequest,
 } from '../contracts'
-import type { Army, Lifestyle, Unit } from '../domain/catalog'
+import type { Army, Lifestyle, Stock, Unit } from '../domain/catalog'
 import {
   type DomainError,
   decide,
@@ -55,6 +55,19 @@ const might = (state: VillageState) => {
   return attack === 1 ? {} : { might: attack }
 }
 
+/** Traités entre seigneurs, tels que le Village en a besoin. */
+export interface Relations {
+  /** Vrai si un traité interdit à attacker d'attaquer defender. */
+  forbidsAttack(attacker: string, defender: string): Promise<boolean>
+  /** Alliés qui défendent un seigneur : chacun majore la défense de son village. */
+  defenders(seat: string): Promise<number>
+}
+
+const NO_RELATIONS: Relations = {
+  forbidsAttack: async () => false,
+  defenders: async () => 0,
+}
+
 /** Résultat d'une commande : la vue mise à jour, ou l'erreur métier. */
 export type CommandResult = { ok: true; view: VillageView } | { ok: false; error: DomainError }
 
@@ -83,6 +96,8 @@ export function createVillageService(
   seedOf: (game: string) => Promise<number | null> = async () => null,
   /** Début d'une partie, fourni par le module Parties : il ouvre sa paix de départ. */
   startOf: (game: string) => Promise<number | null> = async () => null,
+  /** Traités entre seigneurs, fournis par la Diplomatie. */
+  relations: Relations = NO_RELATIONS,
 ) {
   /**
    * Traite une commande : charger, décider, enregistrer, puis renvoyer la vue.
@@ -160,6 +175,9 @@ export function createVillageService(
           ok: false as const,
           error: { code: 'PEACE' as const, until: startedAt + PEACE_MS },
         }
+      }
+      if (await relations.forbidsAttack(userId, targetId)) {
+        return { ok: false as const, error: { code: 'TREATY' as const } }
       }
       const target = await repo.load(targetId)
       const { state, version } = await repo.load(userId)
@@ -246,6 +264,7 @@ export function createVillageService(
           attackerName: request.attackerName,
           units: request.units,
           ...(attacker.state.lifestyle ? { attackerLifestyle: attacker.state.lifestyle } : {}),
+          allies: await relations.defenders(request.defenderId),
           ...(request.site ? { site: request.site } : {}),
           ...(request.conquest ? { conquest: true } : {}),
           homeTile: tileIdOf(homeOf(state, request.defenderId)),
@@ -680,8 +699,27 @@ export function createVillageService(
     return { ok: true as const, army: target.state.army, wall: target.state.levels.wall }
   }
 
+  /**
+   * Tribut d'un vassal à son suzerain : une part de chaque ressource du vassal. Renvoie ce
+   * qui a été versé.
+   */
+  async function tribute(vassalId: string, suzerainId: string, share: number) {
+    const now = clock()
+    const { state } = await repo.load(vassalId)
+    if (!state.founded) return {}
+    const { stock } = toView(state, now)
+    const resources = Object.fromEntries(
+      Object.entries(stock).map(([resource, amount]) => [resource, Math.floor(amount * share)]),
+    ) as Partial<Stock>
+    const transferId = `tribut-${crypto.randomUUID()}`
+    await transfer(vassalId, { type: 'WithdrawResources', transferId, resources })
+    await transfer(suzerainId, { type: 'DepositResources', transferId, resources })
+    return resources
+  }
+
   return {
     scout,
+    tribute,
     /** Oublie les états de village gardés en mémoire (après une réécriture du journal). */
     forget: () => repo.forget?.(),
     execute,

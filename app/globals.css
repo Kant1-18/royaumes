@@ -900,3 +900,7 @@ details.fold[open] > summary::after { transform: rotate(-135deg); }
 .capital-tile[data-pickable='true']:hover polygon, .capital-tile[data-pickable='true']:focus-visible polygon { stroke: #ffd36b; stroke-width: 0.14; }
 .capital-tile[data-selected='true'] circle { stroke: #ffd36b; }
 .capital-bonus { font-size: 0.42px; font-weight: 700; fill: #2b1d10; }
+
+/* Diplomatie : les boutons d'un traité, côte à côte. */
+.game .actions { display: flex; gap: 8px; margin-top: 0; flex-wrap: wrap; }
+.spies { margin: 6px 0; font-size: 0.92em; }

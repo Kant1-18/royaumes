@@ -67,3 +67,16 @@ export interface MarchRepository {
     messages: NewMessage[],
   ): Promise<void>
 }
+
+/** Traités entre seigneurs, tels que le Territoire en a besoin ; fournis par la Diplomatie. */
+export interface Pacts {
+  /** Vrai si un traité interdit à attacker d'assaillir les cases de holder. */
+  forbidsAttack(attacker: string, holder: string): Promise<boolean>
+  /** Vrai si holder accorde à walker le passage sur ses cases. */
+  grantsPassage(walker: string, holder: string): Promise<boolean>
+}
+
+export const NO_PACTS: Pacts = {
+  forbidsAttack: async () => false,
+  grantsPassage: async () => false,
+}

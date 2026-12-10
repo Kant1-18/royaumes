@@ -473,6 +473,15 @@ export const LEVY_FOOD_PER_SOLDIER = 20
 /** Grand festin : son coût, le bonus de production qu'il donne, et sa durée. */
 export const FEAST_COST: Partial<Stock> = { food: 3000, gold: 800 }
 export const FEAST_BONUS = 0.25
+
+/** Traité de commerce : chacun majore de 5 % la production des deux seigneurs. */
+export const TRADE_BONUS = 0.05
+
+/** Parjure : les décisions coûtent moitié plus, et l'impôt royal rapporte moitié moins. */
+export const PERJURY_SURCHARGE = 1.5
+
+/** Alliance défensive ou complète : chaque allié majore de 15 % la défense du village. */
+export const ALLY_DEFENSE_BONUS = 0.15
 export const FEAST_MS = 2 * 3_600_000
 
 // ---------------------------------------------------------------------------

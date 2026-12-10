@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import { getCookie } from 'hono/cookie'
 import { createMiddleware } from 'hono/factory'
 import { createAchievementsModule } from '@/modules/achievements'
+import { createDiplomacyModule } from '@/modules/diplomacy'
 import { createForgeModule } from '@/modules/forge'
 import { createGamesModule } from '@/modules/games'
 import { ARCHIVE_GAME, GAME_COOKIE } from '@/modules/games/contracts'
@@ -108,6 +109,10 @@ export function createApi({
       kick,
       seedOf,
       startOf: async (game) => (await games.service.record(game))?.createdAt ?? null,
+      relations: {
+        forbidsAttack: (a, b) => diplomacy.relations.forbidsAttack(a, b),
+        defenders: (seat) => diplomacy.relations.defenders(seat),
+      },
     })
   const games = createGamesModule({
     db,
@@ -115,6 +120,20 @@ export function createApi({
     newSeed: () => CONTINENT_SEED_BASE + 1 + Math.floor(Math.random() * 1_000_000),
     foundVillage: 'foundVillage' in realm ? realm.foundVillage : undefined,
     hasArchiveVillage: 'hasVillage' in realm ? realm.hasVillage : undefined,
+  })
+  // Diplomatie : les traités entre seigneurs d'une partie. Le Village et le Territoire lui
+  // demandent qui peut attaquer qui ; elle annonce au Village le commerce et le parjure.
+  const diplomacy = createDiplomacyModule({
+    db,
+    clock,
+    lords: async (game) =>
+      (await games.service.seats(game)).map((seat) => ({
+        seatId: seat.seatId,
+        name: seat.villageName,
+        lifestyle: seat.lifestyle,
+      })),
+    ...('setRelations' in realm ? { setRelations: realm.setRelations } : {}),
+    ...('tribute' in realm ? { tribute: realm.tribute } : {}),
   })
   const ranking = createRankingModule({ db, projections })
   // Le Marché déclenche la distribution après ses commandes et ses consultations.
@@ -141,6 +160,7 @@ export function createApi({
     dispatch: marchDispatch,
     clock,
     seedOf,
+    pacts: diplomacy.relations,
   })
 
   // La Forge déclenche elle aussi la distribution après ses commandes et ses consultations.
@@ -165,6 +185,7 @@ export function createApi({
       territory.personalData,
       achievements.personalData,
       games.personalData,
+      diplomacy.personalData,
       createIdentityPersonalData(db),
     ],
     clock,
@@ -313,6 +334,8 @@ export function createApi({
   app.use('/account', requireUser(auth))
   app.use('/account/*', requireUser(auth))
   app.use('/stream/*', requireUser(auth), requireSeat)
+  app.use('/diplomacy', requireUser(auth), requireSeat)
+  app.use('/diplomacy/*', requireUser(auth), requireSeat)
   app.use('/admin/*', requireUser(auth))
   app.use('/games', requireUser(auth))
   app.use('/games/*', requireUser(auth))
@@ -328,6 +351,7 @@ export function createApi({
     .route('/map', worldMap.api)
     .route('/achievements', achievements.api)
     .route('/territory', territory.api)
+    .route('/diplomacy', diplomacy.api)
     .route('/account', createPrivacyApi(privacy))
     .route(
       '/admin',

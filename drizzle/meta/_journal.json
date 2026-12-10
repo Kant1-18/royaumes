@@ -169,6 +169,13 @@
       "when": 1796908072329,
       "tag": "0023_parties",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796909764493,
+      "tag": "0024_diplomatie",
+      "breakpoints": true
     }
   ]
 }

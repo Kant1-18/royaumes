@@ -41,6 +41,7 @@ export const theme: Record<string, Look> = {
   transport: { icon: 'ship', label: 'Navire de transport' },
   warship: { icon: 'galley', label: 'Navire de guerre' },
   war: { icon: 'map', label: 'Carte' },
+  diplomacy: { icon: 'pennant', label: 'Diplomatie' },
   achievements: { icon: 'medal', label: 'Succès' },
   hero: { icon: 'shield', label: 'Héros' },
   companion: { icon: 'wisp', label: 'Compagnon' },

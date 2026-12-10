@@ -1,0 +1,278 @@
+'use client'
+import { hc } from 'hono/client'
+import { type FormEvent, useCallback, useEffect, useState } from 'react'
+import { LIFESTYLE_TEXTS } from '@/modules/realm/contracts'
+import { Icon } from '@/ui/icons'
+import type { DiplomacyApi } from './api'
+import {
+  type DiplomacyView,
+  TREATY_KINDS,
+  TREATY_TEXTS,
+  type TreatyKind,
+  type TreatyView,
+} from './contracts'
+
+/** Client HTTP typé, déduit de la sous-application Hono du module. */
+const client = hc<DiplomacyApi>('/api/diplomacy')
+
+const ERRORS: Record<string, string> = {
+  SELF: 'Un seigneur ne traite pas avec lui-même.',
+  LORD_NOT_FOUND: 'Ce seigneur ne joue pas dans cette partie.',
+  PERJURED: 'Parjure : personne n’écoute vos propositions pour le moment.',
+  LIMIT: 'Vous tenez déjà autant de traités que vous le pouvez.',
+  ALREADY: 'Un tel traité vous lie déjà à ce seigneur, ou attend sa réponse.',
+  TREATY_NOT_FOUND: 'Ce traité n’existe plus.',
+  NOT_ALLOWED: 'Seule l’autre partie peut faire cela.',
+  TRIBUTE_NOT_READY: 'Le tribut a déjà été perçu aujourd’hui.',
+  GAME_ENDED: 'La partie est terminée : elle se consulte, sans plus se jouer.',
+}
+
+const date = (at: number) =>
+  new Date(at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })
+
+/** Onglet Diplomatie : les seigneurs de la partie, les traités, et les propositions. */
+export function DiplomacyScreen() {
+  const [view, setView] = useState<DiplomacyView | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [to, setTo] = useState('')
+  const [kind, setKind] = useState<TreatyKind>('non_aggression')
+
+  const load = useCallback(async () => {
+    const res = await client.index.$get()
+    if (res.ok) setView((await res.json()).view)
+  }, [])
+  useEffect(() => {
+    load()
+    const timer = setInterval(load, 15_000)
+    return () => clearInterval(timer)
+  }, [load])
+
+  async function handle(res: Response, success?: (body: Record<string, unknown>) => void) {
+    const body = (await res.json()) as Record<string, unknown> & {
+      view?: DiplomacyView
+      error?: { code: string }
+    }
+    if (!res.ok) {
+      setError(ERRORS[body.error?.code ?? ''] ?? 'Action impossible.')
+      return
+    }
+    setError(null)
+    if (body.view) setView(body.view)
+    success?.(body)
+  }
+
+  async function propose(event: FormEvent) {
+    event.preventDefault()
+    if (!to) return
+    await handle(await client.index.$post({ json: { to, kind } }), () =>
+      setNotice(`Proposition envoyée : ${TREATY_TEXTS[kind].name}.`),
+    )
+  }
+
+  const act = async (id: string, action: 'accept' | 'refuse' | 'break' | 'tribute') => {
+    if (action === 'break') {
+      const treaty = view?.treaties.find((t) => t.id === id)
+      const early = treaty?.bindingUntil && treaty.bindingUntil > Date.now()
+      const sure = window.confirm(
+        early
+          ? 'Rompre ce traité avant son terme fera de vous un parjure : aucune proposition, et des décisions plus chères pendant un temps. Rompre quand même ?'
+          : 'Rompre ce traité ?',
+      )
+      if (!sure) return
+    }
+    const route = client[':id'][action]
+    await handle(await route.$post({ param: { id } }), (body) => {
+      if (action === 'tribute') {
+        const paid = (body.paid ?? {}) as Record<string, number>
+        const total = Object.values(paid).reduce((sum, n) => sum + n, 0)
+        setNotice(`Tribut perçu : ${total} ressources.`)
+      } else if (action === 'break') {
+        setNotice(body.perjury ? 'Traité rompu : vous voilà parjure.' : 'Traité rompu.')
+      } else setNotice(null)
+    })
+  }
+
+  if (!view) return <h1>Diplomatie</h1>
+  const others = view.lords.filter((l) => l.seatId !== view.me)
+  const incoming = view.treaties.filter((t) => t.status === 'proposed' && t.to === view.me)
+  const outgoing = view.treaties.filter((t) => t.status === 'proposed' && t.from === view.me)
+  const active = view.treaties.filter((t) => t.status === 'active')
+  const past = view.treaties.filter((t) => !['proposed', 'active'].includes(t.status)).slice(0, 10)
+  const partner = (t: TreatyView) => (t.from === view.me ? t.toName : t.fromName)
+
+  return (
+    <>
+      <div className="screen-head">
+        <div>
+          <span className="eyebrow">Cours et chancelleries</span>
+          <h1>Diplomatie</h1>
+        </div>
+        <span className="badge">
+          {view.used} / {view.limit} traités
+        </span>
+      </div>
+      {view.perjuredUntil && (
+        <p className="error" role="status">
+          Parjure jusqu’au {date(view.perjuredUntil)} : vos propositions ne sont pas reçues, vos
+          décisions coûtent moitié plus, et l’impôt rapporte moitié moins.
+        </p>
+      )}
+      {error && (
+        <p className="error" role="status">
+          {error}
+        </p>
+      )}
+      {notice && (
+        <p className="muted" role="status">
+          {notice}
+        </p>
+      )}
+
+      {incoming.length > 0 && (
+        <section className="panel" aria-label="Propositions reçues">
+          <h2>Propositions reçues</h2>
+          <ul className="games">
+            {incoming.map((t) => (
+              <li key={t.id} className="game">
+                <span>
+                  <b>{TREATY_TEXTS[t.kind].name}</b> de {t.fromName}
+                  <br />
+                  <span className="muted">{TREATY_TEXTS[t.kind].rule}</span>
+                </span>
+                <span className="actions">
+                  <button type="button" onClick={() => act(t.id, 'accept')}>
+                    Accepter
+                  </button>
+                  <button type="button" className="ghost" onClick={() => act(t.id, 'refuse')}>
+                    Refuser
+                  </button>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      <section className="panel" aria-label="Traités en vigueur">
+        <h2>Traités en vigueur</h2>
+        {active.length === 0 && <p className="muted">Aucun traité ne vous lie.</p>}
+        <ul className="games">
+          {active.map((t) => (
+            <li key={t.id} className="game">
+              <span>
+                <b>{TREATY_TEXTS[t.kind].name}</b> avec {partner(t)}
+                {t.kind === 'vassalage' && (
+                  <span className="muted">
+                    {' '}
+                    · {t.from === view.me ? 'votre vassal' : 'votre suzerain'}
+                  </span>
+                )}
+                <br />
+                <span className="muted">
+                  {t.bindingUntil && t.bindingUntil > Date.now()
+                    ? `Engagé jusqu’au ${date(t.bindingUntil)}`
+                    : 'Peut être rompu sans parjure'}
+                </span>
+              </span>
+              <span className="actions">
+                {t.kind === 'vassalage' && t.from === view.me && (
+                  <button
+                    type="button"
+                    disabled={(t.nextTributeAt ?? 0) > Date.now()}
+                    title={
+                      (t.nextTributeAt ?? 0) > Date.now()
+                        ? `Prochain tribut le ${date(t.nextTributeAt ?? 0)}`
+                        : undefined
+                    }
+                    onClick={() => act(t.id, 'tribute')}
+                  >
+                    <Icon name="coin" /> Percevoir le tribut
+                  </button>
+                )}
+                <button type="button" className="ghost" onClick={() => act(t.id, 'break')}>
+                  Rompre
+                </button>
+              </span>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <section className="panel" aria-label="Proposer un traité">
+        <h2>Proposer un traité</h2>
+        {others.length === 0 ? (
+          <p className="muted">Aucun autre seigneur dans cette partie pour le moment.</p>
+        ) : (
+          <form className="create-form" onSubmit={propose}>
+            <select aria-label="Seigneur" value={to} onChange={(e) => setTo(e.target.value)}>
+              <option value="">Choisir un seigneur…</option>
+              {others.map((l) => (
+                <option key={l.seatId} value={l.seatId}>
+                  {l.name}
+                  {l.lifestyle ? ` (${LIFESTYLE_TEXTS[l.lifestyle].name})` : ''}
+                </option>
+              ))}
+            </select>
+            <fieldset className="lifestyles">
+              <legend>Traité</legend>
+              {TREATY_KINDS.map((k) => (
+                <label key={k} className="lifestyle" data-selected={kind === k}>
+                  <input
+                    type="radio"
+                    name="treaty"
+                    value={k}
+                    checked={kind === k}
+                    onChange={() => setKind(k)}
+                  />
+                  <b>{TREATY_TEXTS[k].name}</b>
+                  <span className="muted">{TREATY_TEXTS[k].rule}</span>
+                </label>
+              ))}
+            </fieldset>
+            <button type="submit" disabled={!to || view.perjuredUntil !== null}>
+              Envoyer la proposition
+            </button>
+          </form>
+        )}
+        {outgoing.length > 0 && (
+          <ul className="games">
+            {outgoing.map((t) => (
+              <li key={t.id} className="game">
+                <span>
+                  <b>{TREATY_TEXTS[t.kind].name}</b> proposé à {t.toName}
+                </span>
+                <button type="button" className="ghost" onClick={() => act(t.id, 'refuse')}>
+                  Retirer
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      {past.length > 0 && (
+        <section className="panel" aria-label="Historique">
+          <h2>Historique</h2>
+          <ul className="games">
+            {past.map((t) => (
+              <li key={t.id} className="game">
+                <span>
+                  <b>{TREATY_TEXTS[t.kind].name}</b> avec {partner(t)}
+                </span>
+                <span className="muted">
+                  {t.status === 'broken'
+                    ? `Rompu par ${t.brokenBy === view.me ? 'vous' : partner(t)}${t.perjury ? ' (parjure)' : ''}`
+                    : t.status === 'refused'
+                      ? 'Refusé'
+                      : 'Retiré'}
+                  {t.endedAt ? ` · ${date(t.endedAt)}` : ''}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </>
+  )
+}

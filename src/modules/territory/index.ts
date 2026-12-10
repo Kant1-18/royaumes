@@ -8,7 +8,7 @@ import type { EventStore } from '@/platform/event-store/event-store'
 import type { ProjectionRunner } from '@/platform/projection/projection'
 import type { ChannelPolicy } from '@/platform/realtime/channel-policy'
 import { createTerritoryApi } from './api'
-import type { SiteLocator, VillageLocator } from './application/ports'
+import type { Pacts, SiteLocator, VillageLocator } from './application/ports'
 import { createTerritoryService } from './application/territory-service'
 import { TERRITORY_CHANNEL } from './contracts'
 import { createDrizzleTerritoryReader } from './infrastructure/drizzle-territory-reader'
@@ -34,6 +34,8 @@ export interface TerritoryModuleDeps {
   clock?: () => number
   /** Graine de la carte d'une partie, fournie par le module Parties. */
   seedOf?: (game: string) => Promise<number | null>
+  /** Traités entre seigneurs, fournis par la Diplomatie. */
+  pacts?: Pacts
 }
 
 /** Fabrique du module : assemble les adaptateurs, le service, l'API et les gestionnaires. */
@@ -49,6 +51,7 @@ export function createTerritoryModule(deps: TerritoryModuleDeps) {
     marches,
     sites,
     nobility,
+    ...(deps.pacts ? { pacts: deps.pacts } : {}),
   })
 
   // Canal du territoire : global et discret, comme celui des Succès. Il annonce chaque

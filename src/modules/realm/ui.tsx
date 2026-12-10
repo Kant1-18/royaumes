@@ -150,6 +150,7 @@ const ERRORS: Record<ApiError['code'], string> = {
   DECISION_LOCKED: 'Unifiez d’abord le territoire de votre village.',
   DECISION_COOLDOWN: 'Cette décision a déjà été prise récemment.',
   PEACE: 'Paix de départ : aucun raid pendant les 48 premières heures de la partie.',
+  TREATY: 'Un traité vous lie à ce seigneur : rompez-le d’abord, au risque du parjure.',
   FLEET_REQUIRED:
     'La mer ne se franchit qu’en flotte : il faut des navires qui portent toutes vos troupes (20 par transport, 5 par navire de guerre).',
 }

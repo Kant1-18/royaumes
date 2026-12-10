@@ -6,7 +6,7 @@
 import type { EventStore } from '@/platform/event-store/event-store'
 import type { ChannelPolicy } from '@/platform/realtime/channel-policy'
 import { createRealmApi } from './api'
-import { createVillageService } from './application/village-service'
+import { createVillageService, type Relations } from './application/village-service'
 import { type Lifestyle, villageChannel } from './contracts'
 import { createEventStoreVillageRepository } from './infrastructure/event-store-village-repository'
 import { createRealmHandlers } from './messages'
@@ -31,6 +31,8 @@ export interface RealmModuleDeps {
   seedOf?: (game: string) => Promise<number | null>
   /** Début d'une partie, fourni par le module Parties. */
   startOf?: (game: string) => Promise<number | null>
+  /** Traités entre seigneurs, fournis par la Diplomatie. */
+  relations?: Relations
 }
 
 /**
@@ -44,9 +46,10 @@ export function createRealmModule({
   kick,
   seedOf,
   startOf,
+  relations,
 }: RealmModuleDeps) {
   const repo = createEventStoreVillageRepository(store)
-  const service = createVillageService(repo, clock, seedOf, startOf)
+  const service = createVillageService(repo, clock, seedOf, startOf, relations)
 
   // Règle d'accès au canal temps réel : un joueur n'écoute que son propre village.
   const channelPolicy: ChannelPolicy = {
@@ -64,6 +67,12 @@ export function createRealmModule({
       const result = await service.foundVillage(seatId, name, lifestyle)
       if (!result.ok) throw new Error(`Village non fondé : ${result.error.code}`)
     },
+    /** Commerce et parjure d'un seigneur, annoncés par la Diplomatie. */
+    async setRelations(seatId: string, trade: number, perjuredUntil: number | null) {
+      await service.execute(seatId, { type: 'SetRelations', trade, perjuredUntil })
+    },
+    /** Tribut d'un vassal : une part de ses ressources passe à son suzerain. */
+    tribute: service.tribute,
     /** Vrai si le compte a un village dans l'ancienne partie. */
     async hasVillage(playerId: string) {
       return (await service.getView(playerId)) !== null
