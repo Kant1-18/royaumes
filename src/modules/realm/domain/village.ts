@@ -1783,6 +1783,10 @@ export function settlementsOf(state: VillageState, playerId: string): Settlement
   return result
 }
 
+/** Terres que tient le village : ses chemins tracés y circulent librement. */
+export const ownedTiles = (state: VillageState) =>
+  new Set(Object.entries(state.territory).flatMap(([id, t]) => (t.held ? [id] : [])))
+
 /**
  * Chemin d'une expédition et son lieu de départ : celui tracé par le joueur, s'il est valide,
  * ou le plus court depuis le lieu le plus proche. Une marche ne dépasse pas le double de la
@@ -1797,6 +1801,8 @@ export function marchOf(
   limit: (range: number) => number = (range) => Math.min(MAX_MARCH, range * 2),
   /** Armée en flotte : elle traverse l'eau. */
   afloat = false,
+  /** Terres du joueur : un chemin tracé y circule sans que ses pas comptent. */
+  owned: ReadonlySet<string> = new Set(),
 ): { origin: Hex; path: Hex[] } | null {
   if (requested) {
     const path = requested.map(hexOf)
@@ -1805,11 +1811,15 @@ export function marchOf(
     const last = steps.at(-1)
     if (!last || !sameHex(last, tile) || !steps[0]) return null
     const first = steps[0]
-    const origin = settlements.find((place) => hexDistance(place.hex, first) === 1)
-    if (!origin || !isValidPath(origin.hex, steps, sappers, limit(origin.range), seed, afloat)) {
-      return null
-    }
-    return { origin: origin.hex, path: steps }
+    // Tout lieu voisin de la première case peut être le départ : le premier qui convient.
+    const origin = settlements.find(
+      (place) =>
+        hexDistance(place.hex, first) === 1 &&
+        isValidPath(place.hex, steps, sappers, limit(place.range), seed, afloat, (id) =>
+          owned.has(id),
+        ),
+    )
+    return origin ? { origin: origin.hex, path: steps } : null
   }
   let best: { origin: Hex; path: Hex[] } | null = null
   for (const place of settlements) {
@@ -2287,7 +2297,16 @@ export function decide(state: VillageState, command: VillageCommand, now: number
       if (terrainOf(tile, state.seed) === 'water' && !afloat) {
         return { ok: false, error: { code: 'FLEET_REQUIRED' } }
       }
-      const march = marchOf(settlements, tile, sappers, state.seed, command.path, undefined, afloat)
+      const march = marchOf(
+        settlements,
+        tile,
+        sappers,
+        state.seed,
+        command.path,
+        undefined,
+        afloat,
+        ownedTiles(state),
+      )
       if (!march) return { ok: false, error: { code: 'INVALID_PATH' } }
       const home = homeOf(state, command.playerId)
       const from = sameHex(march.origin, home) ? undefined : tileIdOf(march.origin)
@@ -2342,6 +2361,7 @@ export function decide(state: VillageState, command: VillageCommand, now: number
         command.path,
         () => MAX_RAID_MARCH,
         isAfloat(units),
+        ownedTiles(state),
       )
       if (!march) return { ok: false, error: { code: 'INVALID_PATH' } }
       const home = homeOf(state, command.playerId)
@@ -2544,6 +2564,7 @@ export function decide(state: VillageState, command: VillageCommand, now: number
         command.path,
         () => MAX_RAID_MARCH,
         isAfloat(units),
+        ownedTiles(state),
       )
       if (!march) return { ok: false, error: { code: 'INVALID_PATH' } }
       const from = sameHex(march.origin, home) ? undefined : tileIdOf(march.origin)
@@ -2711,6 +2732,7 @@ export function decide(state: VillageState, command: VillageCommand, now: number
         command.path,
         () => MAX_RAID_MARCH,
         isAfloat(units),
+        ownedTiles(state),
       )
       if (!march) return { ok: false, error: { code: 'INVALID_PATH' } }
       const home = homeOf(state, command.attackerId)

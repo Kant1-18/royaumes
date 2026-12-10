@@ -216,3 +216,23 @@ describe('Village - marche et rappel', () => {
     expect(state.army.soldier).toBe(5)
   })
 })
+
+describe('Chemin tracé : longueur', () => {
+  it('ne compte pas les pas sur les terres du joueur', () => {
+    // Une ligne de 13 cases franchissables, à côté d'un point de départ.
+    let from: Hex | null = null
+    for (let y = 2; y < 30 && !from; y += 2) {
+      for (let x = 2; x < 30 && !from; x++) {
+        const line = Array.from({ length: 13 }, (_, i) => ({ x: x + 1 + i, y }))
+        if ([{ x, y }, ...line].every((h) => canEnter(h, 0))) from = { x, y }
+      }
+    }
+    if (!from) throw new Error('aucune ligne franchissable')
+    const start = from
+    const path = Array.from({ length: 13 }, (_, i) => ({ x: start.x + 1 + i, y: start.y }))
+    expect(isValidPath(start, path, 0, 12)).toBe(false)
+    // Les quatre premières cases sont au joueur : neuf pas comptent, sous la limite.
+    const mine = new Set(path.slice(0, 4).map(tileIdOf))
+    expect(isValidPath(start, path, 0, 12, 0, false, (id) => mine.has(id))).toBe(true)
+  })
+})

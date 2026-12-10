@@ -70,6 +70,7 @@ import {
   INSTANT_PRICE_GROWTH,
   isAfloat,
   isClaimable,
+  isValidPath,
   LEVY_SOLDIERS_PER_LAND,
   LIFESTYLE_TEXTS,
   MAX_BATCH,
@@ -136,7 +137,7 @@ const ERRORS: Record<ApiError['code'], string> = {
   TILE_NOT_CLAIMABLE: 'Cette case ne peut pas être occupée.',
   TILE_OUT_OF_RANGE: 'Cette case est trop loin de votre village et de vos colonies.',
   INVALID_PATH:
-    'Chemin impossible : il part d’une case voisine de votre village ou d’une colonie, avance de case en case, et évite l’eau (et la montagne sans sapeurs).',
+    'Chemin impossible : il part d’une case voisine de votre village, d’une colonie ou d’une terre unifiée, avance de case en case, évite l’eau (sans flotte) et la montagne (sans sapeurs), et compte au plus deux fois la portée de son départ hors de vos terres.',
   SAPPERS_REQUIRED: 'Il faut au moins 2 sapeurs pour franchir ou occuper la montagne.',
   TILE_NOT_HELD: 'Une colonie se fonde sur une case que vous tenez.',
   TILE_ALREADY_SETTLED: 'Une colonie occupe déjà cette case.',
@@ -2275,11 +2276,30 @@ export function WarScreen({ userId }: { userId: string }) {
    * Chemin de l'expédition vers une case : celui que le joueur trace, ou, à défaut, le plus
    * court depuis le village ou la colonie qui a la case à portée.
    */
+  /** Vos terres : un chemin tracé y circule sans que ses pas comptent. */
+  const ownTiles = new Set(tiles.filter((tile) => tile.ownerId === userId).map((t) => t.tileId))
+
   function routeFor(at: Hex) {
     if (drawn) {
       const path = drawn.map(hexOf).filter((h): h is Hex => h !== null)
       const first = path[0]
-      const origin = first && settlements.find((place) => hexDistance(place.hex, first) === 1)
+      // Même règle que le serveur : les pas sur vos terres ne comptent pas dans la longueur.
+      const far = raidTarget || settling
+      const origin =
+        first &&
+        settlements.find(
+          (place) =>
+            hexDistance(place.hex, first) === 1 &&
+            isValidPath(
+              place.hex,
+              path,
+              sappers,
+              far ? MAX_RAID_MARCH : Math.min(MAX_MARCH, place.range * 2),
+              seed,
+              afloat,
+              (id) => ownTiles.has(id),
+            ),
+        )
       return origin ? { origin: origin.hex, path, drawn: true } : null
     }
     return shortestRoute(at)
@@ -2353,7 +2373,9 @@ export function WarScreen({ userId }: { userId: string }) {
               ? `Chemin : ${route.path.length} case${route.path.length > 1 ? 's' : ''} ${route.drawn ? '(tracé)' : '(le plus court)'}`
               : lacksSappers
                 ? 'Il faut au moins 2 sapeurs dans l’armée pour atteindre la montagne.'
-                : 'Aucun chemin praticable jusqu’ici.'}
+                : drawn && drawn.length > 0
+                  ? 'Tracé impossible : il doit partir d’une case voisine de votre village, d’une colonie ou d’une terre unifiée, avancer de case en case, éviter l’eau (sans flotte) et la montagne (sans sapeurs), et compter au plus deux fois la portée de son départ hors de vos terres.'
+                  : 'Aucun chemin praticable jusqu’ici.'}
         </span>
         {fights.length > 0 && (
           <span className="afford" data-state="missing">

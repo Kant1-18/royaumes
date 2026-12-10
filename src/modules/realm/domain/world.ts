@@ -426,7 +426,8 @@ export function shortestPath(
 /**
  * Vérifie un chemin tracé par le joueur : il part d'une case voisine du lieu de départ,
  * avance d'une case voisine à l'autre sans repasser deux fois par la même, n'entre que sur
- * des cases franchissables, et ne dépasse pas la longueur permise.
+ * des cases franchissables, et ne dépasse pas la longueur permise. Les pas sur les terres du
+ * joueur (free) ne comptent pas dans cette longueur : il y circule librement.
  */
 export function isValidPath(
   from: Hex,
@@ -435,8 +436,10 @@ export function isValidPath(
   maxLength: number,
   seed: MapSeed = 0,
   afloat = false,
+  free: (tileId: string) => boolean = () => false,
 ): boolean {
-  if (path.length === 0 || path.length > maxLength) return false
+  if (path.length === 0) return false
+  if (path.filter((step) => !free(tileIdOf(step))).length > maxLength) return false
   const seen = new Set([tileIdOf(from)])
   let at = from
   for (const step of path) {
