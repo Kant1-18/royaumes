@@ -23,7 +23,7 @@ export default async function GameLayout({ children }: { children: ReactNode }) 
   // joueurs, et les notifications de succès.
   return (
     <VillageProvider userId={user.id}>
-      <AppShell userName={user.name} toolbar={<ResourceBar />}>
+      <AppShell userName={user.name} isAdmin={user.isAdmin === true} toolbar={<ResourceBar />}>
         {children}
         <PresenceBeacon />
         <AchievementToasts />

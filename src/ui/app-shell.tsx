@@ -25,10 +25,13 @@ export const NAV = [
  */
 export function AppShell({
   userName,
+  isAdmin = false,
   toolbar,
   children,
 }: {
   userName: string
+  /** Administrateur : un lien mène au back-office. */
+  isAdmin?: boolean
   toolbar?: ReactNode
   children: ReactNode
 }) {
@@ -133,6 +136,11 @@ export function AppShell({
                   <Link href="/account" role="menuitem">
                     Mes données
                   </Link>
+                  {isAdmin && (
+                    <Link href="/admin" role="menuitem">
+                      Administration
+                    </Link>
+                  )}
                   <button type="button" role="menuitem" className="link" onClick={signOut}>
                     Déconnexion
                   </button>
@@ -192,6 +200,7 @@ export function AppShell({
                   {userName}
                 </span>
                 <Link href="/account">Mes données</Link>
+                {isAdmin && <Link href="/admin">Administration</Link>}
                 <button type="button" className="link" onClick={signOut}>
                   <Icon name="door" /> Déconnexion
                 </button>

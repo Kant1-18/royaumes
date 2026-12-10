@@ -7,6 +7,7 @@ import { createRankingModule } from '@/modules/ranking'
 import { createRealmModule, createRemoteRealmModule } from '@/modules/realm'
 import { createSystemModule } from '@/modules/system'
 import { createTerritoryModule } from '@/modules/territory'
+import { createAdminApi } from '@/platform/admin/admin-api'
 import { createIdentityPersonalData } from '@/platform/auth/personal-data'
 import type { AuthPort } from '@/platform/auth/port'
 import { createCronApi } from '@/platform/cron/cron-api'
@@ -235,6 +236,7 @@ export function createApi({
   app.use('/account', requireUser(auth))
   app.use('/account/*', requireUser(auth))
   app.use('/stream/*', requireUser(auth))
+  app.use('/admin/*', requireUser(auth))
 
   // 7. Montage des sous-applications : chaque module reçoit son propre préfixe.
   //    Les appels sont chaînés afin que TypeScript conserve le type de chaque route.
@@ -248,6 +250,7 @@ export function createApi({
     .route('/achievements', achievements.api)
     .route('/territory', territory.api)
     .route('/account', createPrivacyApi(privacy))
+    .route('/admin', createAdminApi(auth.admin, privacy))
     .route('/stream', createRealtimeApi({ store, policies, ...realtime }))
 }
 

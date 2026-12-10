@@ -9,6 +9,33 @@ export interface AuthPort {
 
   /** Renvoie l'utilisateur connecté à l'origine d'une requête, ou null s'il n'y en a aucun. */
   getUser(headers: Headers): Promise<AuthUser | null>
+
+  /** Gestion des comptes par un administrateur ; absente d'un adaptateur qui ne l'offre pas. */
+  admin?: AuthAdmin
+}
+
+/** Compte tel que le back-office le présente. */
+export interface AccountSummary {
+  id: string
+  name: string
+  email: string
+  isAdmin: boolean
+  createdAt: string
+  /** Sessions ouvertes en ce moment. */
+  sessions: number
+}
+
+/** Issue d'un changement de mot de passe par un administrateur. */
+export type SetPasswordResult = 'ok' | 'not_found' | 'too_short' | 'too_long'
+
+/** Opérations du back-office sur les comptes, réservées aux administrateurs. */
+export interface AuthAdmin {
+  /** Comptes dont le nom ou l'adresse contient le texte cherché (tous sans recherche). */
+  listUsers(query?: string): Promise<AccountSummary[]>
+  /** Remplace le mot de passe d'un compte, et ferme toutes ses sessions. */
+  setPassword(userId: string, password: string): Promise<SetPasswordResult>
+  /** Donne ou retire le rôle d'administrateur ; faux si le compte n'existe pas. */
+  setAdmin(userId: string, isAdmin: boolean): Promise<boolean>
 }
 
 /** Ce que l'application sait d'un utilisateur connecté. */

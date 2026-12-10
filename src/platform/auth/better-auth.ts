@@ -1,9 +1,10 @@
 import { betterAuth } from 'better-auth'
 import { drizzleAdapter } from 'better-auth/adapters/drizzle'
 import { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/api'
+import { asc, eq, ilike, or, sql } from 'drizzle-orm'
 import type { Db } from '../db/client'
 import { createMailerFromEnv, type Mailer } from '../mail/mailer'
-import type { AuthPort } from './port'
+import type { AuthAdmin, AuthPort } from './port'
 import { emailChangedMail, passwordChangedMail, resetPasswordMail } from './reset-mail'
 import { account, rateLimit, session, user, verification } from './schema'
 
@@ -45,6 +46,10 @@ function resolveSecret(): string {
   return 'dev-only-secret-not-for-production-use-0123456789'
 }
 
+/** Longueur permise d'un mot de passe. */
+const MIN_PASSWORD = 8
+const MAX_PASSWORD = 128
+
 /** Durée de validité d'un lien de réinitialisation du mot de passe : 30 minutes. */
 export const RESET_TOKEN_TTL_SECONDS = 30 * 60
 
@@ -71,8 +76,8 @@ export function createBetterAuth(db: Db, { mailer = createMailerFromEnv() } = {}
     // Connexion par adresse électronique et mot de passe, d'au moins 8 caractères.
     emailAndPassword: {
       enabled: true,
-      minPasswordLength: 8,
-      maxPasswordLength: 128,
+      minPasswordLength: MIN_PASSWORD,
+      maxPasswordLength: MAX_PASSWORD,
       // Mot de passe oublié : un lien à usage unique, valable 30 minutes, est envoyé par
       // courriel. La réponse est la même que l'adresse soit connue ou non.
       resetPasswordTokenExpiresIn: RESET_TOKEN_TTL_SECONDS,
@@ -153,7 +158,60 @@ export function createBetterAuth(db: Db, { mailer = createMailerFromEnv() } = {}
     },
   })
 
+  /** Back-office : les comptes sont lus en base, les mots de passe hachés par Better Auth. */
+  const admin: AuthAdmin = {
+    async listUsers(query) {
+      const pattern = query?.trim() ? `%${query.trim().replace(/[%_\\]/g, '\\$&')}%` : null
+      const rows = await db
+        .select({
+          id: user.id,
+          name: user.name,
+          email: user.email,
+          isAdmin: user.isAdmin,
+          createdAt: user.createdAt,
+          sessions: sql<number>`(select count(*)::int from "identity"."session" s where s.user_id = "user"."id" and s.expires_at > now())`,
+        })
+        .from(user)
+        .where(pattern ? or(ilike(user.name, pattern), ilike(user.email, pattern)) : undefined)
+        .orderBy(asc(user.name))
+        .limit(200)
+      return rows.map((row) => ({ ...row, createdAt: row.createdAt.toISOString() }))
+    },
+
+    async setPassword(userId, password) {
+      if (password.length < MIN_PASSWORD) return 'too_short'
+      if (password.length > MAX_PASSWORD) return 'too_long'
+      const ctx = await auth.$context
+      const found = await ctx.internalAdapter.findUserById(userId)
+      if (!found) return 'not_found'
+      const hash = await ctx.password.hash(password)
+      if (await ctx.internalAdapter.findCredentialAccount(userId)) {
+        await ctx.internalAdapter.updatePassword(userId, hash)
+      } else {
+        await ctx.internalAdapter.createAccount({
+          userId,
+          providerId: 'credential',
+          accountId: userId,
+          password: hash,
+        })
+      }
+      // L'ancien mot de passe ne doit plus ouvrir aucune session.
+      await ctx.internalAdapter.deleteUserSessions(userId)
+      return 'ok'
+    },
+
+    async setAdmin(userId, isAdmin) {
+      const updated = await db
+        .update(user)
+        .set({ isAdmin })
+        .where(eq(user.id, userId))
+        .returning({ id: user.id })
+      return updated.length > 0
+    },
+  }
+
   return {
+    admin,
     handler: (request) => auth.handler(request),
 
     async getUser(headers) {

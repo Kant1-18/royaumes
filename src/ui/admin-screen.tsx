@@ -1,0 +1,263 @@
+'use client'
+import { type FormEvent, useCallback, useEffect, useState } from 'react'
+import type { AccountSummary } from '@/platform/auth/port'
+
+/** Caractères des mots de passe générés : sans ceux qui se confondent (0/O, 1/l/I). */
+const ALPHABET = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+
+/** Mot de passe aléatoire de 14 caractères, tiré par le générateur cryptographique. */
+function generatePassword(length = 14) {
+  const bytes = crypto.getRandomValues(new Uint32Array(length))
+  return Array.from(bytes, (n) => ALPHABET[n % ALPHABET.length]).join('')
+}
+
+/** Réponse d'erreur de l'API, lue sans faire échouer l'écran. */
+async function errorOf(res: Response) {
+  const body = (await res.json().catch(() => ({}))) as { error?: { message?: string } }
+  return body.error?.message ?? `Erreur ${res.status}`
+}
+
+/**
+ * Back-office des administrateurs : la carte du royaume (vote en cours, nouvelle carte) et les
+ * comptes des joueurs (mot de passe choisi par l'administrateur, rôle, suppression).
+ */
+export function AdminScreen({ userId }: { userId: string }) {
+  return (
+    <>
+      <h1>Administration</h1>
+      <WorldSection />
+      <UsersSection userId={userId} />
+    </>
+  )
+}
+
+/** Carte du royaume : numéro, vote des joueurs, et tirage d'une nouvelle carte. */
+function WorldSection() {
+  const [world, setWorld] = useState<{ world: number; seed: number } | null>(null)
+  const [vote, setVote] = useState<{ votes: number; players: number; needed: number } | null>(null)
+  const [message, setMessage] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  const load = useCallback(async () => {
+    const [w, v] = await Promise.all([fetch('/api/realm/world'), fetch('/api/realm/world/vote')])
+    if (w.ok) setWorld(await w.json())
+    if (v.ok) setVote(await v.json())
+  }, [])
+  useEffect(() => {
+    load()
+  }, [load])
+
+  async function regenerate() {
+    const sure = window.confirm(
+      'Tirer une nouvelle carte ?\n\nToutes les colonies, terres et garnisons seront effacées, le ' +
+        'classement remis à zéro, et chaque joueur rejoindra la nouvelle partie. Action définitive.',
+    )
+    if (!sure) return
+    setBusy(true)
+    const res = await fetch('/api/realm/world/reset', { method: 'POST' })
+    setBusy(false)
+    setMessage(res.ok ? 'Nouvelle carte tirée.' : await errorOf(res))
+    load()
+  }
+
+  return (
+    <section className="panel" aria-label="Carte du royaume">
+      <h2>Carte du royaume</h2>
+      <p>
+        Carte n° <b>{world?.world ?? '…'}</b>
+        {vote && (
+          <>
+            {' '}
+            · vote pour une nouvelle carte : <b>{vote.votes}</b> sur {vote.needed} voix nécessaires
+            ({vote.players} joueurs)
+          </>
+        )}
+      </p>
+      <button type="button" className="danger" disabled={busy} onClick={regenerate}>
+        {busy ? 'Nouvelle carte…' : 'Tirer une nouvelle carte'}
+      </button>
+      {message && (
+        <p className="muted" role="status">
+          {message}
+        </p>
+      )}
+    </section>
+  )
+}
+
+/** Comptes des joueurs : recherche, et actions sur chacun. */
+function UsersSection({ userId }: { userId: string }) {
+  const [users, setUsers] = useState<AccountSummary[] | null>(null)
+  const [query, setQuery] = useState('')
+  const [error, setError] = useState<string | null>(null)
+
+  const load = useCallback(async (q: string) => {
+    const res = await fetch(`/api/admin/users?q=${encodeURIComponent(q)}`)
+    if (!res.ok) {
+      setError(await errorOf(res))
+      return
+    }
+    setError(null)
+    setUsers(((await res.json()) as { users: AccountSummary[] }).users)
+  }, [])
+  useEffect(() => {
+    const timer = setTimeout(() => load(query), 250)
+    return () => clearTimeout(timer)
+  }, [query, load])
+
+  return (
+    <section className="panel" aria-label="Joueurs">
+      <h2>Joueurs</h2>
+      <input
+        type="search"
+        placeholder="Rechercher un nom ou une adresse"
+        aria-label="Rechercher un joueur"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+      />
+      {error && <p className="error">{error}</p>}
+      {users?.length === 0 && <p className="muted">Aucun compte.</p>}
+      <ul className="admin-users">
+        {users?.map((account) => (
+          <UserRow
+            key={account.id}
+            account={account}
+            self={account.id === userId}
+            onChanged={() => load(query)}
+          />
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+/** Un compte : ses informations, et le choix d'un nouveau mot de passe à lui transmettre. */
+function UserRow({
+  account,
+  self,
+  onChanged,
+}: {
+  account: AccountSummary
+  self: boolean
+  onChanged: () => void
+}) {
+  const [editing, setEditing] = useState(false)
+  const [password, setPassword] = useState('')
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  function openPassword() {
+    setEditing(true)
+    setMessage(null)
+    setPassword(generatePassword())
+  }
+
+  async function savePassword(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setBusy(true)
+    const res = await fetch(`/api/admin/users/${encodeURIComponent(account.id)}/password`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ password }),
+    })
+    setBusy(false)
+    if (!res.ok) {
+      setMessage({ ok: false, text: await errorOf(res) })
+      return
+    }
+    setEditing(false)
+    setMessage({
+      ok: true,
+      text: `Mot de passe changé, sessions fermées. À transmettre : ${password}`,
+    })
+    onChanged()
+  }
+
+  async function toggleAdmin() {
+    const res = await fetch(`/api/admin/users/${encodeURIComponent(account.id)}/admin`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ isAdmin: !account.isAdmin }),
+    })
+    if (!res.ok) setMessage({ ok: false, text: await errorOf(res) })
+    onChanged()
+  }
+
+  async function remove() {
+    const sure = window.confirm(
+      `Supprimer le compte de ${account.name} (${account.email}) ?\n\nSon compte et ses données ` +
+        'personnelles sont effacés. Action définitive.',
+    )
+    if (!sure) return
+    const res = await fetch(`/api/admin/users/${encodeURIComponent(account.id)}`, {
+      method: 'DELETE',
+    })
+    if (!res.ok) setMessage({ ok: false, text: await errorOf(res) })
+    onChanged()
+  }
+
+  return (
+    <li className="admin-user">
+      <div className="admin-user-head">
+        <span>
+          <b>{account.name}</b> {account.isAdmin && <span className="badge">Admin</span>}
+          <br />
+          <span className="muted">
+            {account.email} · inscrit le {new Date(account.createdAt).toLocaleDateString('fr-FR')} ·{' '}
+            {account.sessions} session{account.sessions > 1 ? 's' : ''}
+          </span>
+        </span>
+        <span className="row">
+          <button type="button" className="ghost" onClick={openPassword}>
+            Nouveau mot de passe
+          </button>
+          {!self && (
+            <>
+              <button type="button" className="ghost" onClick={toggleAdmin}>
+                {account.isAdmin ? 'Retirer admin' : 'Rendre admin'}
+              </button>
+              <button type="button" className="danger" onClick={remove}>
+                Supprimer
+              </button>
+            </>
+          )}
+        </span>
+      </div>
+      {editing && (
+        <form className="admin-password" onSubmit={savePassword}>
+          <input
+            aria-label={`Nouveau mot de passe de ${account.name}`}
+            value={password}
+            minLength={8}
+            maxLength={128}
+            required
+            autoComplete="off"
+            spellCheck={false}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+          <button type="button" className="ghost" onClick={() => setPassword(generatePassword())}>
+            Générer
+          </button>
+          <button
+            type="button"
+            className="ghost"
+            onClick={() => navigator.clipboard?.writeText(password)}
+          >
+            Copier
+          </button>
+          <button type="submit" disabled={busy || password.length < 8}>
+            Enregistrer
+          </button>
+          <button type="button" className="ghost" onClick={() => setEditing(false)}>
+            Annuler
+          </button>
+        </form>
+      )}
+      {message && (
+        <p className={message.ok ? 'muted' : 'error'} role="status">
+          {message.text}
+        </p>
+      )}
+    </li>
+  )
+}

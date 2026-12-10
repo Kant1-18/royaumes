@@ -875,3 +875,10 @@ details.fold[open] > summary::after { transform: rotate(-135deg); }
 .auth-page .card { max-width: 420px; width: 100%; }
 .email-form { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
 .email-form input { flex: 1 1 220px; }
+
+/* Back-office */
+.admin-users { list-style: none; padding: 0; margin: 14px 0 0; display: grid; gap: 10px; }
+.admin-user { border: 1px solid var(--panel-border); border-radius: var(--radius); padding: 10px 12px; }
+.admin-user-head { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: center; }
+.admin-password { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.admin-password input { flex: 1 1 200px; font-family: ui-monospace, monospace; }
