@@ -138,6 +138,8 @@ export type TileEvent =
         dissolved: Units
         /** Numéro d'annonce : le village apprend que la case est unifiée (absent jadis). */
         seq?: number
+        /** Case sans maître revendiquée à l'unification (eau, montagne) : le nom du joueur. */
+        claimedAs?: string
         at: number
       }
     }
@@ -197,7 +199,7 @@ export type TileCommand =
     }
   | { type: 'Recall'; playerId: string; returnId: string }
   /** Unification : la case, tenue par le joueur, lui est acquise pour de bon. */
-  | { type: 'Unify'; playerId: string; unificationId: string }
+  | { type: 'Unify'; playerId: string; unificationId: string; claimAs?: string }
   /** Conquête d'un bourg : la terre de l'ancien maître passe au nouveau. */
   | { type: 'Transfer'; transferId: string; from: string; to: string; toName: string }
   | { type: 'Clear'; world: number }
@@ -267,6 +269,9 @@ export function evolve(state: TileState, event: TileEvent): TileState {
     case 'TileUnified':
       return {
         ...state,
+        ...(event.data.claimedAs
+          ? { owner: { id: event.data.playerId, name: event.data.claimedAs } }
+          : {}),
         garrison: {},
         unified: true,
         seq: event.data.seq ?? state.seq,
@@ -335,7 +340,11 @@ export function decide(
   // Une case unifiée n'est unifiée qu'une fois.
   if (command.type === 'Unify') {
     if (state.unified) return { ok: true, events: [] }
-    if (state.owner?.id !== command.playerId) return { ok: false, error: { code: 'NOT_OWNER' } }
+    // Une case sans maître se revendique à l'unification, si la commande le demande.
+    const claim = !state.owner && command.claimAs !== undefined
+    if (!claim && state.owner?.id !== command.playerId) {
+      return { ok: false, error: { code: 'NOT_OWNER' } }
+    }
     return {
       ok: true,
       events: [
@@ -346,6 +355,7 @@ export function decide(
             unificationId: command.unificationId,
             dissolved: state.garrison,
             seq: state.seq + 1,
+            ...(claim ? { claimedAs: command.claimAs } : {}),
             at: now,
           },
         },

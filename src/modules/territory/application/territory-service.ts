@@ -60,6 +60,9 @@ import {
   type VillageLocator,
 } from './ports'
 
+/** Terrains qui ne sont pas requis pour unifier un territoire, mais qui y entrent. */
+const FREE_TERRAINS = new Set(['water', 'mountain'])
+
 /** Réserves de ressources d'une case : elle n'en a pas, il n'y a rien à piller. */
 const NOTHING = { wood: 0, stone: 0, gold: 0, food: 0, iron: 0 }
 
@@ -844,8 +847,9 @@ export function createTerritoryService(
     const settled = new Set(all.map((s) => s.tileId))
     const held = new Map((await g.map()).tiles.map((tile) => [tile.tileId, tile]))
     const required = hexesWithin(center, range)
-      // La mer ne s'unifie pas : elle se tient en flotte, sans compter pour le territoire.
-      .filter((hex) => isClaimable(hex, map.seed) && terrainOf(hex, map.seed) !== 'water')
+      // L'eau et la montagne ne sont pas requises : elles entrent d'elles-mêmes dans le
+      // territoire à son unification.
+      .filter((hex) => isClaimable(hex, map.seed) && !FREE_TERRAINS.has(terrainOf(hex, map.seed)))
       .map(tileIdOf)
       .filter((tileId) => {
         if (settled.has(tileId)) return false
@@ -890,11 +894,25 @@ export function createTerritoryService(
         .map(tileIdOf)
         .filter((tileId) => tileId !== site)
       const held = new Map((await g.map()).tiles.map((tile) => [tile.tileId, tile]))
-      const own = tiles.filter((tileId) => {
-        const at = hexOf(tileId)
-        const sea = at !== null && terrainOf(at, map.seed) === 'water'
-        return !sea && held.get(tileId)?.ownerId === playerId
-      })
+      const settled = new Set((await g.sites()).map((place) => place.tileId))
+      // Les terres du joueur, et l'eau et la montagne du territoire : à lui, ou sans maître
+      // (il les revendique alors). Celles d'un autre seigneur lui restent.
+      const free = new Set(
+        tiles.filter((tileId) => {
+          const at = hexOf(tileId)
+          return (
+            at !== null &&
+            !settled.has(tileId) &&
+            FREE_TERRAINS.has(terrainOf(at, map.seed)) &&
+            !held.has(tileId)
+          )
+        }),
+      )
+      const own = tiles.filter(
+        (tileId) => free.has(tileId) || held.get(tileId)?.ownerId === playerId,
+      )
+      const name =
+        [...held.values()].find((tile) => tile.ownerId === playerId)?.ownerName ?? 'Seigneur'
       const { state, version } = await deps.nobility.load(playerId)
       const unificationId = crypto.randomUUID()
       const decision = decideNobility(
@@ -927,7 +945,12 @@ export function createTerritoryService(
         }
         messages.push({ topic: REALM_TOPICS.siteUnified, payload: notice })
         for (const tileId of event.data.tiles) {
-          const payload: UnifyTile = { tileId, playerId, unificationId }
+          const payload: UnifyTile = {
+            tileId,
+            playerId,
+            unificationId,
+            ...(free.has(tileId) ? { claimAs: name } : {}),
+          }
           messages.push({ topic: TERRITORY_TOPICS.unifyTile, payload })
         }
       }
@@ -1141,11 +1164,16 @@ export function createTerritoryService(
   }
 
   /** Unification d'une case, demandée par celle du territoire : la garnison disparaît. */
-  function unifyTile({ tileId, playerId, unificationId }: UnifyTile) {
+  function unifyTile({ tileId, playerId, unificationId, claimAs }: UnifyTile) {
     const g = scopeOf(playerId)
     return withOptimisticRetry(async () => {
       const { state, version } = await g.load(tileId)
-      const decision = decide(state, { type: 'Unify', playerId, unificationId }, clock(), rules)
+      const decision = decide(
+        state,
+        { type: 'Unify', playerId, unificationId, ...(claimAs !== undefined ? { claimAs } : {}) },
+        clock(),
+        rules,
+      )
       // Une case perdue entre-temps n'est pas unifiée : elle reste à prendre.
       if (!decision.ok || decision.events.length === 0) return
       const map = await g.world()

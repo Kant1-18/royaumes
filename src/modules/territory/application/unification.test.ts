@@ -1,5 +1,12 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { hexDistance, hexesWithin, hexOf, isClaimable, tileIdOf } from '@/modules/realm/contracts'
+import {
+  hexDistance,
+  hexesWithin,
+  hexOf,
+  isClaimable,
+  terrainOf,
+  tileIdOf,
+} from '@/modules/realm/contracts'
 import { createTestDatabase, type Db } from '@/platform/db/client'
 import { createEventStore, type EventStore } from '@/platform/event-store/event-store'
 import { createDispatcher, type Message } from '@/platform/outbox/outbox'
@@ -92,13 +99,13 @@ beforeEach(async () => {
 })
 
 describe('Territoire - unification', () => {
-  it('exige toutes les cases occupables à portée, hors villages et colonies', async () => {
+  it('exige toutes les cases occupables à portée, hors villages, colonies, eau et montagne', async () => {
     const service = setup()
     const status = await service.unification('alice', HOME)
     const home = hexOf(HOME)
     if (!status || !home) throw new Error('lieu introuvable')
     const expected = hexesWithin(home, 6)
-      .filter((hex) => isClaimable(hex))
+      .filter((hex) => isClaimable(hex) && terrainOf(hex) !== 'mountain')
       .map(tileIdOf)
       .filter((id) => id !== COLONY && id !== RIVAL)
     expect(status).toMatchObject({ kind: 'village', range: 6, unified: false, rank: 0 })
@@ -135,6 +142,20 @@ describe('Territoire - unification', () => {
 
     const tile = missing[0] as string
     expect((await repo.load(tile)).state).toMatchObject({ unified: true, garrison: {} })
+    // L'eau et la montagne libres du territoire lui reviennent, unifiées.
+    const home = hexOf(HOME) as { x: number; y: number }
+    const free = hexesWithin(home, 6).filter((hex) => {
+      const terrain = terrainOf(hex)
+      const settled = sites.some((site) => site.tileId === tileIdOf(hex))
+      return !settled && (terrain === 'water' || terrain === 'mountain')
+    })
+    expect(free.length).toBeGreaterThan(0)
+    for (const hex of free) {
+      expect((await repo.load(tileIdOf(hex))).state, tileIdOf(hex)).toMatchObject({
+        owner: { id: 'alice', name: 'Valombre' },
+        unified: true,
+      })
+    }
     expect(realm.map((m) => m.payload)).toContainEqual(
       expect.objectContaining({ playerId: 'alice', site: HOME, kind: 'village', rank: 1 }),
     )

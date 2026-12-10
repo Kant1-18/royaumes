@@ -110,6 +110,8 @@ export const UnifyTile = z.object({
   tileId: z.string().min(1),
   playerId: z.string().min(1),
   unificationId: z.string().min(1),
+  /** Case d'eau ou de montagne sans maître : le joueur, nommé ici, la revendique. */
+  claimAs: z.string().optional(),
 })
 export type UnifyTile = z.infer<typeof UnifyTile>
 

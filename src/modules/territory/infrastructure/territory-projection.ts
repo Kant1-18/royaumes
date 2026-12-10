@@ -85,9 +85,26 @@ export const territoryProjection: Projection = {
           .onConflictDoUpdate({ target: tiles.tileId, set: row })
         return
       }
-      case 'TileUnified':
+      case 'TileUnified': {
+        const { data } = event
+        // Case sans maître revendiquée à l'unification : elle entre dans la table.
+        if (data.claimedAs) {
+          const row = {
+            ownerId: data.playerId,
+            ownerName: data.claimedAs,
+            garrison: 0,
+            unified: true,
+            updatedAt: data.at,
+          }
+          await tx
+            .insert(tiles)
+            .values({ tileId, ...row })
+            .onConflictDoUpdate({ target: tiles.tileId, set: row })
+          return
+        }
         await tx.update(tiles).set({ garrison: 0, unified: true }).where(eq(tiles.tileId, tileId))
         return
+      }
       case 'GarrisonRecalled':
       case 'TileCleared':
       case 'TileRaided':

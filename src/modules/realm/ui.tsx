@@ -1390,8 +1390,9 @@ function Unification({
         <>
           <p className="muted">
             Tenez toutes les cases occupables à {status.range} cases à la ronde (hors villages,
-            colonies et terres unifiées d'autres seigneurs). Les garnisons disparaissent, les cases
-            vous restent pour de bon
+            colonies, eau, montagne et terres unifiées d'autres seigneurs). Les garnisons
+            disparaissent, les cases vous restent pour de bon, et l'eau et la montagne libres du
+            territoire vous reviennent aussi
             {status.kind === 'colony' ? ', et la colonie devient un bourg attaquable' : ''}.
           </p>
           <div
