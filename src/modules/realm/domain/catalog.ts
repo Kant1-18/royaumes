@@ -301,6 +301,13 @@ export const MAX_BATCH = 500
 /** Or payé par minute d'entraînement épargnée : l'achat immédiat, ou la fin d'un lot en cours. */
 export const GOLD_PER_TRAINING_MINUTE = 6
 
+/**
+ * Chaque achat en or d'une sorte d'unité (achat immédiat, ou lot de la file terminé en or)
+ * renchérit le suivant de la même sorte : le prix en or est multiplié par ce facteur à
+ * chaque usage.
+ */
+export const INSTANT_PRICE_GROWTH = 1.2
+
 /** Réduction de la durée d'entraînement par niveau de caserne au-delà du premier. */
 export const BARRACKS_SPEEDUP = 0.1
 

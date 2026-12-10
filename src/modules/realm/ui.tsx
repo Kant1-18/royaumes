@@ -67,6 +67,7 @@ import {
   headcount,
   hexDistance,
   hexOf,
+  INSTANT_PRICE_GROWTH,
   isAfloat,
   isClaimable,
   LEVY_SOLDIERS_PER_LAND,
@@ -160,6 +161,12 @@ const ERRORS: Record<ApiError['code'], string> = {
 }
 
 /** Indique si le stock couvre un coût ; faux si le coût est absent (niveau maximal). */
+/** Or d'un achat immédiat : celui du temps épargné, majoré par les achats en or passés. */
+function goldWithFactor(ms: number, factor: number) {
+  const base = goldToHasten(ms)
+  return base === 0 ? 0 : Math.ceil(base * factor)
+}
+
 function canAfford(stock: Stock, cost: Partial<Stock> | null) {
   return !!cost && Object.entries(cost).every(([r, n]) => stock[r as keyof Stock] >= (n ?? 0))
 }
@@ -1547,8 +1554,10 @@ function Barracks({
           const locked = barracks < spec.barracks
           const count = counts[unit]
           const cost = trainingCost(unit, count)
-          // Achat immédiat : l'or du temps d'entraînement, en plus des ressources du lot.
-          const gold = goldToHasten(count * view.trainingMs[unit])
+          // Achat immédiat : l'or du temps d'entraînement, majoré par les achats en or passés de
+          // cette unité, en plus des ressources du lot.
+          const factor = view.instantFactors?.[unit] ?? 1
+          const gold = goldWithFactor(count * view.trainingMs[unit], factor)
           const instantCost = { ...cost, gold: (cost.gold ?? 0) + gold }
           const item = spec.equipment
           const owned = item ? (inventory[item] ?? 0) : 0
@@ -1633,10 +1642,13 @@ function Barracks({
                     className="ghost buy-now"
                     disabled={!canAfford(stock, instantCost) || lacksItems}
                     whileTap={{ scale: 0.94 }}
-                    title="L'or remplace le temps d'entraînement ; les ressources restent dues."
+                    title={`L'or remplace le temps d'entraînement ; les ressources restent dues. Chaque achat en or de cette unité renchérit le suivant de ${Math.round((INSTANT_PRICE_GROWTH - 1) * 100)} %.`}
                     onClick={() => onTrain(unit, count, true)}
                   >
                     <Entity kind="gold" /> Acheter maintenant · +{compact(gold)} or
+                    {factor > 1.001 && (
+                      <span className="muted"> (×{factor.toFixed(2).replace('.', ',')})</span>
+                    )}
                   </motion.button>
                 </>
               )}
@@ -1659,8 +1671,9 @@ function Barracks({
           <AnimatePresence initial={false}>
             {queue.map((batch, i) => {
               // Or du propre temps restant du lot : il ne commence qu'à la fin du précédent.
-              const hastenGold = goldToHasten(
+              const hastenGold = goldWithFactor(
                 batch.readyAt - Math.max(now, queue[i - 1]?.readyAt ?? now),
+                view.instantFactors?.[batch.unit] ?? 1,
               )
               return (
                 <motion.li

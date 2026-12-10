@@ -39,6 +39,7 @@ import {
   FEAST_MS,
   GOLD_EXCHANGE,
   GOLD_PER_TRAINING_MINUTE,
+  INSTANT_PRICE_GROWTH,
   LEVY_FOOD_PER_SOLDIER,
   LEVY_SOLDIERS_PER_LAND,
   type Levels,
@@ -193,6 +194,8 @@ export interface VillageState {
   rank: number
   /** Merveille achevée : son instant. */
   wonderAt?: number
+  /** Achats en or de chaque sorte d'unité : chacun renchérit le suivant. */
+  instantUses?: Partial<Record<Unit, number>>
 }
 
 /** Village secondaire, aux bâtiments de production plafonnés par ceux du village principal. */
@@ -1145,8 +1148,11 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
       const { unit, count, batchId } = event.data
       const equipping = { ...current.equipping }
       if (batchId) delete equipping[batchId]
+      // Un achat en or compte pour le prix du suivant ; celui d'une unité d'élite a été compté
+      // à sa demande d'équipement.
+      const paid = !batchId && (event.data.cost.gold ?? 0) > 0
       return {
-        ...current,
+        ...(paid ? used(current, unit) : current),
         stock: addTo(current.stock, event.data.cost, -1),
         army: addUnits(current.army, { [unit]: count }),
         equipping,
@@ -1172,7 +1178,7 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
           : record,
       )
       return {
-        ...current,
+        ...used(current, batch.unit),
         barracksLog: log,
         stock: addTo(current.stock, { gold }, -1),
         army: addUnits(current.army, { [batch.unit]: batch.count }),
@@ -1554,7 +1560,7 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
       const current = accrue(state, event.data.at)
       const { data } = event
       return {
-        ...current,
+        ...(data.instant ? used(current, data.unit) : current),
         stock: addTo(current.stock, data.cost, -1),
         equipping: { ...current.equipping, [data.batchId]: { ...data } },
       }
@@ -1817,6 +1823,21 @@ export function trainingCost(unit: Unit, count: number): Partial<Stock> {
   return cost
 }
 
+/** Facteur du prix en or d'une sorte d'unité, selon ses achats en or passés. */
+export const instantFactor = (uses: number) => INSTANT_PRICE_GROWTH ** Math.max(0, uses)
+
+/** Or qui remplace une durée d'entraînement d'une sorte d'unité, achats passés compris. */
+export function goldFor(state: Pick<VillageState, 'instantUses'>, unit: Unit, ms: number) {
+  const base = goldToHasten(ms)
+  return base === 0 ? 0 : Math.ceil(base * instantFactor(state.instantUses?.[unit] ?? 0))
+}
+
+/** Compte un achat en or de plus pour une sorte d'unité. */
+const used = (state: VillageState, unit: Unit): VillageState => ({
+  ...state,
+  instantUses: { ...state.instantUses, [unit]: (state.instantUses?.[unit] ?? 0) + 1 },
+})
+
 /** Or qui remplace une durée d'entraînement : au moins une pièce dès qu'il reste du temps. */
 export function goldToHasten(ms: number) {
   return ms <= 0 ? 0 : Math.max(1, Math.ceil((ms / 60_000) * GOLD_PER_TRAINING_MINUTE))
@@ -2054,7 +2075,11 @@ export function decide(state: VillageState, command: VillageCommand, now: number
       const current = accrue(state, now)
       // L'achat immédiat paie en or le temps d'entraînement, en plus des ressources du lot.
       const gold = command.instant
-        ? goldToHasten(count * unitTrainingMs(unit, state.levels.barracks, traits(state).training))
+        ? goldFor(
+            state,
+            unit,
+            count * unitTrainingMs(unit, state.levels.barracks, traits(state).training),
+          )
         : 0
       const base = trainingCost(unit, count)
       const cost = gold > 0 ? { ...base, gold: (base.gold ?? 0) + gold } : base
@@ -2103,7 +2128,7 @@ export function decide(state: VillageState, command: VillageCommand, now: number
       if (!batch) return { ok: false, error: { code: 'BATCH_NOT_FOUND' } }
       // Le lot ne commence qu'à la fin du précédent : seul son propre temps restant se paie.
       const savedMs = batch.readyAt - Math.max(now, current.training[index - 1]?.readyAt ?? now)
-      const gold = goldToHasten(savedMs)
+      const gold = goldFor(current, batch.unit, savedMs)
       const missing = missingFor(current.stock, { gold })
       if (Object.keys(missing).length > 0) {
         return { ok: false, error: { code: 'INSUFFICIENT_RESOURCES', missing } }
@@ -2885,6 +2910,8 @@ export interface VillageView {
   training: TrainingBatch[]
   /** Durée d'entraînement d'une unité de chaque sorte, au niveau actuel de la caserne. */
   trainingMs: Record<Unit, number>
+  /** Facteur du prix en or de chaque sorte d'unité : il croît à chaque achat en or. */
+  instantFactors: Record<Unit, number>
   /** Attaques en cours, de la plus ancienne à la plus récente. */
   campaigns: Campaign[]
   reports: RaidReport[]
@@ -2998,8 +3025,15 @@ export function toView(state: VillageState, now: number): VillageView {
     // Chaque lot porte l'or qui le termine : celui de son propre temps restant.
     training: current.training.map((batch, i) => ({
       ...batch,
-      gold: goldToHasten(batch.readyAt - Math.max(now, current.training[i - 1]?.readyAt ?? now)),
+      gold: goldFor(
+        current,
+        batch.unit,
+        batch.readyAt - Math.max(now, current.training[i - 1]?.readyAt ?? now),
+      ),
     })),
+    instantFactors: Object.fromEntries(
+      UNITS.map((unit) => [unit, instantFactor(current.instantUses?.[unit] ?? 0)]),
+    ) as Record<Unit, number>,
     trainingMs: Object.fromEntries(
       UNITS.map((unit) => [
         unit,

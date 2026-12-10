@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { GOLD_PER_TRAINING_MINUTE } from './catalog'
+import { GOLD_PER_TRAINING_MINUTE, INSTANT_PRICE_GROWTH } from './catalog'
 import {
   decide,
   evolve,
@@ -53,6 +53,35 @@ describe('Village - entraînement payé en or', () => {
     expect(
       decide(poor, { type: 'TrainUnits', unit: 'soldier', count: 60, instant: true }, T0),
     ).toEqual({ ok: false, error: { code: 'INSUFFICIENT_RESOURCES', missing: { gold } } })
+  })
+
+  it("renchérit chaque achat en or d'une même unité, et pas des autres", () => {
+    const buy = (state: VillageState, unit: 'soldier' | 'archer') =>
+      apply(state, decide(state, { type: 'TrainUnits', unit, count: 10, instant: true }, T0))
+    const base = goldToHasten(10 * SOLDIER_MS)
+    let state = buy(rich, 'soldier')
+    expect(state.stock.gold).toBe(1e5 - base)
+    // Le deuxième achat de fantassins coûte 20 % d'or de plus, le troisième 44 %.
+    const second = Math.ceil(base * INSTANT_PRICE_GROWTH)
+    const before = state.stock.gold
+    state = buy(state, 'soldier')
+    expect(before - state.stock.gold).toBe(second)
+    expect(toView(state, T0).instantFactors.soldier).toBeCloseTo(INSTANT_PRICE_GROWTH ** 2)
+    // Les archers ne sont pas renchéris par les fantassins.
+    expect(toView(state, T0).instantFactors.archer).toBe(1)
+    const archerGold = goldToHasten(10 * toView(rich, T0).trainingMs.archer)
+    const beforeArchers = state.stock.gold
+    state = buy(state, 'archer')
+    expect(beforeArchers - state.stock.gold).toBe(archerGold)
+
+    // Terminer en or un lot de la file compte aussi, pour sa sorte d'unité.
+    state = apply(state, decide(state, { type: 'TrainUnits', unit: 'soldier', count: 10 }, T0))
+    const batch = state.training[0]
+    if (!batch) throw new Error('lot attendu')
+    const hasten = toView(state, T0).training[0]?.gold
+    expect(hasten).toBe(Math.ceil(goldToHasten(batch.readyAt - T0) * INSTANT_PRICE_GROWTH ** 2))
+    state = apply(state, decide(state, { type: 'HastenTraining', readyAt: batch.readyAt }, T0))
+    expect(toView(state, T0).instantFactors.soldier).toBeCloseTo(INSTANT_PRICE_GROWTH ** 3)
   })
 
   it('termine un lot de la file contre son or, et avance les lots suivants', () => {
