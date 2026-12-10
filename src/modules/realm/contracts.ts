@@ -176,9 +176,10 @@ export const TrainUnitsInput = z.object({
   instant: z.boolean().optional(),
 })
 
-/** Corps attendu pour terminer en or un lot de la file : sa fin, qui le désigne. */
+/** Corps attendu pour terminer en or un lot : sa fin et son unité, qui le désignent. */
 export const HastenTrainingInput = z.object({
   readyAt: z.number().int(),
+  unit: z.enum(UNITS).optional(),
 })
 
 /** Effectif d'une sorte d'unités : un entier positif ou nul. */

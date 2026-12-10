@@ -147,9 +147,11 @@ export function createRealmApi(
 
       // Termine en or un lot de la file : ses unités rejoignent l'armée sur-le-champ.
       .post('/village/training/hasten', validateJson(HastenTrainingInput), async (c) => {
+        const { readyAt, unit } = c.req.valid('json')
         const result = await service.execute(c.var.userId, {
           type: 'HastenTraining',
-          readyAt: c.req.valid('json').readyAt,
+          readyAt,
+          ...(unit ? { unit } : {}),
         })
         return result.ok
           ? c.json({ view: result.view })

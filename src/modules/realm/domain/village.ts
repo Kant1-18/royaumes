@@ -500,7 +500,11 @@ export type VillageEvent =
   /** Lot de la file terminé en or : la suite de la file avance d'autant. */
   | {
       type: 'TrainingHastened'
-      data: { readyAt: number; gold: number; savedMs: number; at: number }
+      /**
+       * unit : la file de cette unité avance seule (chaque unité a sa file) ; sans lui
+       * (événements anciens), toute la caserne avançait.
+       */
+      data: { readyAt: number; gold: number; savedMs: number; unit?: Unit; at: number }
     }
   | {
       type: 'UnitsTrainingStarted'
@@ -727,7 +731,7 @@ export type VillageCommand =
       instant?: boolean
     }
   /** Termine sur-le-champ un lot de la file, désigné par sa fin, contre de l'or. */
-  | { type: 'HastenTraining'; readyAt: number }
+  | { type: 'HastenTraining'; readyAt: number; unit?: Unit }
   | {
       type: 'RecordEquipment'
       batchId: string
@@ -1169,9 +1173,11 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
     case 'TrainingHastened': {
       const current = accrue(state, event.data.at)
       const { readyAt, gold, savedMs } = event.data
-      const batch = current.training.find((b) => b.readyAt === readyAt)
+      const batch = current.training.find(
+        (b) => b.readyAt === readyAt && (!event.data.unit || b.unit === event.data.unit),
+      )
       if (!batch) return current
-      // Le lot rejoint l'armée ; les lots suivants commencent d'autant plus tôt.
+      // Le lot rejoint l'armée ; les lots suivants de sa file commencent d'autant plus tôt.
       const log = (current.barracksLog ?? []).map((record) =>
         record.outcome === 'trained' && record.readyAt === readyAt && record.unit === batch.unit
           ? { ...record, outcome: 'hastened' as const, readyAt: event.data.at, gold }
@@ -1184,7 +1190,11 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
         army: addUnits(current.army, { [batch.unit]: batch.count }),
         training: current.training
           .filter((b) => b !== batch)
-          .map((b) => (b.readyAt > readyAt ? { ...b, readyAt: b.readyAt - savedMs } : b)),
+          .map((b) =>
+            b.readyAt > readyAt && (!event.data.unit || b.unit === batch.unit)
+              ? { ...b, readyAt: b.readyAt - savedMs }
+              : b,
+          ),
       }
     }
 
@@ -1850,12 +1860,21 @@ export function unitTrainingMs(unit: Unit, barracks: number, pace = 1) {
   )
 }
 
+/** Fin du lot qui précède celui-ci dans la file de son unité ; null s'il est le premier. */
+export function previousInFile(training: readonly TrainingBatch[], batch: TrainingBatch) {
+  const before = training
+    .filter((b) => b.unit === batch.unit && b.readyAt < batch.readyAt)
+    .map((b) => b.readyAt)
+  return before.length > 0 ? Math.max(...before) : null
+}
+
 /**
- * Fin d'entraînement d'un nouveau lot : la caserne entraîne un lot après l'autre, le
- * nouveau commence donc à la fin de la file.
+ * Fin d'entraînement d'un nouveau lot : chaque unité a sa file à la caserne, indépendante des
+ * autres. Le nouveau lot commence à la fin de la file de son unité.
  */
 function readyAtFor(state: VillageState, unit: Unit, count: number, now: number) {
-  const start = Math.max(now, state.training.at(-1)?.readyAt ?? now)
+  const last = state.training.filter((batch) => batch.unit === unit).at(-1)
+  const start = Math.max(now, last?.readyAt ?? now)
   return start + count * unitTrainingMs(unit, state.levels.barracks, traits(state).training)
 }
 
@@ -2123,11 +2142,13 @@ export function decide(state: VillageState, command: VillageCommand, now: number
     case 'HastenTraining': {
       if (!state.founded) return { ok: false, error: { code: 'NOT_FOUNDED' } }
       const current = accrue(state, now)
-      const index = current.training.findIndex((batch) => batch.readyAt === command.readyAt)
-      const batch = current.training[index]
+      const batch = current.training.find(
+        (b) => b.readyAt === command.readyAt && (!command.unit || b.unit === command.unit),
+      )
       if (!batch) return { ok: false, error: { code: 'BATCH_NOT_FOUND' } }
-      // Le lot ne commence qu'à la fin du précédent : seul son propre temps restant se paie.
-      const savedMs = batch.readyAt - Math.max(now, current.training[index - 1]?.readyAt ?? now)
+      // Le lot ne commence qu'à la fin du précédent de sa file : seul son propre temps restant
+      // se paie.
+      const savedMs = batch.readyAt - Math.max(now, previousInFile(current.training, batch) ?? now)
       const gold = goldFor(current, batch.unit, savedMs)
       const missing = missingFor(current.stock, { gold })
       if (Object.keys(missing).length > 0) {
@@ -2138,7 +2159,7 @@ export function decide(state: VillageState, command: VillageCommand, now: number
         events: [
           {
             type: 'TrainingHastened',
-            data: { readyAt: batch.readyAt, gold, savedMs, at: now },
+            data: { readyAt: batch.readyAt, gold, savedMs, unit: batch.unit, at: now },
           },
         ],
       }
@@ -3028,7 +3049,7 @@ export function toView(state: VillageState, now: number): VillageView {
       gold: goldFor(
         current,
         batch.unit,
-        batch.readyAt - Math.max(now, current.training[i - 1]?.readyAt ?? now),
+        batch.readyAt - Math.max(now, previousInFile(current.training, batch) ?? now),
       ),
     })),
     instantFactors: Object.fromEntries(

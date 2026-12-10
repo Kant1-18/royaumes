@@ -386,8 +386,8 @@ export function VillageScreen({ userId }: { userId: string }) {
     })
     handle(await res.json())
   }
-  async function hasten(readyAt: number) {
-    const res = await client.village.training.hasten.$post({ json: { readyAt } })
+  async function hasten(readyAt: number, unit: Unit) {
+    const res = await client.village.training.hasten.$post({ json: { readyAt, unit } })
     handle((await res.json()) as { view: VillageView } | { error: ApiError })
   }
   async function customize(style: VillageStyle) {
@@ -1515,10 +1515,12 @@ function Barracks({
   /** Entraîne un lot ; instant : l'achète en or, sans attendre la file. */
   onTrain: (unit: Unit, count: number, instant?: boolean) => void
   /** Termine en or un lot de la file, désigné par sa fin. */
-  onHasten: (readyAt: number) => void
+  onHasten: (readyAt: number, unit: Unit) => void
 }) {
   const army = armyAt(view, now)
-  const queue = view.training.filter((batch) => batch.readyAt > now)
+  const queue = view.training
+    .filter((batch) => batch.readyAt > now)
+    .sort((a, b) => a.readyAt - b.readyAt)
   const barracks = view.levels.barracks
   const [counts, setCounts] = useState<Record<Unit, number>>(() => ({
     ...unitsOf(5),
@@ -1669,10 +1671,14 @@ function Barracks({
             </li>
           ))}
           <AnimatePresence initial={false}>
-            {queue.map((batch, i) => {
-              // Or du propre temps restant du lot : il ne commence qu'à la fin du précédent.
+            {queue.map((batch) => {
+              // Or du propre temps restant du lot : il ne commence qu'à la fin du précédent de
+              // la file de son unité (chaque unité a sa file).
+              const before = queue
+                .filter((b) => b.unit === batch.unit && b.readyAt < batch.readyAt)
+                .reduce((last, b) => Math.max(last, b.readyAt), now)
               const hastenGold = goldWithFactor(
-                batch.readyAt - Math.max(now, queue[i - 1]?.readyAt ?? now),
+                batch.readyAt - before,
                 view.instantFactors?.[batch.unit] ?? 1,
               )
               return (
@@ -1693,7 +1699,7 @@ function Barracks({
                       type="button"
                       className="ghost hasten"
                       disabled={stock.gold < hastenGold}
-                      onClick={() => onHasten(batch.readyAt)}
+                      onClick={() => onHasten(batch.readyAt, batch.unit)}
                     >
                       <Entity kind="gold" /> Terminer · {compact(hastenGold)} or
                     </button>

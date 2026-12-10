@@ -77,22 +77,36 @@ describe('Village - entraînement des unités', () => {
     expect(toView(after, now).stock.food).toBe(600 - 60)
   })
 
-  it('entraîne les lots les uns après les autres', () => {
+  it('entraîne chaque unité dans sa propre file, en parallèle des autres', () => {
     const start = replay([founded('Valombre'), built('barracks', 3), built('farm', 10)])
-    let state = { ...start, stock: { ...start.stock, iron: 100, wood: 1000 } }
+    let state = { ...start, stock: { ...start.stock, iron: 100, wood: 1000, gold: 1000 } }
     const now = T0 + 10 * MINUTE
     for (const command of [
       { type: 'TrainUnits', unit: 'soldier', count: 1 },
       { type: 'TrainUnits', unit: 'archer', count: 1 },
+      { type: 'TrainUnits', unit: 'soldier', count: 1 },
     ] as const) {
       state = eventsOf(state, command, now).reduce(evolve, state)
     }
-    // Caserne niveau 3 : durées divisées par 1,2. L'archer commence à la fin du soldat.
+    // Caserne niveau 3 : durées divisées par 1,2. L'archer part aussitôt, sans attendre le
+    // fantassin ; le second fantassin attend le premier.
     const soldier = Math.round(12_000 / 1.2)
     const archer = Math.round(18_000 / 1.2)
-    expect(state.training.map((batch) => batch.readyAt)).toEqual([
-      now + soldier,
-      now + soldier + archer,
+    expect(state.training.map((batch) => [batch.unit, batch.readyAt])).toEqual([
+      ['soldier', now + soldier],
+      ['archer', now + archer],
+      ['soldier', now + 2 * soldier],
+    ])
+
+    // Terminer en or le premier fantassin avance le second, pas l'archer.
+    const hastened = eventsOf(
+      state,
+      { type: 'HastenTraining', readyAt: now + soldier, unit: 'soldier' },
+      now,
+    ).reduce(evolve, state)
+    expect(hastened.training.map((batch) => [batch.unit, batch.readyAt])).toEqual([
+      ['archer', now + archer],
+      ['soldier', now + soldier],
     ])
   })
 
