@@ -1164,7 +1164,7 @@ const DECISION_TEXTS = {
   'unify-realm': {
     icon: 'crown',
     name: 'Unifier le royaume',
-    text: 'Toutes les terres que vous tenez, reliées à votre village par des cases gardées par vos troupes ou déjà unifiées (ou par vos colonies), deviennent des terres unifiées : elles vous appartiennent pour de bon, et leurs garnisons sont dissoutes. La mer relie, mais ne s’unifie pas.',
+    text: 'Toutes les terres que vous tenez, reliées à l’un de vos territoires unifiés (village, bourg ou terres unifiées, où qu’ils soient) par des cases gardées par vos troupes ou par vos colonies, deviennent des terres unifiées : elles vous appartiennent pour de bon, et leurs garnisons sont dissoutes. L’eau tenue par vos flottes s’unifie aussi, et la côte libre de vos terres vous revient.',
     confirm: 'Les garnisons de ces terres seront dissoutes.',
   },
   'recall-garrisons': {

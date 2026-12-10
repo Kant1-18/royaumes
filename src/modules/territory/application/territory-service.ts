@@ -1065,18 +1065,21 @@ export function createTerritoryService(
   }
 
   /**
-   * Terres que la décision « unifier le royaume » unifierait : celles que le joueur tient, à
-   * terre et pas encore unifiées, reliées au village principal par une chaîne de cases qui
-   * sont à lui (gardées par ses troupes, ou déjà unifiées) ou par ses colonies.
+   * Terres que la décision « unifier le royaume » unifierait : celles que le joueur tient et
+   * qui ne sont pas encore unifiées, reliées à l'un de ses territoires unifiés (terres
+   * unifiées, village ou bourg unifié, où qu'ils soient) par une chaîne de cases qui sont à
+   * lui (gardées par ses troupes, ou déjà unifiées) ou par ses colonies.
    */
   async function realmLands(playerId: string) {
     const g = scopeOf(playerId)
-    const _deps = nobilityRepository()
+    const deps = nobilityRepository()
     const places = (await g.sites()).filter((place) => place.playerId === playerId)
     const village = places.find((place) => place.kind === 'village')
-    const start = village ? hexOf(village.tileId) : null
-    if (!village || !start) return null
+    if (!village) return null
     const map = await g.world()
+    const unifiedSites = Object.keys(
+      currentNobility((await deps.nobility.load(playerId)).state, map.world).sites,
+    )
     const all = (await g.map()).tiles
     const taken = new Set(all.map((tile) => tile.tileId))
     const owned = new Map(
@@ -1084,8 +1087,15 @@ export function createTerritoryService(
     )
     const settled = new Set((await g.sites()).map((place) => place.tileId))
     const colonies = new Set(places.map((place) => place.tileId))
-    const seen = new Set([village.tileId])
-    const queue = [start]
+    // Le royaume part de tout territoire unifié du joueur : ses lieux unifiés (village,
+    // bourgs) et ses terres unifiées, où qu'ils soient ; il s'étend aux cases qu'il tient et
+    // à ses colonies qui s'y relient.
+    const seeds = [
+      ...unifiedSites.filter((site) => colonies.has(site)),
+      ...[...owned.values()].filter((tile) => tile.unified).map((tile) => tile.tileId),
+    ]
+    const seen = new Set(seeds)
+    const queue = seeds.map((id) => hexOf(id)).filter((hex): hex is Hex => hex !== null)
     const lands: string[] = []
     // Eau libre au bord des terres du royaume : il la revendique, unifiée.
     const coast = new Set<string>()
@@ -1099,7 +1109,7 @@ export function createTerritoryService(
         coast.add(id)
       }
     }
-    shore(start)
+    for (const hex of queue) shore(hex)
     while (queue.length > 0) {
       const hex = queue.shift() as Hex
       for (const next of neighbours(hex)) {

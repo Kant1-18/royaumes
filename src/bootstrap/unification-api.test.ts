@@ -314,6 +314,23 @@ describe('Décision « unifier le royaume »', () => {
     // Aucun titre de plus : la décision n'est pas une unification de territoire.
     expect((await villageOf(api)).rank).toBe(1)
     expect((await decisions())?.tiles).toEqual([])
+
+    // Une terre unifiée loin du village (comme celle d'un bourg) : les cases tenues qui s'y
+    // relient s'unifient aussi, sans lien avec le village.
+    const farId = tileIdOf(far)
+    const farStream = `tile-${farId}`
+    await store.append(farStream, (await store.read(farStream)).length, [
+      {
+        type: 'TileUnified',
+        data: { playerId: 'alice', unificationId: 'loin', dissolved: {}, at: 0 },
+      } as unknown as NewEvent,
+    ])
+    const beside = neighbours(far).find(
+      (n) => land(n) && hexDistance(homeHex, n) > 8 && chain.every((c) => hexDistance(c, n) > 1),
+    ) as Hex
+    await seize(api, 'alice', 'Valombre', [tileIdOf(beside)])
+    await settle(api)
+    expect((await decisions())?.tiles).toEqual([tileIdOf(beside)])
   })
 })
 
