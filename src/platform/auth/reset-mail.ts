@@ -55,3 +55,22 @@ export function passwordChangedMail(user: { email: string; name: string }, help:
     html: layout(lines),
   }
 }
+
+/** Courriel d'avertissement, à l'ancienne adresse, après un changement d'adresse. */
+export function emailChangedMail(
+  user: { email: string; name: string },
+  newEmail: string,
+  help: string,
+): Mail {
+  const lines = [
+    `Bonjour ${user.name},`,
+    `L'adresse de votre compte Royaumes vient d'être remplacée par ${newEmail}.`,
+    `Si vous n'êtes pas à l'origine de ce changement, réinitialisez votre mot de passe sans attendre : ${help}`,
+  ]
+  return {
+    to: user.email,
+    subject: 'L’adresse de votre compte Royaumes a été changée',
+    text: lines.join('\n\n'),
+    html: layout(lines),
+  }
+}

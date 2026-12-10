@@ -97,3 +97,48 @@ describe('Mot de passe oublié', () => {
     )
   })
 })
+
+describe("Changement d'adresse", () => {
+  /** Demande de changement d'adresse, avec le cookie de la session. */
+  const change = (session: Headers, body: unknown) =>
+    post('/change-email', body, { cookie: session.get('cookie') ?? '' })
+
+  it('change l’adresse avec le mot de passe actuel, sans vérification, et avertit l’ancienne', async () => {
+    const session = cookieOf(await post('/sign-up/email', alice))
+    const res = await change(session, {
+      newEmail: 'Alice.Neuve@example.com',
+      password: alice.password,
+    })
+    expect(res.status).toBe(200)
+    expect(mails.at(-1)).toMatchObject({ to: alice.email })
+    expect(mails.at(-1)?.text).toContain('alice.neuve@example.com')
+    // La nouvelle adresse sert à se connecter, l'ancienne plus.
+    expect((await post('/sign-in/email', alice)).status).toBe(401)
+    const signIn = await post('/sign-in/email', { ...alice, email: 'alice.neuve@example.com' })
+    expect(signIn.status).toBe(200)
+  })
+
+  it('refuse sans le bon mot de passe, ou sans session', async () => {
+    const session = cookieOf(await post('/sign-up/email', alice))
+    const wrong = await change(session, { newEmail: 'pirate@example.com', password: 'mauvais-mot' })
+    expect(wrong.status).toBe(400)
+    const none = await change(session, { newEmail: 'pirate@example.com' })
+    expect(none.status).toBe(400)
+    const anonymous = await post('/change-email', {
+      newEmail: 'pirate@example.com',
+      password: alice.password,
+    })
+    expect(anonymous.status).toBe(401)
+    expect((await post('/sign-in/email', alice)).status).toBe(200)
+    expect(mails).toEqual([])
+  })
+
+  it("ne prend pas l'adresse d'un autre joueur", async () => {
+    await post('/sign-up/email', { ...alice, email: 'bob@example.com', name: 'Bob' })
+    const session = cookieOf(await post('/sign-up/email', alice))
+    const res = await change(session, { newEmail: 'bob@example.com', password: alice.password })
+    expect(res.status).toBe(200)
+    expect((await post('/sign-in/email', alice)).status).toBe(200)
+    expect(mails).toEqual([])
+  })
+})

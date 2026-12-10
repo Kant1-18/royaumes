@@ -1,9 +1,10 @@
 import { betterAuth } from 'better-auth'
 import { drizzleAdapter } from 'better-auth/adapters/drizzle'
+import { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/api'
 import type { Db } from '../db/client'
 import { createMailerFromEnv, type Mailer } from '../mail/mailer'
 import type { AuthPort } from './port'
-import { passwordChangedMail, resetPasswordMail } from './reset-mail'
+import { emailChangedMail, passwordChangedMail, resetPasswordMail } from './reset-mail'
 import { account, rateLimit, session, user, verification } from './schema'
 
 /** Vrai lorsque l'application est hébergée sur Railway, qui définit cette variable. */
@@ -90,10 +91,45 @@ export function createBetterAuth(db: Db, { mailer = createMailerFromEnv() } = {}
     verification: { storeIdentifier: 'hashed' },
     // Champ supplémentaire du compte, lu avec la session. input: false interdit qu'il soit
     // renseigné à l'inscription : seul un accès direct à la base désigne un administrateur.
+    // Changement d'adresse depuis l'application, sans lien de vérification : il exige le mot
+    // de passe actuel (crochet ci-dessous), et l'ancienne adresse en est avertie.
     user: {
+      changeEmail: { enabled: true, updateEmailWithoutVerification: true },
       additionalFields: {
         isAdmin: { type: 'boolean', defaultValue: false, required: false, input: false },
       },
+    },
+    hooks: {
+      before: createAuthMiddleware(async (ctx) => {
+        if (ctx.path !== '/change-email') return
+        // Une session volée ne suffit pas à changer d'adresse, puis à reprendre le compte par
+        // « mot de passe oublié » : le mot de passe actuel est exigé.
+        const body = (ctx.body ?? {}) as { newEmail?: unknown; password?: unknown }
+        const session = await getSessionFromCtx(ctx)
+        if (!session) throw new APIError('UNAUTHORIZED')
+        const account = await ctx.context.internalAdapter.findCredentialAccount(session.user.id)
+        const valid =
+          typeof body.password === 'string' &&
+          !!account?.password &&
+          (await ctx.context.password.verify({ hash: account.password, password: body.password }))
+        if (!valid) {
+          throw new APIError('BAD_REQUEST', {
+            message: 'Mot de passe incorrect',
+            code: 'INVALID_PASSWORD',
+          })
+        }
+        // L'ancienne adresse est avertie du changement, si la nouvelle est libre.
+        const next = typeof body.newEmail === 'string' ? body.newEmail.toLowerCase() : ''
+        if (next && next !== session.user.email) {
+          const taken = await ctx.context.internalAdapter.findUserByEmail(next)
+          if (!taken) {
+            sendInBackground(
+              mailer,
+              emailChangedMail(session.user, next, `${baseUrl}/forgot-password`),
+            )
+          }
+        }
+      }),
     },
     secret: resolveSecret(),
     baseURL: baseUrl,
@@ -112,6 +148,7 @@ export function createBetterAuth(db: Db, { mailer = createMailerFromEnv() } = {}
         // Peu de demandes de lien, pour ne pas inonder une boîte : 5 par adresse IP en 10 min.
         '/request-password-reset': { window: 600, max: 5 },
         '/reset-password': { window: 60, max: 10 },
+        '/change-email': { window: 60, max: 10 },
       },
     },
   })

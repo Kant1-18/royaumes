@@ -1,5 +1,6 @@
 'use client'
-import { useState } from 'react'
+import { type FormEvent, useEffect, useState } from 'react'
+import { authClient } from '@/platform/auth/client'
 
 /** Phrase que le joueur doit saisir pour confirmer la suppression de son compte. */
 const CONFIRMATION = 'SUPPRIMER'
@@ -34,6 +35,8 @@ export function AccountScreen() {
   return (
     <>
       <h1>Mes données</h1>
+
+      <EmailSection />
 
       <section className="panel" aria-label="Exporter mes données">
         <h2>Exporter mes données</h2>
@@ -86,5 +89,106 @@ export function AccountScreen() {
         </p>
       </section>
     </>
+  )
+}
+
+/** Messages des erreurs du changement d'adresse. */
+const EMAIL_ERRORS: Record<string, string> = {
+  INVALID_PASSWORD: 'Mot de passe incorrect.',
+  VALIDATION_ERROR: 'Adresse invalide.',
+}
+
+/**
+ * Adresse électronique du compte : elle se change sans lien de vérification, mais avec le mot
+ * de passe actuel. L'ancienne adresse est avertie du changement.
+ */
+function EmailSection() {
+  const [email, setEmail] = useState<string | null>(null)
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  /** Adresse du compte, relue dans la session. */
+  async function current() {
+    const { data } = await authClient.getSession({ query: { disableCookieCache: true } })
+    return data?.user.email ?? null
+  }
+
+  useEffect(() => {
+    current().then(setEmail)
+  }, [])
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const formElement = event.currentTarget
+    const form = new FormData(formElement)
+    const newEmail = String(form.get('newEmail')).trim().toLowerCase()
+    setBusy(true)
+    setMessage(null)
+    const res = await fetch('/api/auth/change-email', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ newEmail, password: String(form.get('password')) }),
+    })
+    const after = await current()
+    setBusy(false)
+    if (res.status === 429) {
+      setMessage({ ok: false, text: 'Trop de tentatives : réessayez dans une minute.' })
+      return
+    }
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { code?: string; message?: string }
+      const same = body.message === 'Email is the same'
+      setMessage({
+        ok: false,
+        text: same
+          ? 'C’est déjà votre adresse.'
+          : ((body.code && EMAIL_ERRORS[body.code]) ?? 'Le changement a échoué.'),
+      })
+      return
+    }
+    // Une adresse déjà prise par un autre compte n'est pas attribuée, sans erreur du serveur.
+    if (after !== newEmail) {
+      setMessage({ ok: false, text: 'Cette adresse ne peut pas être utilisée.' })
+      return
+    }
+    setEmail(after)
+    formElement.reset()
+    setMessage({ ok: true, text: 'Adresse changée. L’ancienne adresse en a été avertie.' })
+  }
+
+  return (
+    <section className="panel" aria-label="Adresse électronique">
+      <h2>Adresse électronique</h2>
+      <p>
+        Adresse actuelle : <b>{email ?? '…'}</b>. Elle sert à vous connecter et à recevoir le lien
+        de mot de passe oublié.
+      </p>
+      <form className="email-form" onSubmit={submit}>
+        <input
+          name="newEmail"
+          type="email"
+          placeholder="Nouvelle adresse"
+          aria-label="Nouvelle adresse"
+          required
+          autoComplete="email"
+        />
+        <input
+          name="password"
+          type="password"
+          placeholder="Mot de passe actuel"
+          aria-label="Mot de passe actuel"
+          required
+          autoComplete="current-password"
+        />
+        <button type="submit" disabled={busy}>
+          {busy ? 'Changement…' : 'Changer d’adresse'}
+        </button>
+      </form>
+      {message && (
+        <p className={message.ok ? 'muted' : 'error'} role="status">
+          {message.text}
+        </p>
+      )}
+    </section>
   )
 }
