@@ -6,5 +6,5 @@ import type { Ranking } from '../contracts'
  */
 export interface RankingReader {
   /** Les meilleurs joueurs, à jour au moment de l'appel, et la position atteinte. */
-  top(limit: number): Promise<Ranking>
+  top(limit: number, game?: string): Promise<Ranking>
 }

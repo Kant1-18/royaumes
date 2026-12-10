@@ -18,64 +18,81 @@ async function errorOf(res: Response) {
 }
 
 /**
- * Back-office des administrateurs : la carte du royaume (vote en cours, nouvelle carte) et les
+ * Back-office des administrateurs : les parties (état, clôture) et les
  * comptes des joueurs (mot de passe choisi par l'administrateur, rôle, suppression).
  */
 export function AdminScreen({ userId }: { userId: string }) {
   return (
     <>
       <h1>Administration</h1>
-      <WorldSection />
+      <GamesSection />
       <UsersSection userId={userId} />
     </>
   )
 }
 
-/** Carte du royaume : numéro, vote des joueurs, et tirage d'une nouvelle carte. */
-function WorldSection() {
-  const [world, setWorld] = useState<{ world: number; seed: number } | null>(null)
-  const [vote, setVote] = useState<{ votes: number; players: number; needed: number } | null>(null)
+/** Partie telle que le back-office la présente. */
+interface AdminGame {
+  id: string
+  name: string
+  status: 'open' | 'running' | 'ended'
+  players: number
+  maxPlayers: number
+  endsAt: number
+}
+
+/** Parties : leur état, et leur clôture par un administrateur. */
+function GamesSection() {
+  const [games, setGames] = useState<AdminGame[] | null>(null)
   const [message, setMessage] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
 
   const load = useCallback(async () => {
-    const [w, v] = await Promise.all([fetch('/api/realm/world'), fetch('/api/realm/world/vote')])
-    if (w.ok) setWorld(await w.json())
-    if (v.ok) setVote(await v.json())
+    const res = await fetch('/api/games')
+    if (res.ok) setGames(((await res.json()) as { games: AdminGame[] }).games)
   }, [])
   useEffect(() => {
     load()
   }, [load])
 
-  async function regenerate() {
+  async function end(game: AdminGame) {
     const sure = window.confirm(
-      'Tirer une nouvelle carte ?\n\nToutes les colonies, terres et garnisons seront effacées, le ' +
-        'classement remis à zéro, et chaque joueur rejoindra la nouvelle partie. Action définitive.',
+      `Clore la partie « ${game.name} » ?\n\nElle passera en consultation seule, sans vainqueur.`,
     )
     if (!sure) return
-    setBusy(true)
-    const res = await fetch('/api/realm/world/reset', { method: 'POST' })
-    setBusy(false)
-    setMessage(res.ok ? 'Nouvelle carte tirée.' : await errorOf(res))
+    const res = await fetch(`/api/admin/games/${encodeURIComponent(game.id)}/end`, {
+      method: 'POST',
+    })
+    setMessage(res.ok ? `Partie « ${game.name} » close.` : await errorOf(res))
     load()
   }
 
   return (
-    <section className="panel" aria-label="Carte du royaume">
-      <h2>Carte du royaume</h2>
-      <p>
-        Carte n° <b>{world?.world ?? '…'}</b>
-        {vote && (
-          <>
-            {' '}
-            · vote pour une nouvelle carte : <b>{vote.votes}</b> sur {vote.needed} voix nécessaires
-            ({vote.players} joueurs)
-          </>
-        )}
-      </p>
-      <button type="button" className="danger" disabled={busy} onClick={regenerate}>
-        {busy ? 'Nouvelle carte…' : 'Tirer une nouvelle carte'}
-      </button>
+    <section className="panel" aria-label="Parties">
+      <h2>Parties</h2>
+      {games?.length === 0 && <p className="muted">Aucune partie.</p>}
+      <ul className="admin-users">
+        {games
+          ?.filter((game) => game.id !== 'archive')
+          .map((game) => (
+            <li key={game.id} className="admin-user">
+              <div className="admin-user-head">
+                <span>
+                  <b>{game.name}</b> <span className="badge">{game.status}</span>
+                  <br />
+                  <span className="muted">
+                    {game.players}/{game.maxPlayers} seigneurs · fin prévue le{' '}
+                    {new Date(game.endsAt).toLocaleString('fr-FR')}
+                  </span>
+                </span>
+                {game.status !== 'ended' && (
+                  <button type="button" className="danger" onClick={() => end(game)}>
+                    Clore
+                  </button>
+                )}
+              </div>
+            </li>
+          ))}
+      </ul>
       {message && (
         <p className="muted" role="status">
           {message}

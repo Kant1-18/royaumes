@@ -132,36 +132,3 @@ describe('Colon', () => {
     expect((await villageOf(api)).army).toMatchObject({ settler: 1, soldier: 2 })
   })
 })
-
-describe('Vote pour une nouvelle carte', () => {
-  it('tire la carte quand plus de la moitié des joueurs ont voté', async () => {
-    const api = await createTestApi()
-    for (const [player, name] of [
-      ['alice', 'Valombre'],
-      ['bob', 'Brumeval'],
-      ['carol', 'Cendrelac'],
-    ] as const) {
-      await api.post('/api/realm/village', { name }, player)
-    }
-    const status = async (player = 'alice') =>
-      (await (await api.get('/api/realm/world/vote', player)).json()) as ResetVoteStatus
-    const vote = async (player: string, value: boolean) =>
-      (await (
-        await api.post('/api/realm/world/vote', { vote: value }, player)
-      ).json()) as ResetVoteStatus
-
-    expect(await status()).toMatchObject({ votes: 0, players: 3, needed: 2, mine: false })
-    // Alice ouvre le vote ; Bob le voit, sans y avoir pris part.
-    expect(await vote('alice', true)).toMatchObject({ votes: 1, mine: true, reset: false })
-    expect(await status('bob')).toMatchObject({ votes: 1, mine: false })
-    // Un vote compte une fois, et se retire.
-    expect(await vote('alice', true)).toMatchObject({ votes: 1 })
-    expect(await vote('alice', false)).toMatchObject({ votes: 0, mine: false })
-    await vote('alice', true)
-
-    // Bob fait la majorité : la carte est tirée, et les votes s'effacent.
-    expect(await vote('bob', true)).toMatchObject({ reset: true, votes: 0, mine: false })
-    expect(((await (await api.get('/api/realm/world')).json()) as { world: number }).world).toBe(1)
-    expect(await villageOf(api, 'carol')).toMatchObject({ world: 1, unplaced: true })
-  })
-})

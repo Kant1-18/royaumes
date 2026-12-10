@@ -1,7 +1,7 @@
 import { headers } from 'next/headers'
 import { redirect } from 'next/navigation'
 import type { ReactNode } from 'react'
-import { currentUser } from '@/bootstrap/server'
+import { currentGame, currentUser } from '@/bootstrap/server'
 import { AchievementToasts } from '@/modules/achievements/ui'
 import { PresenceBeacon } from '@/modules/map/ui'
 import { ResourceBar, VillageProvider } from '@/modules/realm/ui'
@@ -16,14 +16,23 @@ export const dynamic = 'force-dynamic'
  * et redirige vers la page de connexion dans le cas contraire.
  */
 export default async function GameLayout({ children }: { children: ReactNode }) {
-  const user = await currentUser(await headers())
+  const incoming = await headers()
+  const user = await currentUser(incoming)
   if (!user) redirect('/login')
+  // La partie ouverte par le joueur (cookie) ; sans partie, retour au salon.
+  const current = await currentGame(incoming)
+  if (!current) redirect('/parties')
   // Sur toutes les pages du jeu : le village du joueur, lu une seule fois, et le bandeau de
   // ses ressources ; le signal de présence, qui place le village sur la carte des autres
   // joueurs, et les notifications de succès.
   return (
     <VillageProvider userId={user.id}>
-      <AppShell userName={user.name} isAdmin={user.isAdmin === true} toolbar={<ResourceBar />}>
+      <AppShell
+        userName={user.name}
+        isAdmin={user.isAdmin === true}
+        game={current}
+        toolbar={<ResourceBar />}
+      >
         {children}
         <PresenceBeacon />
         <AchievementToasts />

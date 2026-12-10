@@ -37,7 +37,7 @@ const sites: Site[] = [
 const reader: TerritoryReader = {
   async map() {
     const tiles: OwnedTile[] = []
-    for (const tileId of await repo.heldTiles()) {
+    for (const tileId of await repo.heldTiles('archive')) {
       const { state } = await repo.load(tileId)
       if (!state.owner) continue
       tiles.push({

@@ -882,3 +882,13 @@ details.fold[open] > summary::after { transform: rotate(-135deg); }
 .decisions .decision p { margin: 6px 0; }
 .decisions .decision[data-locked='true'] { opacity: 0.6; }
 .decisions .decision button { margin-top: 6px; }
+
+/* Parties : la partie ouverte dans l'en-tête, et le salon */
+.game-chip { font-size: 0.85rem; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--panel-border); white-space: nowrap; max-width: 180px; overflow: hidden; text-overflow: ellipsis; display: inline-flex; gap: 6px; align-items: center; }
+.games { list-style: none; padding: 0; margin: 10px 0 0; display: grid; gap: 10px; }
+.game { display: flex; justify-content: space-between; gap: 12px; align-items: center; flex-wrap: wrap; border: 1px solid var(--panel-border); border-radius: var(--radius); padding: 10px 12px; }
+.join-form, .create-form { display: grid; gap: 10px; width: 100%; }
+.lifestyles, .victories { border: 1px solid var(--panel-border); border-radius: var(--radius); padding: 10px; display: grid; gap: 8px; }
+.lifestyle { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; align-items: start; padding: 6px; border-radius: 8px; cursor: pointer; }
+.lifestyle[data-selected='true'] { background: rgba(226, 169, 79, 0.12); }
+.lifestyle .muted { grid-column: 2; }

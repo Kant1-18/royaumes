@@ -1,0 +1,304 @@
+'use client'
+import { hc } from 'hono/client'
+import { useRouter } from 'next/navigation'
+import { type FormEvent, useCallback, useEffect, useState } from 'react'
+import type { GamesApi } from './api'
+import {
+  ARCHIVE_GAME,
+  DEFAULT_VICTORIES,
+  type GameView,
+  LIFESTYLE_TEXTS,
+  LIFESTYLES,
+  type Lifestyle,
+  VICTORIES,
+  VICTORY_TEXTS,
+  type Victory,
+} from './contracts'
+
+/** Client HTTP typé du module Parties. */
+const client = hc<GamesApi>('/api/games')
+
+/** Messages des refus du salon. */
+const ERRORS: Record<string, string> = {
+  NOT_FOUND: 'Cette partie n’existe plus.',
+  CLOSED: 'Cette partie n’accepte plus de nouveaux seigneurs.',
+  FULL: 'Cette partie est complète.',
+  ALREADY_JOINED: 'Vous jouez déjà dans cette partie.',
+  ENDED: 'Cette partie est terminée.',
+  INVALID_INPUT: 'Saisie invalide.',
+}
+
+const STATUS_LABELS = { open: 'Ouverte', running: 'En cours', ended: 'Terminée' } as const
+
+/** Durée restante, en jours et heures. */
+function remaining(ms: number) {
+  if (ms <= 0) return 'terminée'
+  const hours = Math.floor(ms / 3_600_000)
+  return hours >= 24 ? `${Math.floor(hours / 24)} j ${hours % 24} h` : `${hours} h`
+}
+
+/** Choix du mode de vie : une carte par mode, avec ses bonus. */
+function LifestylePicker({
+  value,
+  onChange,
+}: {
+  value: Lifestyle
+  onChange: (lifestyle: Lifestyle) => void
+}) {
+  return (
+    <fieldset className="lifestyles">
+      <legend>Mode de vie</legend>
+      {LIFESTYLES.map((lifestyle) => (
+        <label key={lifestyle} className="lifestyle" data-selected={value === lifestyle}>
+          <input
+            type="radio"
+            name="lifestyle"
+            value={lifestyle}
+            checked={value === lifestyle}
+            onChange={() => onChange(lifestyle)}
+          />
+          <b>{LIFESTYLE_TEXTS[lifestyle].name}</b>
+          <span className="muted">{LIFESTYLE_TEXTS[lifestyle].bonus}</span>
+        </label>
+      ))}
+    </fieldset>
+  )
+}
+
+/**
+ * Salon : les parties du joueur, celles qu'il peut rejoindre, la création d'une partie, et
+ * les parties terminées (dont l'ancienne partie, archivée).
+ */
+export function LobbyScreen() {
+  const router = useRouter()
+  const [games, setGames] = useState<GameView[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [joining, setJoining] = useState<string | null>(null)
+  const [villageName, setVillageName] = useState('')
+  const [lifestyle, setLifestyle] = useState<Lifestyle>('stewardship')
+  const [creating, setCreating] = useState(false)
+  const [victories, setVictories] = useState<Victory[]>(DEFAULT_VICTORIES)
+  const [busy, setBusy] = useState(false)
+  const now = Date.now()
+
+  const load = useCallback(async () => {
+    const res = await client.index.$get()
+    if (res.ok) setGames(((await res.json()) as { games: GameView[] }).games)
+  }, [])
+  useEffect(() => {
+    load()
+  }, [load])
+
+  /** Ouvre une partie où le joueur a un siège. */
+  async function enter(id: string) {
+    const res = await client[':id'].enter.$post({ param: { id } })
+    if (res.ok) router.push(id === ARCHIVE_GAME ? '/war' : '/village')
+  }
+
+  async function answer(res: Response) {
+    setBusy(false)
+    if (res.ok) {
+      router.push('/village')
+      return
+    }
+    const body = (await res.json().catch(() => ({}))) as { error?: { code?: string } }
+    setError(ERRORS[body.error?.code ?? ''] ?? 'La demande a échoué.')
+  }
+
+  async function join(event: FormEvent<HTMLFormElement>, id: string) {
+    event.preventDefault()
+    setBusy(true)
+    setError(null)
+    answer(await client[':id'].join.$post({ param: { id }, json: { villageName, lifestyle } }))
+  }
+
+  async function create(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget)
+    setBusy(true)
+    setError(null)
+    answer(
+      await client.index.$post({
+        json: {
+          name: String(form.get('name')),
+          maxPlayers: Number(form.get('maxPlayers')),
+          durationDays: Number(form.get('durationDays')),
+          victories,
+          villageName,
+          lifestyle,
+        },
+      }),
+    )
+  }
+
+  const mine = games?.filter((g) => g.mine && g.status !== 'ended') ?? []
+  const open = games?.filter((g) => !g.mine && g.status === 'open') ?? []
+  const ended = games?.filter((g) => g.status === 'ended') ?? []
+
+  /** Nom du village et mode de vie, communs à l'adhésion et à la création. */
+  const seatFields = (
+    <>
+      <input
+        aria-label="Nom de votre village"
+        placeholder="Nom de votre village"
+        value={villageName}
+        minLength={2}
+        maxLength={30}
+        required
+        onChange={(e) => setVillageName(e.target.value)}
+      />
+      <LifestylePicker value={lifestyle} onChange={setLifestyle} />
+    </>
+  )
+
+  return (
+    <>
+      <h1>Parties</h1>
+      {error && (
+        <p className="error" role="status">
+          {error}
+        </p>
+      )}
+
+      <section className="panel" aria-label="Mes parties">
+        <h2>Mes parties</h2>
+        {games && mine.length === 0 && (
+          <p className="muted">Vous ne jouez dans aucune partie : rejoignez-en une, ou créez-la.</p>
+        )}
+        <ul className="games">
+          {mine.map((game) => (
+            <li key={game.id} className="game">
+              <span>
+                <b>{game.name}</b> <span className="badge">{STATUS_LABELS[game.status]}</span>
+                <br />
+                <span className="muted">
+                  {game.players}/{game.maxPlayers} seigneurs · fin dans{' '}
+                  {remaining(game.endsAt - now)}
+                </span>
+              </span>
+              <button type="button" onClick={() => enter(game.id)}>
+                Jouer
+              </button>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <section className="panel" aria-label="Parties ouvertes">
+        <h2>Parties ouvertes</h2>
+        {games && open.length === 0 && (
+          <p className="muted">Aucune partie n’attend de seigneur pour le moment.</p>
+        )}
+        <ul className="games">
+          {open.map((game) => (
+            <li key={game.id} className="game">
+              <span>
+                <b>{game.name}</b>
+                <br />
+                <span className="muted">
+                  {game.players}/{game.maxPlayers} seigneurs · fin dans{' '}
+                  {remaining(game.endsAt - now)} · victoires :{' '}
+                  {game.victories.map((v) => VICTORY_TEXTS[v].name).join(', ')}
+                </span>
+              </span>
+              {joining === game.id ? (
+                <form className="join-form" onSubmit={(e) => join(e, game.id)}>
+                  {seatFields}
+                  <button type="submit" disabled={busy || villageName.trim().length < 2}>
+                    Entrer dans la partie
+                  </button>
+                </form>
+              ) : (
+                <button type="button" onClick={() => setJoining(game.id)}>
+                  Rejoindre
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <section className="panel" aria-label="Créer une partie">
+        <h2>Créer une partie</h2>
+        {!creating ? (
+          <button type="button" onClick={() => setCreating(true)}>
+            Nouvelle partie
+          </button>
+        ) : (
+          <form className="create-form" onSubmit={create}>
+            <input
+              name="name"
+              placeholder="Nom de la partie"
+              minLength={2}
+              maxLength={40}
+              required
+            />
+            <label>
+              Seigneurs au plus{' '}
+              <input name="maxPlayers" type="number" min={2} max={16} defaultValue={8} />
+            </label>
+            <label>
+              Durée (jours){' '}
+              <input name="durationDays" type="number" min={1} max={60} defaultValue={14} />
+            </label>
+            <fieldset className="victories">
+              <legend>Victoires possibles</legend>
+              {VICTORIES.map((victory) => (
+                <label key={victory} title={VICTORY_TEXTS[victory].rule}>
+                  <input
+                    type="checkbox"
+                    checked={victories.includes(victory)}
+                    onChange={(e) =>
+                      setVictories(
+                        e.target.checked
+                          ? [...victories, victory]
+                          : victories.filter((v) => v !== victory),
+                      )
+                    }
+                  />{' '}
+                  <b>{VICTORY_TEXTS[victory].name}</b>{' '}
+                  <span className="muted">{VICTORY_TEXTS[victory].rule}</span>
+                </label>
+              ))}
+            </fieldset>
+            {seatFields}
+            <button
+              type="submit"
+              disabled={busy || victories.length === 0 || villageName.trim().length < 2}
+            >
+              Créer et entrer
+            </button>
+          </form>
+        )}
+      </section>
+
+      {ended.length > 0 && (
+        <section className="panel" aria-label="Parties terminées">
+          <h2>Parties terminées</h2>
+          <ul className="games">
+            {ended.map((game) => (
+              <li key={game.id} className="game">
+                <span>
+                  <b>{game.name}</b>
+                  <br />
+                  <span className="muted">
+                    {game.id === ARCHIVE_GAME
+                      ? 'L’ancien royaume, avant les parties : consultation seulement.'
+                      : game.outcome
+                        ? `Victoire : ${game.outcome.victory === 'time' ? 'fin du temps' : VICTORY_TEXTS[game.outcome.victory].name} — ${game.outcome.winners.join(', ')}`
+                        : 'Terminée'}
+                  </span>
+                </span>
+                {game.mine && (
+                  <button type="button" className="ghost" onClick={() => enter(game.id)}>
+                    Consulter
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </>
+  )
+}

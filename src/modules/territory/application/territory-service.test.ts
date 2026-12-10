@@ -32,22 +32,22 @@ describe('Service du Territoire - nouvelle carte', () => {
   it('libère les cases tenues et ignore les expéditions parties sur l’ancienne carte', async () => {
     await service().arrive(arrival('e1', '5-5'))
     await service().arrive(arrival('e2', '6-5'))
-    expect((await repo.heldTiles()).sort()).toEqual(['5-5', '6-5'])
+    expect((await repo.heldTiles('archive')).sort()).toEqual(['5-5', '6-5'])
 
     await service().reset({ world: 1, seed: 42 })
-    expect(await repo.world()).toMatchObject({ world: 1, seed: 42 })
-    expect(await repo.heldTiles()).toEqual([])
+    expect(await repo.world('archive')).toMatchObject({ world: 1, seed: 42 })
+    expect(await repo.heldTiles('archive')).toEqual([])
     expect((await repo.load('5-5')).state).toMatchObject({ owner: null, garrison: {} })
 
     // Une expédition de l'ancienne carte s'efface ; une de la nouvelle s'établit.
     await service().arrive(arrival('e3', '7-5', 0))
-    expect(await repo.heldTiles()).toEqual([])
+    expect(await repo.heldTiles('archive')).toEqual([])
     await service().arrive(arrival('e4', '7-5', 1))
-    expect(await repo.heldTiles()).toEqual(['7-5'])
+    expect(await repo.heldTiles('archive')).toEqual(['7-5'])
 
     // Une carte déjà adoptée ne libère rien de plus.
     await service().reset({ world: 1, seed: 42 })
-    expect(await repo.heldTiles()).toEqual(['7-5'])
+    expect(await repo.heldTiles('archive')).toEqual(['7-5'])
   })
 
   it("fait attendre une expédition d'une carte pas encore adoptée", async () => {
@@ -79,9 +79,9 @@ describe('Service du Territoire - marche', () => {
     await marching().startMarch(march(['6-5', '7-5', '8-5']))
     await marching().step({ expeditionId: 'm1', index: 0 })
     await marching().step({ expeditionId: 'm1', index: 1 })
-    expect(await repo.heldTiles()).toEqual([])
+    expect(await repo.heldTiles('archive')).toEqual([])
     await marching().step({ expeditionId: 'm1', index: 2 })
-    expect(await repo.heldTiles()).toEqual(['8-5'])
+    expect(await repo.heldTiles('archive')).toEqual(['8-5'])
     expect((await marches().load('m1')).state.status).toBe('ended')
   })
 

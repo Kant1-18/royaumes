@@ -1805,24 +1805,7 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
   const [missing, setMissing] = useState<string[]>([])
   // Départ d'un colon en préparation, vers la case choisie : la marche n'a pas de portée.
   const [settling, setSettling] = useState(false)
-  // Vote pour une nouvelle carte, relu régulièrement : les autres joueurs y prennent part.
-  const [vote, setVote] = useState<ResetVoteStatus | null>(null)
   const [joining, setJoining] = useState(false)
-  const founded = !!view
-  useEffect(() => {
-    if (!founded) return
-    let live = true
-    const read = async () => {
-      const res = await client.world.vote.$get()
-      if (live && res.ok) setVote((await res.json()) as ResetVoteStatus)
-    }
-    read()
-    const timer = setInterval(read, 15_000)
-    return () => {
-      live = false
-      clearInterval(timer)
-    }
-  }, [founded])
   const { map, refresh: refreshMap } = useWorldMap()
   const { territory, refresh: refreshTerritory } = useTerritory()
 
@@ -1838,7 +1821,6 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
   // que donne l'identifiant du joueur.
   // Graine de la carte, dont découle le terrain de chaque case.
   const seed = view?.seed ?? 0
-  const [resetting, setResetting] = useState(false)
   const homeX = view?.home?.x
   const homeY = view?.home?.y
   const homeAt = useMemo<Hex>(
@@ -2071,10 +2053,7 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
   /** Relit tout ce que change une nouvelle carte, le temps que la projection la rattrape. */
   async function reloadWorld() {
     setSelected(null)
-    const votes = client.world.vote.$get().then(async (res) => {
-      if (res.ok) setVote((await res.json()) as ResetVoteStatus)
-    })
-    await Promise.all([refresh(), refreshMap(), refreshTerritory(), votes])
+    await Promise.all([refresh(), refreshMap(), refreshTerritory()])
     for (const delay of [1_500, 4_000, 7_000]) setTimeout(refreshMap, delay)
   }
 
@@ -2085,30 +2064,6 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
     const body = (await res.json()) as { view: VillageView } | { error: ApiError }
     setJoining(false)
     if (answer(body)) await reloadWorld()
-  }
-
-  /**
-   * Vote pour une nouvelle carte, ou retrait du vote. Le premier vote ouvre le scrutin ; quand
-   * plus de la moitié des joueurs ont voté, la carte est tirée.
-   */
-  async function castVote(value: boolean) {
-    if (value) {
-      const sure = window.confirm(
-        `${vote && vote.votes > 0 ? 'Voter pour' : 'Proposer'} une nouvelle carte ?\n\n` +
-          'Si plus de la moitié des joueurs votent, toutes les colonies, terres et garnisons ' +
-          'seront effacées, le terrain sera régénéré, et chacun rejoindra la nouvelle partie. ' +
-          'Bâtiments, ressources et armées sont conservés.',
-      )
-      if (!sure) return
-    }
-    const res = await client.world.vote.$post({ json: { vote: value } })
-    if (!res.ok) {
-      setError('Votre vote n’a pas pu être enregistré.')
-      return
-    }
-    const status = (await res.json()) as ResetVoteStatus
-    setVote(status)
-    if (status.reset) await reloadWorld()
   }
 
   /** Envoie un colon fonder une colonie sur la case, avec l'escorte choisie. */
@@ -2130,28 +2085,6 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
     }
   }
 
-  /**
-   * Nouvelle carte, après confirmation : colonies, terres et garnisons disparaissent, le
-   * terrain change, et chaque village est replacé.
-   */
-  async function regenerate() {
-    const sure = window.confirm(
-      'Tirer une nouvelle carte ?\n\nToutes les colonies, terres et garnisons seront effacées, ' +
-        'le terrain sera régénéré, et chaque joueur rejoindra la nouvelle partie. Cette action est définitive.',
-    )
-    if (!sure) return
-    setResetting(true)
-    setError(null)
-    const res = await client.world.reset.$post()
-    setResetting(false)
-    if (!res.ok) {
-      setError('La nouvelle carte n’a pas pu être tirée.')
-      return
-    }
-    // La carte des villages est une projection : elle est relue le temps qu'elle rattrape.
-    await reloadWorld()
-  }
-
   const title = (
     <div className="screen-head war-head">
       <div>
@@ -2161,34 +2094,6 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
         </h1>
       </div>
       <span className="row">
-        {view && vote && (
-          <span className="reset-vote">
-            {vote.votes > 0 && (
-              <span className="badge" data-tone="warn" title="Plus de la moitié des joueurs">
-                <Icon name="map" /> Nouvelle carte : {vote.votes}/{vote.needed} vote
-                {vote.needed > 1 ? 's' : ''}
-              </span>
-            )}
-            <button type="button" className="ghost" onClick={() => castVote(!vote.mine)}>
-              {vote.mine
-                ? 'Retirer mon vote'
-                : vote.votes > 0
-                  ? 'Voter pour une nouvelle carte'
-                  : 'Proposer une nouvelle carte'}
-            </button>
-          </span>
-        )}
-        {isAdmin && (
-          <button
-            type="button"
-            className="danger"
-            disabled={resetting}
-            onClick={regenerate}
-            title="Réservé aux administrateurs"
-          >
-            <Icon name="map" /> {resetting ? 'Nouvelle carte…' : 'Nouvelle carte'}
-          </button>
-        )}
         <span className="badge">
           <Icon name="flag" /> {mine.length} case{mine.length > 1 ? 's' : ''} tenue
           {mine.length > 1 ? 's' : ''}

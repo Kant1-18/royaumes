@@ -466,3 +466,10 @@ export const LEVY_FOOD_PER_SOLDIER = 20
 export const FEAST_COST: Partial<Stock> = { food: 3000, gold: 800 }
 export const FEAST_BONUS = 0.25
 export const FEAST_MS = 2 * 3_600_000
+
+// ---------------------------------------------------------------------------
+// Modes de vie, à la manière de CK3 : choisis à l'entrée dans une partie
+// ---------------------------------------------------------------------------
+
+export const LIFESTYLES = ['martial', 'stewardship', 'diplomacy', 'intrigue', 'learning'] as const
+export type Lifestyle = (typeof LIFESTYLES)[number]

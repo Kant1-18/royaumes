@@ -1,10 +1,15 @@
 import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { createMiddleware } from 'hono/factory'
 import { createAchievementsModule } from '@/modules/achievements'
 import { createForgeModule } from '@/modules/forge'
+import { createGamesModule } from '@/modules/games'
+import { ARCHIVE_GAME, GAME_COOKIE } from '@/modules/games/contracts'
 import { createMapModule } from '@/modules/map'
 import { createMarketModule } from '@/modules/market'
 import { createRankingModule } from '@/modules/ranking'
 import { createRealmModule, createRemoteRealmModule } from '@/modules/realm'
+import { CONTINENT_SEED_BASE } from '@/modules/realm/contracts'
 import { createSystemModule } from '@/modules/system'
 import { createTerritoryModule } from '@/modules/territory'
 import { createAdminApi } from '@/platform/admin/admin-api'
@@ -17,7 +22,7 @@ import { requireUser } from '@/platform/http/require-user'
 import type { AppEnv } from '@/platform/http/types'
 import { createInboxApi } from '@/platform/outbox/inbox-api'
 import { createDispatcher, type DispatcherOptions } from '@/platform/outbox/outbox'
-import { createPrivacyService } from '@/platform/privacy/privacy'
+import { createPrivacyService, type PrivacyService } from '@/platform/privacy/privacy'
 import { createPrivacyApi } from '@/platform/privacy/privacy-api'
 import { createProjectionRunner } from '@/platform/projection/projection'
 import type { ChannelPolicy } from '@/platform/realtime/channel-policy'
@@ -51,6 +56,11 @@ export interface ApiDeps {
    * déclenchent la distribution en arrière-plan, sans la faire attendre aux joueurs.
    */
   backgroundDispatch?: boolean
+  /**
+   * Sans partie ouverte, joue dans l'ancienne partie, sans la protéger en écriture : pour les
+   * tests du jeu, écrits avant l'arrivée des parties.
+   */
+  archiveWithoutGame?: boolean
 }
 
 /**
@@ -69,6 +79,7 @@ export function createApi({
   outbox,
   realmService,
   backgroundDispatch = false,
+  archiveWithoutGame = false,
 }: ApiDeps) {
   // 0. Briques de la plateforme partagées par plusieurs modules.
   const projections = createProjectionRunner(db)
@@ -85,8 +96,19 @@ export function createApi({
   const remoteRealm = realmService
     ? createRemoteRealmModule({ ...realmService, store, projections })
     : null
+  // Parties : le salon, les sièges, et la carte de chaque partie. Le Village et le Territoire
+  // lui demandent la graine de la carte ; il demande au Village de fonder le village d'un siège.
+  const seedOf = (game: string) => games.service.seedOf(game)
   const realm =
-    remoteRealm ?? createRealmModule({ store, clock, dispatch: () => dispatcher.dispatch(), kick })
+    remoteRealm ??
+    createRealmModule({ store, clock, dispatch: () => dispatcher.dispatch(), kick, seedOf })
+  const games = createGamesModule({
+    db,
+    clock,
+    newSeed: () => CONTINENT_SEED_BASE + 1 + Math.floor(Math.random() * 1_000_000),
+    foundVillage: 'foundVillage' in realm ? realm.foundVillage : undefined,
+    hasArchiveVillage: 'hasVillage' in realm ? realm.hasVillage : undefined,
+  })
   const ranking = createRankingModule({ db, projections })
   // Le Marché déclenche la distribution après ses commandes et ses consultations.
   const market = createMarketModule({
@@ -111,6 +133,7 @@ export function createApi({
     sites: worldMap.sites,
     dispatch: marchDispatch,
     clock,
+    seedOf,
   })
 
   // La Forge déclenche elle aussi la distribution après ses commandes et ses consultations.
@@ -124,7 +147,7 @@ export function createApi({
 
   // Droits des joueurs : chaque module fournit ses données personnelles. L'identité vient
   // en dernier : tant qu'elle n'est pas effacée, le joueur peut relancer un effacement interrompu.
-  const privacy = createPrivacyService(
+  const accountPrivacy = createPrivacyService(
     db,
     [
       realm.personalData,
@@ -134,10 +157,32 @@ export function createApi({
       worldMap.personalData,
       territory.personalData,
       achievements.personalData,
+      games.personalData,
       createIdentityPersonalData(db),
     ],
     clock,
   )
+
+  // Droits d'un compte : ses données dans chacune de ses parties, sous son siège, puis celles
+  // de son compte (l'identité en dernier).
+  const privacy: PrivacyService = {
+    async exportData(userId) {
+      const seats = await games.service.seatsOf(userId)
+      const parties: Record<string, unknown> = {}
+      for (const seat of seats) {
+        parties[seat.gameId] = (await accountPrivacy.exportData(seat.seatId)).sections
+      }
+      return { ...(await accountPrivacy.exportData(userId)), parties }
+    },
+    async erase(userId) {
+      let eventsRewritten = 0
+      for (const seat of await games.service.seatsOf(userId)) {
+        eventsRewritten += (await accountPrivacy.erase(seat.seatId)).eventsRewritten
+      }
+      eventsRewritten += (await accountPrivacy.erase(userId)).eventsRewritten
+      return { eventsRewritten }
+    },
+  }
 
   // Gestionnaires de messages, déclarés par les modules et confiés au distributeur.
   dispatcher.register(realm.handlers)
@@ -220,23 +265,50 @@ export function createApi({
     )
   }
 
+  // Siège du joueur dans la partie qu'il a ouverte (cookie) : les modules du jeu le reçoivent
+  // comme identifiant de joueur. Une partie terminée, ou l'archive, se consulte sans s'y jouer.
+  const requireSeat = createMiddleware<AppEnv>(async (c, next) => {
+    const account = c.var.userId
+    const gameId = getCookie(c, GAME_COOKIE) ?? (archiveWithoutGame ? ARCHIVE_GAME : undefined)
+    const seat =
+      gameId === ARCHIVE_GAME && archiveWithoutGame
+        ? { gameId, seatId: account }
+        : gameId
+          ? await games.service.seat(account, gameId)
+          : null
+    if (!seat) {
+      return c.json({ error: { code: 'NO_GAME', message: 'Aucune partie ouverte' } }, 409)
+    }
+    const writes = c.req.method !== 'GET' && c.req.method !== 'HEAD'
+    const playable = archiveWithoutGame && seat.gameId === ARCHIVE_GAME
+    if (writes && !playable && (await games.service.isOver(seat.gameId))) {
+      return c.json({ error: { code: 'GAME_ENDED', message: 'Partie terminée' } }, 409)
+    }
+    c.set('accountId', account)
+    c.set('gameId', seat.gameId)
+    c.set('userId', seat.seatId)
+    await next()
+  })
+
   // 6. Routes réservées aux joueurs connectés : toute requête anonyme est refusée (401).
   //    Chaque nouveau module dont les routes sont réservées aux joueurs est ajouté ici.
-  app.use('/realm/*', requireUser(auth))
-  app.use('/ranking/*', requireUser(auth))
-  app.use('/market/*', requireUser(auth))
-  app.use('/forge', requireUser(auth))
-  app.use('/forge/*', requireUser(auth))
-  app.use('/map', requireUser(auth))
-  app.use('/map/*', requireUser(auth))
-  app.use('/territory', requireUser(auth))
-  app.use('/territory/*', requireUser(auth))
-  app.use('/achievements', requireUser(auth))
-  app.use('/achievements/*', requireUser(auth))
+  app.use('/realm/*', requireUser(auth), requireSeat)
+  app.use('/ranking/*', requireUser(auth), requireSeat)
+  app.use('/market/*', requireUser(auth), requireSeat)
+  app.use('/forge', requireUser(auth), requireSeat)
+  app.use('/forge/*', requireUser(auth), requireSeat)
+  app.use('/map', requireUser(auth), requireSeat)
+  app.use('/map/*', requireUser(auth), requireSeat)
+  app.use('/territory', requireUser(auth), requireSeat)
+  app.use('/territory/*', requireUser(auth), requireSeat)
+  app.use('/achievements', requireUser(auth), requireSeat)
+  app.use('/achievements/*', requireUser(auth), requireSeat)
   app.use('/account', requireUser(auth))
   app.use('/account/*', requireUser(auth))
-  app.use('/stream/*', requireUser(auth))
+  app.use('/stream/*', requireUser(auth), requireSeat)
   app.use('/admin/*', requireUser(auth))
+  app.use('/games', requireUser(auth))
+  app.use('/games/*', requireUser(auth))
 
   // 7. Montage des sous-applications : chaque module reçoit son propre préfixe.
   //    Les appels sont chaînés afin que TypeScript conserve le type de chaque route.
@@ -250,7 +322,15 @@ export function createApi({
     .route('/achievements', achievements.api)
     .route('/territory', territory.api)
     .route('/account', createPrivacyApi(privacy))
-    .route('/admin', createAdminApi(auth.admin, privacy))
+    .route(
+      '/admin',
+      createAdminApi(auth.admin, privacy, async (gameId) => {
+        if (!(await games.service.record(gameId))) return false
+        await games.service.end(gameId, { victory: 'time', winners: [] })
+        return true
+      }),
+    )
+    .route('/games', games.api)
     .route('/stream', createRealtimeApi({ store, policies, ...realtime }))
 }
 

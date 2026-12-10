@@ -1,4 +1,5 @@
 import { sql } from 'drizzle-orm'
+import { gameOf, qualify } from '@/modules/games/contracts'
 import { VILLAGE_CHANNEL_PREFIX } from '@/modules/realm/contracts'
 import type { Projection } from '@/platform/projection/projection'
 import { colonies, villages } from './schema'
@@ -60,6 +61,8 @@ export const mapProjection: Projection = {
 
   async apply(event, tx) {
     const playerId = event.stream.slice(VILLAGE_CHANNEL_PREFIX.length)
+    // Les colonies sont rangées sous la case qualifiée par la partie du joueur.
+    const key = (tileId: string) => qualify(gameOf(playerId), tileId)
     switch (event.type) {
       case 'VillageFounded': {
         // Les niveaux de départ (scierie et carrière au niveau 1) comptent pour deux.
@@ -119,7 +122,10 @@ export const mapProjection: Projection = {
       }
       case 'ColonyFounded': {
         const { tileId, name } = event.data as unknown as ColonyFoundedData
-        await tx.insert(colonies).values({ tileId, playerId, name }).onConflictDoNothing()
+        await tx
+          .insert(colonies)
+          .values({ tileId: key(tileId), playerId, name })
+          .onConflictDoNothing()
         return
       }
       case 'SiteUnified': {
@@ -133,7 +139,7 @@ export const mapProjection: Projection = {
           await tx
             .update(colonies)
             .set({ borough: true })
-            .where(sql`${colonies.tileId} = ${site} and ${colonies.playerId} = ${playerId}`)
+            .where(sql`${colonies.tileId} = ${key(site)} and ${colonies.playerId} = ${playerId}`)
         }
         return
       }
@@ -142,7 +148,7 @@ export const mapProjection: Projection = {
         const { site } = event.data as unknown as ColonyLostData
         await tx
           .delete(colonies)
-          .where(sql`${colonies.tileId} = ${site} and ${colonies.playerId} = ${playerId}`)
+          .where(sql`${colonies.tileId} = ${key(site)} and ${colonies.playerId} = ${playerId}`)
         await tx
           .update(villages)
           .set({ rank: sql`greatest(${villages.rank} - 1, 0)` })
@@ -154,7 +160,7 @@ export const mapProjection: Projection = {
         const row = { playerId, name, borough: true }
         await tx
           .insert(colonies)
-          .values({ tileId, ...row })
+          .values({ tileId: key(tileId), ...row })
           .onConflictDoUpdate({ target: colonies.tileId, set: row })
         return
       }

@@ -32,12 +32,14 @@ export interface TerritoryModuleDeps {
   /** Distribution de la boîte d'envoi, déclenchée par les lectures et les rappels. */
   dispatch?: () => Promise<unknown>
   clock?: () => number
+  /** Graine de la carte d'une partie, fournie par le module Parties. */
+  seedOf?: (game: string) => Promise<number | null>
 }
 
 /** Fabrique du module : assemble les adaptateurs, le service, l'API et les gestionnaires. */
 export function createTerritoryModule(deps: TerritoryModuleDeps) {
   const { store, db, projections, villageOwner, dispatch, clock, sites } = deps
-  const repo = createEventStoreTileRepository(store)
+  const repo = createEventStoreTileRepository(store, deps.seedOf)
   const reader = createDrizzleTerritoryReader(db, projections)
   const marches = createEventStoreMarchRepository(store)
   const nobility = createEventStoreNobilityRepository(store)

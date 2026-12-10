@@ -1,4 +1,5 @@
-import { and, desc, eq, gt, or } from 'drizzle-orm'
+import { and, desc, eq, gt, like, notLike, or } from 'drizzle-orm'
+import { ARCHIVE_GAME, gameOf, qualify } from '@/modules/games/contracts'
 import type { Db } from '@/platform/db/client'
 import type { ProjectionRunner } from '@/platform/projection/projection'
 import type { OffersReader } from '../application/offers-reader'
@@ -24,9 +25,15 @@ export function createDrizzleOffersReader(db: Db, projections: ProjectionRunner)
         .select()
         .from(offers)
         .where(
-          or(
-            eq(offers.sellerId, viewerId),
-            and(eq(offers.status, 'open'), gt(offers.expiresAt, now)),
+          and(
+            // Le marché de la partie du joueur : ses vendeurs y ont leur siège.
+            gameOf(viewerId) === ARCHIVE_GAME
+              ? notLike(offers.sellerId, '%~%')
+              : like(offers.sellerId, `${qualify(gameOf(viewerId), '')}%`),
+            or(
+              eq(offers.sellerId, viewerId),
+              and(eq(offers.status, 'open'), gt(offers.expiresAt, now)),
+            ),
           ),
         )
         .orderBy(desc(offers.publishedAt))

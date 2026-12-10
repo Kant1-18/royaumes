@@ -1,3 +1,4 @@
+import { ARCHIVE_GAME, gameOf, qualify } from '@/modules/games/contracts'
 import {
   type Army,
   COLONY_RANGE,
@@ -394,18 +395,39 @@ export function createTerritoryService(
   },
 ) {
   /**
+   * Portée d'une partie : les cases, la carte, les villages et la carte du territoire de cette
+   * partie seulement. Chaque point d'entrée ouvre la portée de la partie de son joueur.
+   */
+  function scope(game: string) {
+    return {
+      game,
+      load: (tileId: string) => repo.load(qualify(game, tileId)),
+      save: (tileId: string, version: number, events: TileEvent[], messages: NewMessage[]) =>
+        repo.save(qualify(game, tileId), version, events, messages),
+      world: () => repo.world(game),
+      heldTiles: () => repo.heldTiles(game),
+      villageOwner: (tileId: string) => villageOwner(game, tileId),
+      sites: async () => (sites ? sites(game) : []),
+      map: () => reader.map(game),
+    }
+  }
+  /** Portée de la partie d'un joueur, désigné par son siège. */
+  const scopeOf = (seat: string) => scope(gameOf(seat))
+
+  /**
    * Vrai si un colon peut s'installer sur la case : ni village ni colonie dessus, et aucun lieu
    * ni aucune terre d'un autre joueur à moins de SETTLE_CLEARANCE cases.
    */
   async function settleable(playerId: string, tileId: string) {
+    const g = scopeOf(playerId)
     const center = hexOf(tileId)
-    if (!center || (await villageOwner(tileId)) !== null) return false
+    if (!center || (await g.villageOwner(tileId)) !== null) return false
     const near = [center, ...hexesWithin(center, SETTLE_CLEARANCE)]
     const ids = new Set(near.map(tileIdOf))
-    const places = sites ? await sites() : []
+    const places = sites ? await g.sites() : []
     if (places.some((place) => place.playerId !== playerId && ids.has(place.tileId))) return false
     for (const id of ids) {
-      const owner = (await repo.load(id)).state.owner
+      const owner = (await g.load(id)).state.owner
       if (owner && owner.id !== playerId) return false
     }
     return true
@@ -413,20 +435,21 @@ export function createTerritoryService(
 
   /** Arrivée d'une expédition, remise par la boîte d'envoi à l'échéance de son trajet. */
   function arrive(request: ExpeditionArrival, passing = false) {
+    const g = scopeOf(request.playerId)
     return withOptimisticRetry(async () => {
       // Une expédition partie sur une carte précédente s'efface : ses troupes sont déjà rentrées
       // au village lors du changement de carte. Une expédition d'une carte que le Territoire
       // n'a pas encore adoptée attend : le message sera retenté.
-      const map = await repo.world()
+      const map = await g.world()
       if ((request.world ?? 0) < map.world) return
       if ((request.world ?? 0) > map.world) {
         throw new Error(`Carte ${request.world} pas encore adoptée`)
       }
-      const blocked = (await villageOwner(request.tileId)) !== null
+      const blocked = (await g.villageOwner(request.tileId)) !== null
       // Sur l'eau, la bataille est navale.
       const hex = hexOf(request.tileId)
       const naval = hex !== null && terrainOf(hex, map.seed) === 'water'
-      const { state, version } = await repo.load(request.tileId)
+      const { state, version } = await g.load(request.tileId)
       const decision = decide(
         state,
         { type: 'Arrive', ...request, blocked, passing, naval },
@@ -435,7 +458,7 @@ export function createTerritoryService(
       )
       if (!decision.ok) throw new Error(`Arrivée ${request.expeditionId} impossible`)
       const messages = decision.events.flatMap((event) => messagesOf(map, request.tileId, event))
-      await repo.save(request.tileId, version, decision.events, messages)
+      await g.save(request.tileId, version, decision.events, messages)
     })
   }
 
@@ -449,8 +472,9 @@ export function createTerritoryService(
    * est programmé. Une marche déjà commencée ne repart pas.
    */
   function startMarch(request: ExpeditionMarch) {
+    const g = scopeOf(request.playerId)
     return withOptimisticRetry(async () => {
-      const map = await repo.world()
+      const map = await g.world()
       if ((request.world ?? 0) < map.world) return
       if ((request.world ?? 0) > map.world) {
         throw new Error(`Carte ${request.world} pas encore adoptée`)
@@ -483,6 +507,7 @@ export function createTerritoryService(
         const { state, version } = await store.load(expeditionId)
         const { march } = state
         if (!march) return null
+        const g = scopeOf(march.playerId)
         const arrival = (tileId: string) => ({
           arrival: {
             expeditionId,
@@ -502,14 +527,14 @@ export function createTerritoryService(
         if (state.status !== 'marching' || index !== state.index + 1) return null
         const at = clock()
         // Une marche d'une carte précédente s'efface : ses troupes sont déjà rentrées.
-        if (march.world < (await repo.world()).world) {
+        if (march.world < (await g.world()).world) {
           await store.save(expeditionId, version, [{ type: 'MarchEnded', data: { index, at } }], [])
           return null
         }
         const tileId = march.path[index] as string
-        const owner = await villageOwner(tileId)
+        const owner = await g.villageOwner(tileId)
         // Une case unifiée se traverse librement : elle n'a pas de garnison à combattre.
-        const tile = (await repo.load(tileId)).state
+        const tile = (await g.load(tileId)).state
         const holder = tile.unified ? null : (tile.owner?.id ?? null)
         const outcome = stepOutcome(march, index, holder, owner)
         // Un colon ne combat pas : une route barrée, ou un voisin trop proche à l'arrivée, le
@@ -687,10 +712,11 @@ export function createTerritoryService(
 
   /** Rappel d'une garnison, sans distribuer la boîte d'envoi. */
   async function recallTile(playerId: string, tileId: string): Promise<TileResult> {
+    const g = scopeOf(playerId)
     if (!hexOf(tileId)) return { ok: false, error: { code: 'NOT_FOUND' } }
     return withOptimisticRetry(async (): Promise<TileResult> => {
-      const map = await repo.world()
-      const { state, version } = await repo.load(tileId)
+      const map = await g.world()
+      const { state, version } = await g.load(tileId)
       const decision = decide(
         state,
         { type: 'Recall', playerId, returnId: crypto.randomUUID() },
@@ -699,14 +725,15 @@ export function createTerritoryService(
       )
       if (!decision.ok) return decision
       const messages = decision.events.flatMap((event) => messagesOf(map, tileId, event))
-      await repo.save(tileId, version, decision.events, messages)
+      await g.save(tileId, version, decision.events, messages)
       return { ok: true }
     })
   }
 
   /** Cases gardées par les troupes du joueur, hors terres unifiées (qui n'ont plus de garnison). */
   async function garrisonedLands(playerId: string) {
-    return (await reader.map()).tiles
+    const g = scopeOf(playerId)
+    return (await g.map()).tiles
       .filter((tile) => tile.ownerId === playerId && !tile.unified)
       .map((tile) => tile.tileId)
   }
@@ -716,8 +743,9 @@ export function createTerritoryService(
    * au village, et ces cases redeviennent libres. Renvoie le nombre de cases rappelées.
    */
   async function recallGarrisons(playerId: string): Promise<UnifyResult> {
+    const g = scopeOf(playerId)
     const deps = nobilityRepository()
-    const { world } = await repo.world()
+    const { world } = await g.world()
     const { state } = await deps.nobility.load(playerId)
     const sites = currentNobility(state, world).sites
     if (!Object.values(sites).some((site) => site.kind === 'village')) {
@@ -735,19 +763,21 @@ export function createTerritoryService(
    * libérée et sa garnison dissoute. Une carte déjà adoptée ne produit rien.
    */
   async function reset(request: WorldReset) {
+    // La remise à zéro n'existe que pour l'ancienne partie : les parties ont chacune leur carte.
+    const g = scope(ARCHIVE_GAME)
     const adopted = await withOptimisticRetry(async () => {
-      const current = await repo.world()
+      const current = await g.world()
       if (request.world <= current.world) return false
       await repo.adoptWorld(current.version, request, clock())
       return true
     })
     if (!adopted) return
-    for (const tileId of await repo.heldTiles()) {
+    for (const tileId of await g.heldTiles()) {
       await withOptimisticRetry(async () => {
-        const { state, version } = await repo.load(tileId)
+        const { state, version } = await g.load(tileId)
         const decision = decide(state, { type: 'Clear', world: request.world }, clock(), rules)
         if (decision.ok && decision.events.length > 0) {
-          await repo.save(tileId, version, decision.events, [])
+          await g.save(tileId, version, decision.events, [])
         }
       })
     }
@@ -765,15 +795,16 @@ export function createTerritoryService(
    * joueur, ne comptent pas. Null si le lieu n'est pas au joueur.
    */
   async function unification(playerId: string, site: string): Promise<UnificationStatus | null> {
+    const g = scopeOf(playerId)
     const deps = nobilityRepository()
-    const all = await deps.sites()
+    const all = await g.sites()
     const place = all.find((s) => s.tileId === site && s.playerId === playerId)
     const center = hexOf(site)
     if (!place || !center) return null
-    const map = await repo.world()
+    const map = await g.world()
     const range = place.kind === 'village' ? EXPEDITION_RANGE : COLONY_RANGE
     const settled = new Set(all.map((s) => s.tileId))
-    const held = new Map((await reader.map()).tiles.map((tile) => [tile.tileId, tile]))
+    const held = new Map((await g.map()).tiles.map((tile) => [tile.tileId, tile]))
     const required = hexesWithin(center, range)
       // La mer ne s'unifie pas : elle se tient en flotte, sans compter pour le territoire.
       .filter((hex) => isClaimable(hex, map.seed) && terrainOf(hex, map.seed) !== 'water')
@@ -805,6 +836,7 @@ export function createTerritoryService(
    * est averti (titre, bourg).
    */
   async function unify(playerId: string, site: string): Promise<UnifyResult> {
+    const g = scopeOf(playerId)
     const deps = nobilityRepository()
     const result = await withOptimisticRetry(async (): Promise<UnifyResult> => {
       const status = await unification(playerId, site)
@@ -814,12 +846,12 @@ export function createTerritoryService(
       if (status.missing.length > 0) {
         return { ok: false, error: { code: 'NOT_CONTROLLED', missing: status.missing.length } }
       }
-      const map = await repo.world()
+      const map = await g.world()
       const center = hexOf(site) as Hex
       const tiles = hexesWithin(center, status.range)
         .map(tileIdOf)
         .filter((tileId) => tileId !== site)
-      const held = new Map((await reader.map()).tiles.map((tile) => [tile.tileId, tile]))
+      const held = new Map((await g.map()).tiles.map((tile) => [tile.tileId, tile]))
       const own = tiles.filter((tileId) => {
         const at = hexOf(tileId)
         const sea = at !== null && terrainOf(at, map.seed) === 'water'
@@ -875,8 +907,9 @@ export function createTerritoryService(
    * Chaque étape est idempotente : un message rejoué ne produit rien de plus.
    */
   async function conquer(request: Conquest) {
+    const g = scopeOf(request.from)
     const deps = nobilityRepository()
-    const map = await repo.world()
+    const map = await g.world()
     const loser = (await deps.nobility.load(request.from)).state
     const sites = currentNobility(loser, map.world).sites
     const others = new Set(
@@ -949,9 +982,10 @@ export function createTerritoryService(
 
   /** Cases tenues par un joueur, lues dans le journal : à jour, sans attendre la projection. */
   async function landsOf(playerId: string) {
+    const g = scopeOf(playerId)
     const lands: string[] = []
-    for (const tileId of await repo.heldTiles()) {
-      if ((await repo.load(tileId)).state.owner?.id === playerId) lands.push(tileId)
+    for (const tileId of await g.heldTiles()) {
+      if ((await g.load(tileId)).state.owner?.id === playerId) lands.push(tileId)
     }
     return lands
   }
@@ -962,14 +996,15 @@ export function createTerritoryService(
    * sont à lui (gardées par ses troupes, ou déjà unifiées) ou par ses colonies.
    */
   async function realmLands(playerId: string) {
+    const g = scopeOf(playerId)
     const deps = nobilityRepository()
-    const places = (await deps.sites()).filter((place) => place.playerId === playerId)
+    const places = (await g.sites()).filter((place) => place.playerId === playerId)
     const village = places.find((place) => place.kind === 'village')
     const start = village ? hexOf(village.tileId) : null
     if (!village || !start) return null
-    const map = await repo.world()
+    const map = await g.world()
     const owned = new Map(
-      (await reader.map()).tiles
+      (await g.map()).tiles
         .filter((tile) => tile.ownerId === playerId)
         .map((tile) => [tile.tileId, tile]),
     )
@@ -995,8 +1030,9 @@ export function createTerritoryService(
 
   /** Décisions du joueur : ouvertes après l'unification du territoire de son village. */
   async function decisions(playerId: string): Promise<DecisionView[]> {
+    const g = scopeOf(playerId)
     const deps = nobilityRepository()
-    const { world } = await repo.world()
+    const { world } = await g.world()
     const { state } = await deps.nobility.load(playerId)
     const unlocked = Object.values(currentNobility(state, world).sites).some(
       (site) => site.kind === 'village',
@@ -1014,6 +1050,7 @@ export function createTerritoryService(
    * n'est gagné.
    */
   async function unifyRealm(playerId: string): Promise<UnifyResult> {
+    const g = scopeOf(playerId)
     const deps = nobilityRepository()
     const result = await withOptimisticRetry(async (): Promise<UnifyResult> => {
       const realm = await realmLands(playerId)
@@ -1044,8 +1081,9 @@ export function createTerritoryService(
 
   /** Terre d'un bourg conquis : elle passe au vainqueur, si le vaincu la tient encore. */
   function transferTile({ tileId, transferId, from, to, toName }: TransferTile) {
+    const g = scopeOf(from)
     return withOptimisticRetry(async () => {
-      const { state, version } = await repo.load(tileId)
+      const { state, version } = await g.load(tileId)
       const decision = decide(
         state,
         { type: 'Transfer', transferId, from, to, toName },
@@ -1053,29 +1091,31 @@ export function createTerritoryService(
         rules,
       )
       if (!decision.ok || decision.events.length === 0) return
-      const map = await repo.world()
+      const map = await g.world()
       const messages = decision.events.flatMap((event) => messagesOf(map, tileId, event))
-      await repo.save(tileId, version, decision.events, messages)
+      await g.save(tileId, version, decision.events, messages)
     })
   }
 
   /** Unification d'une case, demandée par celle du territoire : la garnison disparaît. */
   function unifyTile({ tileId, playerId, unificationId }: UnifyTile) {
+    const g = scopeOf(playerId)
     return withOptimisticRetry(async () => {
-      const { state, version } = await repo.load(tileId)
+      const { state, version } = await g.load(tileId)
       const decision = decide(state, { type: 'Unify', playerId, unificationId }, clock(), rules)
       // Une case perdue entre-temps n'est pas unifiée : elle reste à prendre.
       if (!decision.ok || decision.events.length === 0) return
-      const map = await repo.world()
+      const map = await g.world()
       const messages = decision.events.flatMap((event) => messagesOf(map, tileId, event))
-      await repo.save(tileId, version, decision.events, messages)
+      await g.save(tileId, version, decision.events, messages)
     })
   }
 
   /** Détail d'une case : la garnison n'est détaillée que pour son propriétaire. */
   async function detail(playerId: string, tileId: string): Promise<TileDetail | null> {
+    const g = scopeOf(playerId)
     if (!hexOf(tileId)) return null
-    const { state } = await repo.load(tileId)
+    const { state } = await g.load(tileId)
     if (!state.owner) return null
     const mine = state.owner.id === playerId
     return {
@@ -1105,7 +1145,8 @@ export function createTerritoryService(
     unifyTile,
     conquer,
     transferTile,
-    map: () => reader.map(),
+    /** Carte du territoire de la partie d'un joueur. */
+    map: (playerId: string) => scopeOf(playerId).map(),
   }
 }
 

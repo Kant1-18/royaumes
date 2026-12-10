@@ -1,0 +1,238 @@
+import {
+  ARCHIVE_GAME,
+  type CreateGameInput,
+  type GameStatus,
+  type GameView,
+  type JoinGameInput,
+  type Lifestyle,
+  OPEN_MS,
+  type SeatView,
+  seatOf,
+  type Victory,
+} from '../contracts'
+
+/** Partie enregistrée. */
+export interface GameRecord {
+  id: string
+  name: string
+  seed: number
+  maxPlayers: number
+  createdBy: string
+  createdAt: number
+  endsAt: number
+  victories: Victory[]
+  endedAt: number | null
+  outcome: GameView['outcome']
+}
+
+/** Siège enregistré. */
+export interface SeatRecord {
+  gameId: string
+  userId: string
+  seatId: string
+  villageName: string
+  lifestyle: Lifestyle | null
+  joinedAt: number
+}
+
+/** Port de persistance des parties et des sièges. */
+export interface GamesRepository {
+  create(game: GameRecord): Promise<void>
+  get(gameId: string): Promise<GameRecord | null>
+  list(): Promise<GameRecord[]>
+  seats(gameId: string): Promise<SeatRecord[]>
+  seatsOf(userId: string): Promise<SeatRecord[]>
+  /** Ajoute un siège ; faux si le joueur en a déjà un dans cette partie. */
+  addSeat(seat: SeatRecord): Promise<boolean>
+  end(gameId: string, at: number, outcome: NonNullable<GameView['outcome']>): Promise<void>
+}
+
+/** Ce que les autres modules fournissent au module Parties. */
+export interface GamesDeps {
+  /** Fonde le village d'un nouveau siège, sur la carte de sa partie. */
+  foundVillage?: (seatId: string, name: string, lifestyle: Lifestyle) => Promise<void>
+  /** Vrai si le compte a un village dans l'ancienne partie, archivée. */
+  hasArchiveVillage?: (userId: string) => Promise<boolean>
+  /** Graine d'une nouvelle carte de continents. */
+  newSeed: () => number
+  clock?: () => number
+}
+
+export type GameResult<T> = { ok: true; value: T } | { ok: false; error: { code: GameError } }
+export type GameError = 'NOT_FOUND' | 'CLOSED' | 'FULL' | 'ALREADY_JOINED' | 'ENDED'
+
+/** Identifiant d'une nouvelle partie : court, et sans caractère réservé. */
+function newGameId() {
+  const bytes = crypto.getRandomValues(new Uint8Array(6))
+  return `p${Array.from(bytes, (b) => (b % 36).toString(36)).join('')}`
+}
+
+/** Service des parties : salon, création, adhésion, sièges, et fin. */
+export function createGamesService(repo: GamesRepository, deps: GamesDeps) {
+  const clock = deps.clock ?? (() => Date.now())
+
+  /** État d'une partie à l'instant donné. */
+  function statusOf(game: GameRecord, players: number, now: number): GameStatus {
+    if (game.endedAt !== null || now >= game.endsAt) return 'ended'
+    if (now < game.createdAt + OPEN_MS && players < game.maxPlayers) return 'open'
+    return 'running'
+  }
+
+  function view(game: GameRecord, seats: SeatRecord[], userId: string, now: number): GameView {
+    return {
+      id: game.id,
+      name: game.name,
+      status: statusOf(game, seats.length, now),
+      players: seats.length,
+      maxPlayers: game.maxPlayers,
+      createdAt: game.createdAt,
+      endsAt: game.endsAt,
+      victories: game.victories,
+      mine: seats.some((seat) => seat.userId === userId),
+      outcome: game.outcome,
+      seed: game.seed,
+    }
+  }
+
+  /** Parties du salon : celles du joueur, celles qu'il peut rejoindre, et les terminées. */
+  async function list(userId: string): Promise<GameView[]> {
+    const now = clock()
+    const games = await repo.list()
+    const views = await Promise.all(
+      games.map(async (game) => view(game, await repo.seats(game.id), userId, now)),
+    )
+    // L'ancienne partie, archivée, pour ceux qui y avaient un village.
+    if (await deps.hasArchiveVillage?.(userId)) views.push(archiveView())
+    return views.sort((a, b) => b.createdAt - a.createdAt)
+  }
+
+  /** Vue de l'ancienne partie, en lecture seule. */
+  function archiveView(): GameView {
+    return {
+      id: ARCHIVE_GAME,
+      name: 'Ancienne partie',
+      status: 'ended',
+      players: 0,
+      maxPlayers: 0,
+      createdAt: 0,
+      endsAt: 0,
+      victories: [],
+      mine: true,
+      outcome: null,
+      seed: 0,
+    }
+  }
+
+  /** Une partie ; null si elle n'existe pas. */
+  async function get(gameId: string, userId = ''): Promise<GameView | null> {
+    if (gameId === ARCHIVE_GAME) return archiveView()
+    const game = await repo.get(gameId)
+    return game ? view(game, await repo.seats(game.id), userId, clock()) : null
+  }
+
+  /** Rejoint une partie ouverte : un siège, et un village fondé sur sa carte. */
+  async function join(
+    userId: string,
+    gameId: string,
+    input: JoinGameInput,
+  ): Promise<GameResult<SeatView>> {
+    const game = await repo.get(gameId)
+    if (!game) return { ok: false, error: { code: 'NOT_FOUND' } }
+    const seats = await repo.seats(gameId)
+    if (seats.some((seat) => seat.userId === userId)) {
+      return { ok: false, error: { code: 'ALREADY_JOINED' } }
+    }
+    const status = statusOf(game, seats.length, clock())
+    if (status === 'ended') return { ok: false, error: { code: 'ENDED' } }
+    if (seats.length >= game.maxPlayers) return { ok: false, error: { code: 'FULL' } }
+    if (status !== 'open') return { ok: false, error: { code: 'CLOSED' } }
+    const seat: SeatRecord = {
+      gameId,
+      userId,
+      seatId: seatOf(gameId, userId),
+      villageName: input.villageName,
+      lifestyle: input.lifestyle,
+      joinedAt: clock(),
+    }
+    if (!(await repo.addSeat(seat))) return { ok: false, error: { code: 'ALREADY_JOINED' } }
+    await deps.foundVillage?.(seat.seatId, input.villageName, input.lifestyle)
+    return { ok: true, value: toSeatView(seat) }
+  }
+
+  /** Crée une partie, et y fait entrer son créateur. */
+  async function create(userId: string, input: CreateGameInput): Promise<GameResult<SeatView>> {
+    const now = clock()
+    const game: GameRecord = {
+      id: newGameId(),
+      name: input.name,
+      seed: deps.newSeed(),
+      maxPlayers: input.maxPlayers,
+      createdBy: userId,
+      createdAt: now,
+      endsAt: now + input.durationDays * 24 * 3_600_000,
+      victories: input.victories,
+      endedAt: null,
+      outcome: null,
+    }
+    await repo.create(game)
+    return join(userId, game.id, input)
+  }
+
+  /** Siège du joueur dans une partie ; null s'il n'y joue pas. */
+  async function seat(userId: string, gameId: string): Promise<SeatView | null> {
+    if (gameId === ARCHIVE_GAME) {
+      return (await deps.hasArchiveVillage?.(userId))
+        ? { gameId, seatId: userId, villageName: '', lifestyle: null }
+        : null
+    }
+    const found = (await repo.seatsOf(userId)).find((s) => s.gameId === gameId)
+    return found ? toSeatView(found) : null
+  }
+
+  /** Vrai si la partie n'accepte plus aucune action : terminée, ou archivée. */
+  async function isOver(gameId: string) {
+    if (gameId === ARCHIVE_GAME) return true
+    const game = await repo.get(gameId)
+    return !game || game.endedAt !== null || clock() >= game.endsAt
+  }
+
+  return {
+    list,
+    get,
+    create,
+    join,
+    seat,
+    isOver,
+    /** Sièges d'une partie. */
+    seats: (gameId: string) => repo.seats(gameId),
+    /** Sièges d'un compte, dans toutes ses parties. */
+    seatsOf: (userId: string) => repo.seatsOf(userId),
+    /** Graine de la carte d'une partie ; null pour une partie inconnue. */
+    async seedOf(gameId: string) {
+      return (await repo.get(gameId))?.seed ?? null
+    },
+    /** Parties en cours, pour la vérification des victoires. */
+    async running() {
+      const now = clock()
+      return (await repo.list()).filter(
+        (game) => game.endedAt === null && now < game.endsAt + 3_600_000,
+      )
+    },
+    /** Clôt une partie, avec son issue. */
+    end: (gameId: string, outcome: NonNullable<GameView['outcome']>) =>
+      repo.end(gameId, clock(), outcome),
+    /** Partie brute, pour les vérifications du serveur. */
+    record: (gameId: string) => repo.get(gameId),
+  }
+}
+
+function toSeatView(seat: SeatRecord): SeatView {
+  return {
+    gameId: seat.gameId,
+    seatId: seat.seatId,
+    villageName: seat.villageName,
+    lifestyle: seat.lifestyle,
+  }
+}
+
+export type GamesService = ReturnType<typeof createGamesService>

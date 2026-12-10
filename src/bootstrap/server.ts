@@ -62,6 +62,25 @@ export function getServer(): Server {
 }
 
 /**
+ * Partie ouverte par le joueur connecté (cookie), pour les pages rendues sur le serveur : son nom
+ * et si elle est terminée ; null s'il n'en a ouvert aucune où il joue.
+ */
+export async function currentGame(
+  headers: Headers,
+): Promise<{ id: string; name: string; ended: boolean } | null> {
+  const { api, ready } = getServer()
+  await ready
+  const res = await api.request('/api/games/current', { headers })
+  if (!res.ok) return null
+  const body = (await res.json()) as {
+    game: { id: string; name: string; status: string } | null
+  }
+  return body.game
+    ? { id: body.game.id, name: body.game.name, ended: body.game.status === 'ended' }
+    : null
+}
+
+/**
  * Joueur connecté, pour les pages rendues sur le serveur.
  * Les pages n'appellent pas l'API : elles interrogent directement le port d'authentification,
  * à partir des en-têtes de la requête reçue par Next.js.

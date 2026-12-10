@@ -162,6 +162,13 @@
       "when": 1796841086118,
       "tag": "0022_classement_par_carte",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796908072329,
+      "tag": "0023_parties",
+      "breakpoints": true
     }
   ]
 }

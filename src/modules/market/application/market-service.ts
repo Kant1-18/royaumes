@@ -1,4 +1,5 @@
 import { FORGE_TOPICS, RECIPES } from '@/modules/forge/contracts'
+import { gameOf } from '@/modules/games/contracts'
 import { REALM_TOPICS } from '@/modules/realm/contracts'
 import { withOptimisticRetry } from '@/platform/event-store/retry'
 import type { NewMessage } from '@/platform/outbox/outbox'
@@ -150,9 +151,18 @@ export function createMarketService(
     return { offerId, result }
   }
 
-  /** Accepte une offre au nom d'un joueur. */
-  const acceptOffer = (offerId: string, player: Player): Promise<CommandResult> =>
-    execute(offerId, player.id, { type: 'AcceptOffer', buyerId: player.id, buyerName: player.name })
+  /** Accepte une offre au nom d'un joueur : seulement une offre de sa propre partie. */
+  async function acceptOffer(offerId: string, player: Player): Promise<CommandResult> {
+    const { state } = await repo.load(offerId)
+    if (state.exists && gameOf(state.sellerId) !== gameOf(player.id)) {
+      return { ok: false, error: { code: 'OFFER_NOT_FOUND' } } as CommandResult
+    }
+    return execute(offerId, player.id, {
+      type: 'AcceptOffer',
+      buyerId: player.id,
+      buyerName: player.name,
+    })
+  }
 
   /** Retire une offre, au nom de son vendeur. */
   const withdrawOffer = (offerId: string, playerId: string): Promise<CommandResult> =>

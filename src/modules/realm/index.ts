@@ -7,7 +7,7 @@ import type { EventStore } from '@/platform/event-store/event-store'
 import type { ChannelPolicy } from '@/platform/realtime/channel-policy'
 import { createRealmApi } from './api'
 import { createVillageService } from './application/village-service'
-import { villageChannel } from './contracts'
+import { type Lifestyle, villageChannel } from './contracts'
 import { createEventStoreVillageRepository } from './infrastructure/event-store-village-repository'
 import { createRealmHandlers } from './messages'
 import { createRealmPersonalData } from './personal-data'
@@ -27,15 +27,17 @@ export interface RealmModuleDeps {
    * et les départs d'armées répondent sans l'attendre.
    */
   kick?: () => void
+  /** Graine de la carte d'une partie, fournie par le module Parties. */
+  seedOf?: (game: string) => Promise<number | null>
 }
 
 /**
  * Fabrique du module : assemble l'adaptateur, le service, l'API, la règle du canal et les
  * gestionnaires de messages, que la racine de composition confie au distributeur.
  */
-export function createRealmModule({ store, clock, dispatch, kick }: RealmModuleDeps) {
+export function createRealmModule({ store, clock, dispatch, kick, seedOf }: RealmModuleDeps) {
   const repo = createEventStoreVillageRepository(store)
-  const service = createVillageService(repo, clock)
+  const service = createVillageService(repo, clock, seedOf)
 
   // Règle d'accès au canal temps réel : un joueur n'écoute que son propre village.
   const channelPolicy: ChannelPolicy = {
@@ -48,6 +50,15 @@ export function createRealmModule({ store, clock, dispatch, kick }: RealmModuleD
     channelPolicy,
     handlers: createRealmHandlers(service),
     personalData: createRealmPersonalData(service),
+    /** Fonde le village d'un nouveau siège, sur la carte de sa partie (module Parties). */
+    async foundVillage(seatId: string, name: string, lifestyle: Lifestyle) {
+      const result = await service.foundVillage(seatId, name, lifestyle)
+      if (!result.ok) throw new Error(`Village non fondé : ${result.error.code}`)
+    },
+    /** Vrai si le compte a un village dans l'ancienne partie. */
+    async hasVillage(playerId: string) {
+      return (await service.getView(playerId)) !== null
+    },
   }
 }
 

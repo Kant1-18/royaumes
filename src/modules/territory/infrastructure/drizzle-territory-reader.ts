@@ -1,3 +1,5 @@
+import { like, notLike } from 'drizzle-orm'
+import { ARCHIVE_GAME, qualify, unqualify } from '@/modules/games/contracts'
 import type { Db } from '@/platform/db/client'
 import type { ProjectionRunner } from '@/platform/projection/projection'
 import type { TerritoryReader } from '../application/ports'
@@ -10,7 +12,7 @@ export function createDrizzleTerritoryReader(
   projections: ProjectionRunner,
 ): TerritoryReader {
   return {
-    async map() {
+    async map(game) {
       // Rattrapage à la lecture, puis position lue avant la table, comme pour le Classement.
       await projections.catchUp(territoryProjection)
       const position = await projections.positionOf(territoryProjection.name)
@@ -23,7 +25,16 @@ export function createDrizzleTerritoryReader(
           unified: tiles.unified,
         })
         .from(tiles)
-      return { position, tiles: rows }
+        // Les cases de la partie seulement, rangées sous « partie~x-y » (nues dans l'archive).
+        .where(
+          game === ARCHIVE_GAME
+            ? notLike(tiles.tileId, '%~%')
+            : like(tiles.tileId, `${qualify(game, '')}%`),
+        )
+      return {
+        position,
+        tiles: rows.map((row) => ({ ...row, tileId: unqualify(row.tileId) })),
+      }
     },
   }
 }

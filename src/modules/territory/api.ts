@@ -13,7 +13,7 @@ export function createTerritoryApi(service: TerritoryService, dispatch?: () => P
       .get('/', async (c) => {
         // Les expéditions arrivées à destination s'établissent avant la lecture de la carte.
         await dispatch?.()
-        return c.json(await service.map())
+        return c.json(await service.map(c.var.userId))
       })
       .get('/tiles/:id', async (c) => {
         return c.json({ tile: await service.detail(c.var.userId, c.req.param('id')) })

@@ -1,3 +1,4 @@
+import { ARCHIVE_GAME, gameOf, qualify, unqualify } from '@/modules/games/contracts'
 import type { EventStore, NewEvent } from '@/platform/event-store/event-store'
 import type { MarchRepository, NobilityRepository, TileRepository } from '../application/ports'
 import { TILE_STREAM_PREFIX, tileStream } from '../contracts'
@@ -11,31 +12,45 @@ const WORLD_STREAM = 'territory-world'
 /** Événements qui changent le propriétaire d'une case. */
 const OWNERSHIP = ['TileOccupied', 'TileConquered', 'GarrisonRecalled', 'TileCleared']
 
-/** Adaptateur du port TileRepository fondé sur le journal d'événements : un flux par case. */
-export function createEventStoreTileRepository(store: EventStore): TileRepository {
+/**
+ * Adaptateur du port TileRepository fondé sur le journal d'événements : un flux par case,
+ * nommé d'après sa clé qualifiée par la partie. La carte d'une partie vient du module Parties
+ * (seedOf) ; celle de l'ancienne partie, de son propre flux.
+ */
+export function createEventStoreTileRepository(
+  store: EventStore,
+  seedOf: (game: string) => Promise<number | null> = async () => null,
+): TileRepository {
   return {
-    async load(tileId) {
-      const stored = await store.read(tileStream(tileId))
+    async load(key) {
+      const stored = await store.read(tileStream(key))
       const events = stored.map((e) => ({ type: e.type, data: e.data }) as TileEvent)
       return { state: replay(events), version: stored.at(-1)?.version ?? 0 }
     },
 
-    async save(tileId, version, events, messages) {
+    async save(key, version, events, messages) {
       // Les événements de la case et les messages aux villages : une seule transaction.
-      await store.append(tileStream(tileId), version, events as unknown as NewEvent[], messages)
+      await store.append(tileStream(key), version, events as unknown as NewEvent[], messages)
     },
 
-    async heldTiles() {
-      const events = await store.readAll({ streamPrefix: TILE_STREAM_PREFIX, types: OWNERSHIP })
+    async heldTiles(game) {
+      const prefix = game === ARCHIVE_GAME ? TILE_STREAM_PREFIX : tileStream(qualify(game, ''))
+      const events = await store.readAll({ streamPrefix: prefix, types: OWNERSHIP })
       const held = new Map<string, boolean>()
       for (const e of events) {
-        const tileId = e.stream.slice(TILE_STREAM_PREFIX.length)
-        held.set(tileId, e.type === 'TileOccupied' || e.type === 'TileConquered')
+        const key = e.stream.slice(TILE_STREAM_PREFIX.length)
+        // Les cases d'une autre partie ne comptent pas.
+        if (gameOf(key) !== game) continue
+        held.set(unqualify(key), e.type === 'TileOccupied' || e.type === 'TileConquered')
       }
       return [...held].filter(([, isHeld]) => isHeld).map(([tileId]) => tileId)
     },
 
-    async world() {
+    async world(game) {
+      if (game !== ARCHIVE_GAME) {
+        // Une partie a une seule carte, tirée à sa création.
+        return { world: 1, seed: (await seedOf(game)) ?? 0, version: 0 }
+      }
       const events = await store.read(WORLD_STREAM)
       const last = events.at(-1)
       const data = (last?.data ?? { world: 0, seed: 0 }) as { world: number; seed: number }

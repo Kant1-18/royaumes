@@ -34,8 +34,8 @@ export interface VillageRepository {
    */
   forget?(): void
 
-  /** Cases de tous les villages déjà fondés, pour placer les suivants à l'écart. */
-  homes(): Promise<Hex[]>
+  /** Cases des villages et colonies d'une partie, pour placer les suivants à l'écart. */
+  homes(game: string): Promise<Hex[]>
 
   /** Joueurs qui ont fondé un village, dans l'ordre des fondations. */
   players(): Promise<string[]>

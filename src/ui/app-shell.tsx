@@ -26,15 +26,19 @@ export const NAV = [
 export function AppShell({
   userName,
   isAdmin = false,
+  game = null,
   toolbar,
   children,
 }: {
   userName: string
   /** Administrateur : un lien mène au back-office. */
   isAdmin?: boolean
+  /** Partie ouverte ; absente au salon, où la navigation d'une partie n'a pas de sens. */
+  game?: { name: string; ended: boolean } | null
   toolbar?: ReactNode
   children: ReactNode
 }) {
+  const nav = game ? NAV : []
   const pathname = usePathname()
   const [menu, setMenu] = useState<'none' | 'player' | 'drawer'>('none')
   const playerMenu = useRef<HTMLDivElement>(null)
@@ -77,13 +81,17 @@ export function AppShell({
         transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
       >
         <nav className="nav" aria-label="Navigation principale">
-          <Link href="/village" className="brand">
+          <Link href={game ? '/village' : '/parties'} className="brand">
             Royaumes
+          </Link>
+          <Link href="/parties" className="game-chip" title="Changer de partie">
+            {game ? game.name : 'Parties'}
+            {game?.ended && <span className="badge">terminée</span>}
           </Link>
 
           {/* Grand écran : tous les liens ; la pastille glisse d'un lien à l'autre. */}
           <div className="nav-links">
-            {NAV.map((item) => {
+            {nav.map((item) => {
               const here = pathname.startsWith(item.href)
               return (
                 <Link
@@ -182,7 +190,7 @@ export function AppShell({
               transition={{ duration: 0.2 }}
             >
               <div className="drawer-grid">
-                {NAV.map((item) => (
+                {nav.map((item) => (
                   <Link
                     key={item.href}
                     href={item.href}

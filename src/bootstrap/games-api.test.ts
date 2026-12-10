@@ -1,0 +1,136 @@
+import { describe, expect, it } from 'vitest'
+import type { GameView, SeatView } from '@/modules/games/contracts'
+import type { WorldMap } from '@/modules/map/contracts'
+import type { VillageView } from '@/modules/realm/contracts'
+import { createTestApi } from './testing'
+
+type TestApi = Awaited<ReturnType<typeof createTestApi>>
+
+/** Requête d'un joueur dans une partie : la partie est désignée par son cookie. */
+function call(
+  api: TestApi,
+  method: string,
+  path: string,
+  user: string,
+  game?: string,
+  body?: unknown,
+) {
+  return api.api.request(path, {
+    method,
+    headers: {
+      'x-test-user': user,
+      'content-type': 'application/json',
+      ...(game ? { cookie: `royaumes-partie=${game}` } : {}),
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  })
+}
+
+const seatInput = (villageName: string) => ({ villageName, lifestyle: 'martial' as const })
+
+async function createGame(api: TestApi, user: string, name: string) {
+  const res = await call(api, 'POST', '/api/games', user, undefined, {
+    name,
+    maxPlayers: 4,
+    durationDays: 7,
+    victories: ['prestige'],
+    ...seatInput(`Village de ${user}`),
+  })
+  expect(res.status).toBe(201)
+  // Le cookie de la partie est déposé par la réponse.
+  expect(res.headers.get('set-cookie')).toContain('royaumes-partie=')
+  return ((await res.json()) as { seat: SeatView }).seat
+}
+
+async function villageIn(api: TestApi, user: string, game: string) {
+  const res = await call(api, 'GET', '/api/realm/village', user, game)
+  return ((await res.json()) as { view: VillageView | null }).view
+}
+
+describe('Parties', () => {
+  it('crée une partie, y fonde le village du créateur, et accueille un autre joueur', async () => {
+    const api = await createTestApi()
+    const seat = await createGame(api, 'alice', 'Première')
+    expect(seat.seatId).toBe(`${seat.gameId}~alice`)
+    const alice = await villageIn(api, 'alice', seat.gameId)
+    expect(alice).toMatchObject({ name: 'Village de alice', world: 1 })
+    expect(alice?.seed).toBeGreaterThanOrEqual(10_000_000)
+
+    const joined = await call(
+      api,
+      'POST',
+      `/api/games/${seat.gameId}/join`,
+      'bob',
+      undefined,
+      seatInput('Brumeval'),
+    )
+    expect(joined.status).toBe(201)
+    const again = await call(
+      api,
+      'POST',
+      `/api/games/${seat.gameId}/join`,
+      'bob',
+      undefined,
+      seatInput('Bis'),
+    )
+    expect(again.status).toBe(409)
+
+    const games = (
+      (await (await call(api, 'GET', '/api/games', 'carol')).json()) as {
+        games: GameView[]
+      }
+    ).games
+    expect(games).toMatchObject([{ name: 'Première', status: 'open', players: 2, mine: false }])
+  })
+
+  it('sépare les parties : villages, carte et raids', async () => {
+    const api = await createTestApi()
+    const one = await createGame(api, 'alice', 'Une')
+    const two = await createGame(api, 'bob', 'Deux')
+    await call(
+      api,
+      'POST',
+      `/api/games/${one.gameId}/join`,
+      'carol',
+      undefined,
+      seatInput('Cendrelac'),
+    )
+
+    // Alice ne voit que les villages de sa partie.
+    const map = (await (await call(api, 'GET', '/api/map', 'alice', one.gameId)).json()) as WorldMap
+    expect(map.villages.map((v) => v.name).sort()).toEqual(['Cendrelac', 'Village de alice'])
+    // Sans siège dans la partie, rien n'est servi.
+    expect((await call(api, 'GET', '/api/realm/village', 'alice', two.gameId)).status).toBe(409)
+    expect((await call(api, 'GET', '/api/realm/village', 'alice')).status).toBe(200)
+
+    // Un raid ne vise pas un village d'une autre partie.
+    const raid = await call(api, 'POST', '/api/realm/village/raids', 'alice', one.gameId, {
+      targetId: two.seatId,
+      units: { soldier: 1 },
+    })
+    expect(raid.status).toBe(404)
+  })
+
+  it('passe une partie close en consultation seule', async () => {
+    const api = await createTestApi()
+    const seat = await createGame(api, 'admin', 'Close')
+    expect((await call(api, 'POST', `/api/admin/games/${seat.gameId}/end`, 'admin')).status).toBe(
+      200,
+    )
+    expect((await call(api, 'GET', '/api/realm/village', 'admin', seat.gameId)).status).toBe(200)
+    const write = await call(api, 'POST', '/api/realm/village/upgrade', 'admin', seat.gameId, {
+      building: 'farm',
+    })
+    expect(write.status).toBe(409)
+    expect((await write.json()).error.code).toBe('GAME_ENDED')
+    const join = await call(
+      api,
+      'POST',
+      `/api/games/${seat.gameId}/join`,
+      'bob',
+      undefined,
+      seatInput('Tard'),
+    )
+    expect(join.status).toBe(409)
+  })
+})

@@ -1,3 +1,4 @@
+import { ARCHIVE_GAME, gameOf, qualify } from '@/modules/games/contracts'
 import type { EventStore, NewEvent } from '@/platform/event-store/event-store'
 import type { VillageRepository } from '../application/village-repository'
 import { VILLAGE_CHANNEL_PREFIX, villageChannel } from '../contracts'
@@ -63,9 +64,11 @@ export function createEventStoreVillageRepository(store: EventStore): VillageRep
     // carte. Un village fondé avant l'enregistrement des cases occupe celle de son identifiant.
     // Un village replacé sans case attend que son joueur rejoigne la partie : il n'occupe
     // aucune case tant qu'il ne l'a pas fait.
-    async homes() {
+    async homes(game) {
       const events = await store.readAll({
-        streamPrefix: VILLAGE_CHANNEL_PREFIX,
+        // Les villages de la partie seulement : leur flux porte le siège « partie~compte ».
+        streamPrefix:
+          game === ARCHIVE_GAME ? VILLAGE_CHANNEL_PREFIX : villageStream(qualify(game, '')),
         types: [
           'VillageFounded',
           'VillageRelocated',
@@ -82,6 +85,7 @@ export function createEventStoreVillageRepository(store: EventStore): VillageRep
       for (const e of events) {
         const data = e.data as { tileId?: string; site?: string }
         const owner = e.stream.slice(VILLAGE_CHANNEL_PREFIX.length)
+        if (gameOf(owner) !== game) continue
         if (e.type === 'ColonyFounded' || e.type === 'ColonyConquered') {
           const hex = data.tileId ? hexOf(data.tileId) : null
           if (hex) colonies.set(data.tileId as string, { playerId: owner, hex })

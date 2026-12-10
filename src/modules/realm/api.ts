@@ -9,7 +9,6 @@ import {
   FoundVillageInput,
   HastenTrainingInput,
   LaunchRaidInput,
-  ResetVoteInput,
   SendExpeditionInput,
   SendGarrisonInput,
   SendSettlerInput,
@@ -76,31 +75,8 @@ export function createRealmApi(
         return c.json({ view: await service.getView(c.var.userId) })
       })
 
-      // Carte courante du royaume : son numéro et sa graine, dont découle le terrain.
-      .get('/world', async (c) => c.json(await service.currentWorld()))
-
-      // Nouvelle carte : réservée aux administrateurs.
-      .post('/world/reset', async (c) => {
-        if (!c.var.isAdmin) {
-          return c.json(
-            { error: { code: 'FORBIDDEN', message: 'Réservé aux administrateurs' } },
-            403,
-          )
-        }
-        const result = await service.regenerateWorld()
-        await dispatch?.()
-        return c.json(result)
-      })
-
-      // Vote pour une nouvelle carte : le premier vote ouvre le scrutin, la majorité stricte
-      // des joueurs fait tirer la carte.
-      .get('/world/vote', async (c) => c.json(await service.resetVote(c.var.userId)))
-      .post('/world/vote', validateJson(ResetVoteInput), async (c) => {
-        const result = await service.voteReset(c.var.userId, c.req.valid('json').vote)
-        if (!result) return c.json({ error: { code: 'NOT_FOUNDED' as const } }, 404)
-        if (result.reset) await dispatch?.()
-        return c.json(result)
-      })
+      // Carte de la partie du joueur : son numéro et sa graine, dont découle le terrain.
+      .get('/world', async (c) => c.json(await service.currentWorld(c.var.userId)))
 
       // Décisions du village : impôt royal, levée du ban, grand festin.
       .post('/village/decisions/:decision', async (c) => {

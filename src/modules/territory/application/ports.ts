@@ -6,31 +6,35 @@ import type { TileEvent, TileState } from '../domain/tile'
 
 /** Port de persistance des cases, défini par la couche application. */
 export interface TileRepository {
-  /** Charge l'état d'une case, reconstruit à partir de ses événements, et sa version. */
-  load(tileId: string): Promise<{ state: TileState; version: number }>
+  /**
+   * Charge l'état d'une case, reconstruit à partir de ses événements, et sa version. La case est
+   * désignée par sa clé qualifiée par la partie (« partie~x-y », ou « x-y » dans l'archive).
+   */
+  load(key: string): Promise<{ state: TileState; version: number }>
   /** Enregistre des événements et les messages qu'ils déclenchent, dans une même transaction. */
-  save(tileId: string, version: number, events: TileEvent[], messages: NewMessage[]): Promise<void>
+  save(key: string, version: number, events: TileEvent[], messages: NewMessage[]): Promise<void>
 
-  /** Cases tenues, lues dans le journal : la liste est à jour, sans attendre la projection. */
-  heldTiles(): Promise<string[]>
+  /** Cases tenues d'une partie, lues dans le journal (identifiants nus « x-y »). */
+  heldTiles(game: string): Promise<string[]>
 
-  /** Carte courante, telle que le Village l'a annoncée : 0 et 0 pour la carte d'origine. */
-  world(): Promise<{ world: number; seed: number; version: number }>
+  /** Carte d'une partie : son numéro et sa graine. */
+  world(game: string): Promise<{ world: number; seed: number; version: number }>
 
-  /** Adopte une nouvelle carte ; une ConcurrencyError est levée si une autre l'a précédée. */
+  /** Adopte une nouvelle carte (archive seulement) ; une ConcurrencyError peut être levée. */
   adoptWorld(version: number, world: { world: number; seed: number }, at: number): Promise<void>
 }
 
 /** Lecture des cases tenues, tirée de la projection du Territoire. */
 export interface TerritoryReader {
-  map(): Promise<{ position: number; tiles: OwnedTile[] }>
+  /** Cases tenues d'une partie, avec leurs identifiants nus. */
+  map(game: string): Promise<{ position: number; tiles: OwnedTile[] }>
 }
 
 /**
  * Joueur dont un village ou une colonie occupe une case (null pour une case libre) : une telle
  * case ne se conquiert pas, et seul son joueur la traverse.
  */
-export type VillageLocator = (tileId: string) => Promise<string | null>
+export type VillageLocator = (game: string, tileId: string) => Promise<string | null>
 
 /** Lieu de la carte : le village principal ou une colonie d'un joueur, et sa case. */
 export interface Site {
@@ -40,7 +44,7 @@ export interface Site {
 }
 
 /** Tous les villages et colonies de la carte ; fourni par la Carte. */
-export type SiteLocator = () => Promise<Site[]>
+export type SiteLocator = (game: string) => Promise<Site[]>
 
 /** Port de persistance de la noblesse : un flux par joueur. */
 export interface NobilityRepository {

@@ -60,6 +60,8 @@ export async function createTestApi({ villageService = false } = {}) {
     clock: () => now,
     realtime: { pollMs: 20, maxStreamMs: 150 },
     cronSecret: TEST_CRON_SECRET,
+    // Les tests écrits avant les parties jouent dans l'ancienne partie, sans cookie.
+    archiveWithoutGame: true,
     // Le distributeur compare la date de disponibilité des messages, fixée par la base en
     // heure réelle, à sa propre horloge : celle-ci part de l'heure réelle, et avance avec
     // l'horloge de l'application.

@@ -32,6 +32,7 @@ import {
   LEVY_FOOD_PER_SOLDIER,
   LEVY_SOLDIERS_PER_LAND,
   type Levels,
+  type Lifestyle,
   MAX_BATCH,
   MAX_LEVEL,
   MOTTO_MAX,
@@ -90,6 +91,8 @@ import {
 export interface VillageState {
   /** Faux tant que le village n'a pas été fondé. */
   founded: boolean
+  /** Mode de vie du seigneur, choisi à l'entrée dans la partie ; absent dans l'archive. */
+  lifestyle?: Lifestyle
   name: string
   /**
    * Case du village, choisie à la fondation. Null pour un village fondé avant que la case ne
@@ -375,7 +378,15 @@ export const initialState: VillageState = {
 export type VillageEvent =
   | {
       type: 'VillageFounded'
-      data: { name: string; at: number; home?: Hex; world?: number; seed?: MapSeed }
+      data: {
+        name: string
+        at: number
+        home?: Hex
+        world?: number
+        seed?: MapSeed
+        /** Mode de vie du seigneur, choisi à l'entrée dans la partie. */
+        lifestyle?: Lifestyle
+      }
     }
   /**
    * Nouvelle carte : le village est replacé, ses colonies et ses terres disparaissent, et ses
@@ -623,7 +634,14 @@ export type VillageEvent =
 
 export type VillageCommand =
   /** home : case choisie par le service parmi les emplacements libres de la carte courante. */
-  | { type: 'FoundVillage'; name: string; home?: Hex; world?: number; seed?: MapSeed }
+  | {
+      type: 'FoundVillage'
+      name: string
+      home?: Hex
+      world?: number
+      seed?: MapSeed
+      lifestyle?: Lifestyle
+    }
   /** home absent : le village quitte la carte, jusqu'à ce que son joueur rejoigne la partie. */
   | { type: 'RelocateVillage'; world: number; seed: MapSeed; home?: Hex }
   /** Rejoint la partie en cours : home, case choisie par le service parmi les emplacements libres. */
@@ -968,6 +986,7 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
         home: event.data.home ?? null,
         world: event.data.world ?? 0,
         seed: event.data.seed ?? 0,
+        ...(event.data.lifestyle ? { lifestyle: event.data.lifestyle } : {}),
         stock: { ...STARTING_STOCK },
         levels: { ...STARTING_LEVELS },
         asOf: event.data.at,
@@ -1761,6 +1780,7 @@ export function decide(state: VillageState, command: VillageCommand, now: number
               at: now,
               ...(command.home ? { home: command.home } : {}),
               ...(command.world ? { world: command.world, seed: command.seed ?? 0 } : {}),
+              ...(command.lifestyle ? { lifestyle: command.lifestyle } : {}),
             },
           },
         ],

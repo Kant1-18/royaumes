@@ -27,6 +27,7 @@ export type {
   ColonyBuilding,
   Emblem,
   Equipment,
+  Lifestyle,
   Resource,
   RoofColor,
   Season,
@@ -47,6 +48,7 @@ export {
   FEAST_BONUS,
   FEAST_MS,
   LEVY_SOLDIERS_PER_LAND,
+  LIFESTYLES,
   MAP_SIZE,
   MAX_BATCH,
   MAX_LEVEL,
@@ -106,6 +108,7 @@ export {
 export type { Hex, Settlement, Terrain } from './domain/world'
 export {
   COLONY_RANGE,
+  CONTINENT_SEED_BASE,
   canEnter,
   EXPEDITION_RANGE,
   expeditionOrigin,

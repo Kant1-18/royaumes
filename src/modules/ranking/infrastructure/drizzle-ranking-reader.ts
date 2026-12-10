@@ -1,4 +1,5 @@
-import { asc, desc, sql } from 'drizzle-orm'
+import { asc, desc, like, notLike, sql } from 'drizzle-orm'
+import { ARCHIVE_GAME, qualify } from '@/modules/games/contracts'
 import type { Db } from '@/platform/db/client'
 import type { ProjectionRunner } from '@/platform/projection/projection'
 import type { RankingReader } from '../application/ranking-reader'
@@ -15,7 +16,7 @@ const labelOf = (row: typeof players.$inferSelect) => row.village ?? 'Seigneur i
 /** Adaptateur du port RankingReader, fondé sur la table du classement. */
 export function createDrizzleRankingReader(db: Db, projections: ProjectionRunner): RankingReader {
   return {
-    async top(limit) {
+    async top(limit, game = ARCHIVE_GAME) {
       // Rattrapage à la lecture : la table est mise à jour avant d'être lue.
       await projections.catchUp(rankingProjection)
 
@@ -25,6 +26,12 @@ export function createDrizzleRankingReader(db: Db, projections: ProjectionRunner
       const rows = await db
         .select({ row: players, score })
         .from(players)
+        // Les seigneurs de la partie : leur siège porte son identifiant (nu dans l'archive).
+        .where(
+          game === ARCHIVE_GAME
+            ? notLike(players.playerId, '%~%')
+            : like(players.playerId, `${qualify(game, '')}%`),
+        )
         .orderBy(desc(score), desc(players.nobility), asc(players.playerId))
         .limit(limit)
 

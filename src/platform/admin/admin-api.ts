@@ -26,7 +26,12 @@ const requireAdmin = createMiddleware<AppEnv>(async (c, next) => {
  * journal du serveur, sans le mot de passe. Un administrateur ne peut ni se retirer son propre
  * rôle, ni supprimer son propre compte depuis le back-office : il ne s'en exclut pas par erreur.
  */
-export function createAdminApi(admin: AuthAdmin | undefined, privacy: PrivacyService) {
+export function createAdminApi(
+  admin: AuthAdmin | undefined,
+  privacy: PrivacyService,
+  /** Clôt une partie, sans vainqueur ; faux si elle n'existe pas. Fournie par la composition. */
+  endGame?: (gameId: string) => Promise<boolean>,
+) {
   const unavailable = { error: { code: 'UNAVAILABLE', message: 'Back-office indisponible' } }
   return (
     new Hono<AppEnv>()
@@ -63,6 +68,16 @@ export function createAdminApi(admin: AuthAdmin | undefined, privacy: PrivacySer
         console.info(
           `Back-office : rôle d'administrateur ${isAdmin ? 'donné à' : 'retiré à'} ${id} par ${c.var.userId}`,
         )
+        return c.json({ ok: true })
+      })
+
+      // Clôture d'une partie par un administrateur : elle passe en consultation seule.
+      .post('/games/:id/end', async (c) => {
+        const id = c.req.param('id')
+        if (!endGame || !(await endGame(id))) {
+          return c.json({ error: { code: 'NOT_FOUND', message: 'Partie inconnue' } }, 404)
+        }
+        console.info(`Back-office : partie ${id} close par ${c.var.userId}`)
         return c.json({ ok: true })
       })
 
