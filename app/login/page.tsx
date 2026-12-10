@@ -1,4 +1,5 @@
 'use client'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { type FormEvent, useState } from 'react'
 import { HealthStatus } from '@/modules/system/ui'
@@ -115,6 +116,13 @@ export default function LoginPage() {
           </motion.button>
           {error && <p className="error">{error}</p>}
         </form>
+        {mode === 'signIn' && (
+          <p>
+            <Link className="link" href="/forgot-password">
+              Mot de passe oublié ?
+            </Link>
+          </p>
+        )}
         <p>
           <button
             className="link"

@@ -869,3 +869,7 @@ details.fold[open] > summary::after { transform: rotate(-135deg); }
 /* Caserne : achat immédiat en or, et fin d'un lot en cours. */
 .unit .buy-now { width: 100%; margin-top: 8px; display: inline-flex; gap: 6px; justify-content: center; align-items: center; }
 .queue .hasten { padding: 4px 12px; font-size: 0.85rem; display: inline-flex; gap: 6px; align-items: center; }
+
+/* Pages de mot de passe oublié : la carte seule, centrée. */
+.auth-page { display: grid; place-items: center; grid-template-columns: 1fr; min-height: 80dvh; }
+.auth-page .card { max-width: 420px; width: 100%; }

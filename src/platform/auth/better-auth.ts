@@ -1,7 +1,9 @@
 import { betterAuth } from 'better-auth'
 import { drizzleAdapter } from 'better-auth/adapters/drizzle'
 import type { Db } from '../db/client'
+import { createMailerFromEnv, type Mailer } from '../mail/mailer'
 import type { AuthPort } from './port'
+import { passwordChangedMail, resetPasswordMail } from './reset-mail'
 import { account, rateLimit, session, user, verification } from './schema'
 
 /** Vrai lorsque l'application est hébergée sur Railway, qui définit cette variable. */
@@ -42,8 +44,23 @@ function resolveSecret(): string {
   return 'dev-only-secret-not-for-production-use-0123456789'
 }
 
+/** Durée de validité d'un lien de réinitialisation du mot de passe : 30 minutes. */
+export const RESET_TOKEN_TTL_SECONDS = 30 * 60
+
+/**
+ * Envoie un courriel sans le faire attendre à la requête : la réponse à une demande de
+ * réinitialisation met ainsi le même temps, que l'adresse soit connue ou non. Un échec est
+ * écrit dans le journal, sans l'adresse ni le lien.
+ */
+function sendInBackground(mailer: Mailer, mail: Parameters<Mailer['send']>[0]) {
+  mailer.send(mail).catch((error: unknown) => {
+    console.error(`Courriel « ${mail.subject} » non envoyé :`, (error as Error).message)
+  })
+}
+
 /** Adaptateur du port d'authentification fondé sur Better Auth. */
-export function createBetterAuth(db: Db): AuthPort {
+export function createBetterAuth(db: Db, { mailer = createMailerFromEnv() } = {}): AuthPort {
+  const baseUrl = resolveBaseUrl()
   const auth = betterAuth({
     // Les comptes et les sessions sont conservés dans la base du projet, par Drizzle.
     database: drizzleAdapter(db, {
@@ -51,7 +68,26 @@ export function createBetterAuth(db: Db): AuthPort {
       schema: { user, session, account, verification, rateLimit },
     }),
     // Connexion par adresse électronique et mot de passe, d'au moins 8 caractères.
-    emailAndPassword: { enabled: true, minPasswordLength: 8 },
+    emailAndPassword: {
+      enabled: true,
+      minPasswordLength: 8,
+      maxPasswordLength: 128,
+      // Mot de passe oublié : un lien à usage unique, valable 30 minutes, est envoyé par
+      // courriel. La réponse est la même que l'adresse soit connue ou non.
+      resetPasswordTokenExpiresIn: RESET_TOKEN_TTL_SECONDS,
+      async sendResetPassword({ user, token }) {
+        const link = `${baseUrl}/reset-password?token=${encodeURIComponent(token)}`
+        sendInBackground(mailer, resetPasswordMail(user, link, RESET_TOKEN_TTL_SECONDS))
+      },
+      // Un mot de passe changé ferme toutes les sessions ouvertes, et le joueur en est averti.
+      revokeSessionsOnPasswordReset: true,
+      async onPasswordReset({ user }) {
+        sendInBackground(mailer, passwordChangedMail(user, `${baseUrl}/forgot-password`))
+      },
+    },
+    // Les jetons à usage unique (réinitialisation) ne sont conservés en base que hachés : une
+    // copie de la base ne permet pas de s'en servir.
+    verification: { storeIdentifier: 'hashed' },
     // Champ supplémentaire du compte, lu avec la session. input: false interdit qu'il soit
     // renseigné à l'inscription : seul un accès direct à la base désigne un administrateur.
     user: {
@@ -60,10 +96,10 @@ export function createBetterAuth(db: Db): AuthPort {
       },
     },
     secret: resolveSecret(),
-    baseURL: resolveBaseUrl(),
+    baseURL: baseUrl,
     // Origines autorisées : seules les adresses de ce projet peuvent émettre des requêtes
     // accompagnées d'un cookie de session (protection contre la falsification de requête).
-    trustedOrigins: [resolveBaseUrl(), ...railwayOrigins()],
+    trustedOrigins: [baseUrl, ...railwayOrigins()],
     // Limitation du nombre de tentatives (TD4). Les compteurs sont conservés dans la base
     // (TD11) : toutes les instances de l'application partagent la même limite. Chaque
     // tentative est comptée par une mise à jour conditionnelle, sûre en cas d'accès simultanés.
@@ -73,6 +109,9 @@ export function createBetterAuth(db: Db): AuthPort {
       customRules: {
         '/sign-up/email': { window: 60, max: 40 },
         '/sign-in/email': { window: 60, max: 60 },
+        // Peu de demandes de lien, pour ne pas inonder une boîte : 5 par adresse IP en 10 min.
+        '/request-password-reset': { window: 600, max: 5 },
+        '/reset-password': { window: 60, max: 10 },
       },
     },
   })
