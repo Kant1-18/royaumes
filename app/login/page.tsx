@@ -1,10 +1,10 @@
 'use client'
+import Image from 'next/image'
 import { useRouter } from 'next/navigation'
 import { type FormEvent, useState } from 'react'
 import { HealthStatus } from '@/modules/system/ui'
 import { authClient } from '@/platform/auth/client'
 import { AnimatePresence, motion } from '@/ui/motion'
-import { VillageScene } from '@/ui/scene'
 
 /**
  * Messages affichés pour les erreurs renvoyées par Better Auth.
@@ -22,9 +22,6 @@ function messageFor(error: { code?: string; status: number }): string {
   if (error.status === 429) return 'Trop de tentatives : réessayez dans une minute.'
   return (error.code && ERRORS[error.code]) || 'La connexion a échoué.'
 }
-
-/** Village de démonstration, montré en vitrine sur la page de connexion. */
-const SHOWCASE = { sawmill: 6, quarry: 4, mine: 7, forge: 10 }
 
 /** Page de connexion et de création de compte. */
 export default function LoginPage() {
@@ -55,11 +52,10 @@ export default function LoginPage() {
 
   return (
     <div className="login">
-      <VillageScene
-        name="Royaumes"
-        levels={SHOWCASE}
-        overlay={<span className="hint">Bâtissez, explorez, commercez.</span>}
-      />
+      <div className="login-hero" aria-hidden="true">
+        <Image src="/icon.svg" alt="" width={160} height={160} priority />
+        <p>Bâtissez votre capitale, étendez vos terres, nouez des alliances.</p>
+      </div>
       <motion.div
         className="panel card"
         initial={{ opacity: 0, x: 30 }}

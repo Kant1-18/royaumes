@@ -67,17 +67,31 @@ export function getServer(): Server {
  */
 export async function currentGame(
   headers: Headers,
-): Promise<{ id: string; name: string; ended: boolean } | null> {
+): Promise<{ id: string; name: string; ended: boolean; seatId: string } | null> {
   const { api, ready } = getServer()
   await ready
   const res = await api.request('/api/games/current', { headers })
   if (!res.ok) return null
   const body = (await res.json()) as {
     game: { id: string; name: string; status: string } | null
+    seat: { seatId: string } | null
   }
-  return body.game
-    ? { id: body.game.id, name: body.game.name, ended: body.game.status === 'ended' }
+  return body.game && body.seat
+    ? {
+        id: body.game.id,
+        name: body.game.name,
+        ended: body.game.status === 'ended',
+        seatId: body.seat.seatId,
+      }
     : null
+}
+
+/**
+ * Identifiant du joueur dans la partie ouverte : son siège, que les écrans du jeu reçoivent
+ * (canal de son village, cases à lui sur la carte). Vide s'il n'a ouvert aucune partie.
+ */
+export async function currentSeat(headers: Headers): Promise<string> {
+  return (await currentGame(headers))?.seatId ?? ''
 }
 
 /**

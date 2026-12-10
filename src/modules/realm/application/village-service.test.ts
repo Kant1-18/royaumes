@@ -56,7 +56,7 @@ describe('Service du Village', () => {
   })
 
   it("rejoue une commande concurrente et n'accepte qu'une amélioration payée une fois", async () => {
-    // Le scénario de la sous-partie 1.3 : 150 bois, deux améliorations de la scierie à 119.
+    // Le scénario de la sous-partie 1.3 : 150 bois, deux améliorations de la scierie à 147.
     await service().execute('alice', { type: 'FoundVillage', name: 'Valombre' })
     advance(5)
     const upgrade = { type: 'UpgradeBuilding', building: 'sawmill' } as const
@@ -67,12 +67,12 @@ describe('Service du Village', () => {
     ])
 
     // L'une est acceptée. L'autre est rejouée sur l'état à jour : la scierie est déjà
-    // au niveau 2, son amélioration suivante coûte 229 bois et 115 pierres, et il ne reste
-    // que 31 bois et 21 pierres. Elle est donc refusée, et le bois n'est dépensé qu'une fois.
+    // au niveau 2, son amélioration suivante coûte 351 bois et 176 pierres, et il ne reste
+    // que 3 bois et 6 pierres. Elle est donc refusée, et le bois n'est dépensé qu'une fois.
     expect(results.map((r) => r.ok).sort()).toEqual([false, true])
     expect(results.find((r) => !r.ok)).toEqual({
       ok: false,
-      error: { code: 'INSUFFICIENT_RESOURCES', missing: { wood: 198, stone: 94 } },
+      error: { code: 'INSUFFICIENT_RESOURCES', missing: { wood: 348, stone: 170 } },
     })
     expect((await service().getView('alice'))?.levels.sawmill).toBe(2)
   })

@@ -892,3 +892,11 @@ details.fold[open] > summary::after { transform: rotate(-135deg); }
 .lifestyle { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; align-items: start; padding: 6px; border-radius: 8px; cursor: pointer; }
 .lifestyle[data-selected='true'] { background: rgba(226, 169, 79, 0.12); }
 .lifestyle .muted { grid-column: 2; }
+.login-hero { display: grid; place-items: center; gap: 16px; text-align: center; padding: 32px; color: var(--muted); }
+.login-hero img { filter: drop-shadow(0 12px 30px rgba(0, 0, 0, 0.45)); }
+.capital { display: grid; gap: 10px; justify-items: center; }
+.capital-map { width: min(100%, 560px); height: auto; }
+.capital-tile[data-pickable='true'] { cursor: pointer; }
+.capital-tile[data-pickable='true']:hover polygon, .capital-tile[data-pickable='true']:focus-visible polygon { stroke: #ffd36b; stroke-width: 0.14; }
+.capital-tile[data-selected='true'] circle { stroke: #ffd36b; }
+.capital-bonus { font-size: 0.42px; font-weight: 700; fill: #2b1d10; }

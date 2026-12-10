@@ -309,6 +309,8 @@ export interface HexMapProps {
   onSelect: (tileId: string) => void
   /** Cases encore à prendre pour unifier un territoire : elles sont signalées sur la carte. */
   highlight?: string[]
+  /** Bâtiments de la capitale du joueur, posés sur leur case. */
+  buildings?: { tileId: string; icon: string; label: string }[]
 }
 
 /**
@@ -330,6 +332,7 @@ export function HexMap({
   selected,
   onSelect,
   highlight = [],
+  buildings = [],
 }: HexMapProps) {
   // Le premier lieu est le village du joueur, à la case choisie à sa fondation.
   const home = settlements[0]?.hex ?? coordinatesOf(me)
@@ -817,6 +820,29 @@ export function HexMap({
                 >
                   {colony.name}
                 </text>
+              </g>
+            )
+          })}
+        </g>
+
+        {/* Bâtiments de la capitale du joueur, chacun sur sa case. */}
+        <g pointerEvents="none">
+          {buildings.map(({ tileId, icon, label }) => {
+            const hex = hexOf(tileId)
+            if (!hex) return null
+            const c = hexCenter(hex)
+            return (
+              <g key={tileId} color="#fff8e0">
+                <title>{label}</title>
+                <circle
+                  cx={c.x}
+                  cy={c.y}
+                  r={0.62}
+                  fill="#3a2a14"
+                  stroke="#e2a94f"
+                  strokeWidth={0.06}
+                />
+                <MapIcon name={icon} x={c.x} y={c.y} size={0.8} />
               </g>
             )
           })}

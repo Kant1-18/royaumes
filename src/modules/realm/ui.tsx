@@ -32,16 +32,17 @@ import { Entity } from '@/ui/entity'
 import { Icon } from '@/ui/icons'
 import { AnimatedNumber, AnimatePresence, motion, Reveal, rise, SPRING, stagger } from '@/ui/motion'
 import { ResourcesContext, useNow } from '@/ui/resources'
-import { VillageScene } from '@/ui/scene'
 import { type TabItem, Tabs, useHashTab } from '@/ui/tabs'
 import { look } from '@/ui/theme'
 import type { RealmApi } from './api'
+import { CapitalMap, placementLabel } from './capital-map'
 import {
   type Army,
   armyAt,
   attackOf,
   BANNER_COLORS,
   type BarracksRecord,
+  BUILD_RADIUS,
   BUILDINGS,
   type Building,
   type Campaign,
@@ -74,9 +75,10 @@ import {
   MAX_RAID_MARCH,
   MOTTO_MAX,
   marchStepMs,
+  PLACED_BUILDINGS,
+  placementCandidates,
   type RaidReport,
   RESOURCES,
-  type ResetVoteStatus,
   ROOF_COLORS,
   SAPPERS_REQUIRED,
   SEASONS,
@@ -140,6 +142,9 @@ const ERRORS: Record<ApiError['code'], string> = {
   ALREADY_PLACED: 'Votre village est déjà sur la carte.',
   SETTLER_REQUIRED: 'Il faut un colon, entraîné à la caserne, pour fonder une colonie lointaine.',
   SETTLER_RESERVED: 'Le colon ne part que pour fonder une colonie.',
+  PLACEMENT_REQUIRED: 'Choisissez la case où bâtir ce bâtiment.',
+  PLACEMENT_INVALID: 'Ce bâtiment ne peut pas être bâti sur cette case.',
+  HARBOR_REQUIRED: 'Améliorez d’abord votre port pour construire ce navire.',
   DECISION_LOCKED: 'Unifiez d’abord le territoire de votre village.',
   DECISION_COOLDOWN: 'Cette décision a déjà été prise récemment.',
   FLEET_REQUIRED:
@@ -161,6 +166,7 @@ const DESCRIPTIONS: Record<Building, string> = {
   smelter: 'Produit du fer',
   barracks: 'Entraîne et accélère votre armée',
   wall: 'Renforce la défense du village',
+  harbor: 'Pêche, et construit les navires (sur la côte)',
 }
 
 /** Rôle de chaque unité, rappelé sur sa fiche. */
@@ -183,7 +189,7 @@ const UNIT_DESCRIPTIONS: Record<Unit, string> = {
 const unitsOf = (n: number) => Object.fromEntries(UNITS.map((unit) => [unit, n])) as Army
 
 /** Village vierge, montré avant la fondation. */
-const EMPTY_LEVELS = Object.fromEntries(BUILDINGS.map((b) => [b, 0])) as Record<Building, number>
+const _EMPTY_LEVELS = Object.fromEntries(BUILDINGS.map((b) => [b, 0])) as Record<Building, number>
 
 /** Durée lisible : « 2 h 05 min 30 s », « 1 min 05 s », ou « 12 s ». */
 function duration(ms: number) {
@@ -311,19 +317,15 @@ export function VillageScreen({ userId }: { userId: string }) {
   // Le stock est extrapolé localement deux fois par seconde, sans interroger le serveur.
   const now = useNow(500)
   const [error, setError] = useState<string | null>(null)
-  // Bâtiment mis en avant, dans la scène 3D comme dans la liste.
+  // Bâtiment mis en avant, sur la carte de la capitale comme dans la liste.
   const [selected, setSelected] = useState<Building | null>(null)
+  // Bâtiment dont on choisit la case, à sa construction.
+  const [placing, setPlacing] = useState<Building | null>(null)
   // Apparence en cours de choix : la scène la montre avant qu'elle soit enregistrée.
   const [draft, setDraft] = useState<VillageStyle | null>(null)
   const [styleError, setStyleError] = useState<string | null>(null)
   const cards = useRef<Partial<Record<Building, HTMLElement | null>>>({})
   const [tab, setTab] = useHashTab(VILLAGE_TABS, 'batiments')
-  // Un clic dans la scène 3D amène la fiche du bâtiment à l'écran.
-  function select(building: Building) {
-    setSelected(building)
-    setTab('batiments')
-    cards.current[building]?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
-  }
 
   // COMMANDES : chaque réponse contient la vue à jour, ou une erreur.
   async function found(name: string) {
@@ -331,7 +333,24 @@ export function VillageScreen({ userId }: { userId: string }) {
     handle(await res.json())
   }
   async function upgrade(building: Building) {
+    // Un bâtiment à poser sur la carte demande d'abord sa case.
+    if (
+      view?.placesBuildings &&
+      PLACED_BUILDINGS.includes(building) &&
+      !view.placements[building]
+    ) {
+      setPlacing(building)
+      setError(null)
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+      return
+    }
     const res = await client.village.upgrade.$post({ json: { building } })
+    handle(await res.json())
+  }
+  /** Construit un bâtiment sur la case choisie. */
+  async function build(building: Building, tileId: string) {
+    const res = await client.village.upgrade.$post({ json: { building, tileId } })
+    setPlacing(null)
     handle(await res.json())
   }
   async function upgradeColony(colonyId: string, building: ColonyBuilding | 'wall') {
@@ -411,10 +430,6 @@ export function VillageScreen({ userId }: { userId: string }) {
     return (
       <>
         {title}
-        <VillageScene
-          levels={EMPTY_LEVELS}
-          overlay={<span className="hint">Une île vous attend. Glissez pour l'explorer.</span>}
-        />
         <Reveal className="panel found" delay={0.15} label="Fondation">
           <form
             onSubmit={(e) => {
@@ -459,36 +474,39 @@ export function VillageScreen({ userId }: { userId: string }) {
       badge: view.tiles.length || undefined,
     },
   ]
-  const labels = Object.fromEntries(BUILDINGS.map((b) => [b, look(b).label]))
+  const _labels = Object.fromEntries(BUILDINGS.map((b) => [b, look(b).label]))
   return (
     <>
       {title}
-      <VillageScene
-        name={view.name}
-        look={sceneLook(style ?? view.style)}
-        levels={view.levels}
-        labels={labels}
-        selected={selected}
-        onSelect={(b) => select(b as Building)}
-        overlay={
-          <>
-            <span className="hint">
-              Glissez pour pivoter · molette pour zoomer · cliquez un bâtiment
-            </span>
-            {selected && (
-              <motion.button
-                type="button"
-                className="ghost"
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                onClick={() => setSelected(null)}
-              >
-                Vue d'ensemble
-              </motion.button>
-            )}
-          </>
-        }
-      />
+      {view.placesBuildings && view.home ? (
+        <section className="panel capital" aria-label="Carte de la capitale">
+          <CapitalMap
+            home={view.home}
+            seed={view.seed}
+            placements={view.placements}
+            selected={selected}
+            candidates={
+              placing
+                ? placementCandidates(placing, view.home, view.seed, [
+                    ...(Object.values(view.placements) as string[]),
+                    ...view.colonies.map((colony) => colony.tileId),
+                  ])
+                : undefined
+            }
+            onPick={(tileId) => placing && build(placing, tileId)}
+          />
+          <p className="muted">
+            {placing
+              ? `Choisissez la case de votre ${look(placing).label.toLowerCase()} : le pourcentage est son bonus de production, selon le terrain de la case et de ses voisines.`
+              : `Chaque bâtiment se bâtit sur une case à ${BUILD_RADIUS} cases au plus de la capitale. Son terrain favori, sous lui et autour, en augmente la production.`}
+          </p>
+          {placing && (
+            <button type="button" className="ghost" onClick={() => setPlacing(null)}>
+              Annuler
+            </button>
+          )}
+        </section>
+      ) : null}
 
       <Tabs items={tabs} value={tab} onChange={setTab} label="Sections du village" />
 
@@ -533,6 +551,13 @@ export function VillageScreen({ userId }: { userId: string }) {
                       <span>
                         <span className="b-name">{look(b).label}</span>
                         <p className="b-desc">{DESCRIPTIONS[b]}</p>
+                        {view.placements[b] && (
+                          <p className="b-desc">
+                            {placementLabel(view.placements[b], view.seed)}
+                            {(view.bonuses[b] ?? 0) > 0 &&
+                              ` · +${Math.round((view.bonuses[b] ?? 0) * 100)} % de production`}
+                          </p>
+                        )}
                       </span>
                     </span>
                     <AnimatePresence mode="popLayout">
@@ -687,7 +712,7 @@ const SEASON_ICONS: Record<Season, string> = {
 }
 
 /** Couleurs de la scène 3D, déduites de l'apparence choisie. */
-const sceneLook = (style: VillageStyle) => ({
+const _sceneLook = (style: VillageStyle) => ({
   roof: ROOF_COLORS[style.roof],
   roof2: ROOF_COLORS[style.roof2 ?? 'blue'],
   banner: BANNER_COLORS[style.banner],
@@ -1788,7 +1813,7 @@ const capped = (units: Army, army: Army) =>
  * Écran de la Carte : carte hexagonale du royaume, terres, raids et expéditions. Un
  * administrateur peut y tirer une nouvelle carte.
  */
-export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin?: boolean }) {
+export function WarScreen({ userId }: { userId: string }) {
   const { view, setView, refresh, status } = useVillage()
   const now = useNow(250)
   const [error, setError] = useState<string | null>(null)
@@ -2806,43 +2831,41 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
 
   // Contenu du volet : la case, le village ou le bourg choisi, sinon le menu ouvert.
   const tileContent = selected ? (
-    <>
-      {village && !village.me ? (
-        villagePanel(village)
-      ) : boroughTarget ? (
-        boroughPanel(boroughTarget)
-      ) : village?.me ? (
-        <>
-          <span className="eyebrow">Votre village</span>
-          <h2>{village.name}</h2>
-          {titleOf(view.rank) && (
-            <span className="title-chip">
-              <Icon name="crown" /> {titleOf(view.rank)}
-            </span>
-          )}
-          <Unification
-            site={tileIdOf(home)}
-            position={territory?.position}
-            onUnified={unified}
-            onMissing={setMissing}
-          />
-          <Decisions
-            view={view}
-            now={now}
-            position={territory?.position}
-            onView={setView}
-            onDone={unified}
-          />
-          <p className="muted">
-            Les cases éclaircies sont à portée d'expédition : {EXPEDITION_RANGE} cases autour du
-            village, {COLONY_RANGE} autour de chaque colonie et {UNIFIED_REACH} autour des terres
-            unifiées.
-          </p>
-        </>
-      ) : selected && hex ? (
-        tilePanel(selected, hex)
-      ) : null}
-    </>
+    village && !village.me ? (
+      villagePanel(village)
+    ) : boroughTarget ? (
+      boroughPanel(boroughTarget)
+    ) : village?.me ? (
+      <>
+        <span className="eyebrow">Votre village</span>
+        <h2>{village.name}</h2>
+        {titleOf(view.rank) && (
+          <span className="title-chip">
+            <Icon name="crown" /> {titleOf(view.rank)}
+          </span>
+        )}
+        <Unification
+          site={tileIdOf(home)}
+          position={territory?.position}
+          onUnified={unified}
+          onMissing={setMissing}
+        />
+        <Decisions
+          view={view}
+          now={now}
+          position={territory?.position}
+          onView={setView}
+          onDone={unified}
+        />
+        <p className="muted">
+          Les cases éclaircies sont à portée d'expédition : {EXPEDITION_RANGE} cases autour du
+          village, {COLONY_RANGE} autour de chaque colonie et {UNIFIED_REACH} autour des terres
+          unifiées.
+        </p>
+      </>
+    ) : selected && hex ? (
+      tilePanel(selected, hex)
+    ) : null
   ) : null
   const menuContent =
     menu === 'army' ? (
@@ -3029,6 +3052,11 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
             selected={selected}
             onSelect={choose}
             highlight={missing}
+            buildings={Object.entries(view.placements).map(([building, tileId]) => ({
+              tileId: tileId as string,
+              icon: look(building).icon,
+              label: look(building).label,
+            }))}
           />
           {/* Nouvelle carte : le village n'y est pas encore, le joueur choisit de la rejoindre. */}
           {unplaced && (

@@ -26,7 +26,7 @@ export default async function GameLayout({ children }: { children: ReactNode }) 
   // ses ressources ; le signal de présence, qui place le village sur la carte des autres
   // joueurs, et les notifications de succès.
   return (
-    <VillageProvider userId={user.id}>
+    <VillageProvider userId={current.seatId}>
       <AppShell
         userName={user.name}
         isAdmin={user.isAdmin === true}

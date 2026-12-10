@@ -4,7 +4,6 @@ import {
   type Conquest,
   type ExpeditionMarch,
   TERRITORY_TOPICS,
-  type WorldReset,
 } from '@/modules/territory/contracts'
 import { withOptimisticRetry } from '@/platform/event-store/retry'
 import type { NewMessage } from '@/platform/outbox/outbox'

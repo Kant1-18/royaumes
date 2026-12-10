@@ -7,7 +7,6 @@ import { Affordability, affordable, Cost } from '@/ui/cost'
 import { Entity } from '@/ui/entity'
 import { AnimatedNumber, AnimatePresence, motion, Reveal, rise, SPRING, stagger } from '@/ui/motion'
 import { useResources } from '@/ui/resources'
-import { type ForgeJob, ForgeScene } from '@/ui/scene'
 import { look } from '@/ui/theme'
 import type { ForgeApi } from './api'
 import {
@@ -89,7 +88,7 @@ function remaining(ms: number) {
 const progressOf = (left: number, duration: number) => Math.min(1, Math.max(0, 1 - left / duration))
 
 /** Libellés des objets, affichés par la scène 3D. */
-const LABELS = Object.fromEntries(RECIPES.map((recipe) => [recipe, look(recipe).label]))
+const _LABELS = Object.fromEntries(RECIPES.map((recipe) => [recipe, look(recipe).label]))
 
 /** Ressources restituées, pour une commande annulée ou expirée : « 30 bois, 10 pierre ». */
 function refundText(order: OrderView) {
@@ -177,25 +176,6 @@ export function ForgeScreen({ userId }: { userId: string }) {
   const cancel = async (orderId: string) =>
     handle(await client.orders[':orderId'].cancel.$post({ param: { orderId } }))
 
-  // Fabrications illustrées par la scène 3D : l'avancement est déduit de l'échéance.
-  const jobs: ForgeJob[] = (view?.orders ?? []).flatMap((order): ForgeJob[] => {
-    if (order.status === 'forging') {
-      const duration = RECIPE_CATALOG[order.recipe].durationMs
-      const left = order.readyAt === null ? duration : order.readyAt - now
-      return [
-        {
-          id: order.orderId,
-          recipe: order.recipe,
-          status: 'forging' as const,
-          progress: progressOf(left, duration),
-        },
-      ]
-    }
-    if (order.status === 'paying')
-      return [{ id: order.orderId, recipe: order.recipe, status: 'paying' as const, progress: 0 }]
-    return []
-  })
-
   const title = (
     <div className="screen-head">
       <div>
@@ -220,27 +200,11 @@ export function ForgeScreen({ userId }: { userId: string }) {
   // Chargement en cours.
   if (!view) return title
 
-  const scene = (
-    <ForgeScene
-      capacity={view.capacity}
-      jobs={jobs}
-      inventory={view.inventory}
-      recipes={RECIPES}
-      labels={LABELS}
-      top={
-        view.capacity > 0 ? (
-          <span className="hint">Glissez pour tourner autour de l'atelier</span>
-        ) : undefined
-      }
-    />
-  )
-
   // Forge non construite : le joueur est renvoyé vers son village.
   if (view.capacity === 0) {
     return (
       <>
         {title}
-        {scene}
         <Reveal className="panel" delay={0.1} label="Forge à construire">
           <p>
             Le four est éteint. Construisez la forge de votre <Link href="/village">village</Link>{' '}
@@ -260,7 +224,6 @@ export function ForgeScreen({ userId }: { userId: string }) {
   return (
     <>
       {title}
-      {scene}
 
       <section className="panel" aria-label="Recettes">
         <h2>Recettes</h2>

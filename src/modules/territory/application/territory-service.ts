@@ -997,7 +997,7 @@ export function createTerritoryService(
    */
   async function realmLands(playerId: string) {
     const g = scopeOf(playerId)
-    const deps = nobilityRepository()
+    const _deps = nobilityRepository()
     const places = (await g.sites()).filter((place) => place.playerId === playerId)
     const village = places.find((place) => place.kind === 'village')
     const start = village ? hexOf(village.tileId) : null
@@ -1050,7 +1050,7 @@ export function createTerritoryService(
    * n'est gagné.
    */
   async function unifyRealm(playerId: string): Promise<UnifyResult> {
-    const g = scopeOf(playerId)
+    const _g = scopeOf(playerId)
     const deps = nobilityRepository()
     const result = await withOptimisticRetry(async (): Promise<UnifyResult> => {
       const realm = await realmLands(playerId)

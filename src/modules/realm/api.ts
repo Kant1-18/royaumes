@@ -46,6 +46,9 @@ const STATUS: Record<DomainError['code'], 404 | 409 | 422> = {
   SETTLER_REQUIRED: 422,
   SETTLER_RESERVED: 422,
   FLEET_REQUIRED: 422,
+  PLACEMENT_REQUIRED: 422,
+  PLACEMENT_INVALID: 422,
+  HARBOR_REQUIRED: 409,
   DECISION_LOCKED: 409,
   DECISION_COOLDOWN: 409,
 }
@@ -119,9 +122,11 @@ export function createRealmApi(
       })
 
       .post('/village/upgrade', validateJson(UpgradeBuildingInput), async (c) => {
+        const { building, tileId } = c.req.valid('json')
         const result = await service.execute(c.var.userId, {
           type: 'UpgradeBuilding',
-          building: c.req.valid('json').building,
+          building,
+          ...(tileId ? { tileId } : {}),
         })
         return result.ok
           ? c.json({ view: result.view })

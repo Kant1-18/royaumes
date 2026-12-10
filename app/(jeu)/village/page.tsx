@@ -1,5 +1,5 @@
 import { headers } from 'next/headers'
-import { currentUser } from '@/bootstrap/server'
+import { currentSeat } from '@/bootstrap/server'
 import { VillageScreen } from '@/modules/realm/ui'
 
 /**
@@ -8,6 +8,7 @@ import { VillageScreen } from '@/modules/realm/ui'
  * La mise en page du groupe (jeu) garantit qu'un joueur est connecté.
  */
 export default async function VillagePage() {
-  const user = await currentUser(await headers())
-  return <VillageScreen userId={user?.id ?? ''} />
+  const incoming = await headers()
+  const seat = await currentSeat(incoming)
+  return <VillageScreen userId={seat} />
 }

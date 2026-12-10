@@ -11,7 +11,6 @@ import {
   shortestPath,
   tileIdOf,
   type VillageView,
-  yieldOf,
 } from '@/modules/realm/contracts'
 import type { TerritoryMap } from '@/modules/territory/contracts'
 import { createTestApi } from './testing'

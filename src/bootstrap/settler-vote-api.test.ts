@@ -6,7 +6,6 @@ import {
   hexDistance,
   isClaimable,
   MAP_SIZE,
-  type ResetVoteStatus,
   SETTLE_CLEARANCE,
   shortestPath,
   tileIdOf,

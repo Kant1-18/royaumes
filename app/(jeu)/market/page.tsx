@@ -1,5 +1,5 @@
 import { headers } from 'next/headers'
-import { currentUser } from '@/bootstrap/server'
+import { currentSeat } from '@/bootstrap/server'
 import { MarketScreen } from '@/modules/market/ui'
 
 /**
@@ -8,6 +8,7 @@ import { MarketScreen } from '@/modules/market/ui'
  * La mise en page du groupe (jeu) garantit qu'un joueur est connecté.
  */
 export default async function MarketPage() {
-  const user = await currentUser(await headers())
-  return <MarketScreen userId={user?.id ?? ''} />
+  const incoming = await headers()
+  const seat = await currentSeat(incoming)
+  return <MarketScreen userId={seat} />
 }

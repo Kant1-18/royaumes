@@ -1,5 +1,5 @@
 import { headers } from 'next/headers'
-import { currentUser } from '@/bootstrap/server'
+import { currentSeat } from '@/bootstrap/server'
 import { ForgeScreen } from '@/modules/forge/ui'
 
 /**
@@ -8,6 +8,7 @@ import { ForgeScreen } from '@/modules/forge/ui'
  * La mise en page du groupe (jeu) garantit qu'un joueur est connecté.
  */
 export default async function ForgePage() {
-  const user = await currentUser(await headers())
-  return <ForgeScreen userId={user?.id ?? ''} />
+  const incoming = await headers()
+  const seat = await currentSeat(incoming)
+  return <ForgeScreen userId={seat} />
 }

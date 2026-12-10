@@ -21,14 +21,15 @@ export const BUILDINGS = [
   'smelter',
   'barracks',
   'wall',
+  'harbor',
 ] as const
 export type Building = (typeof BUILDINGS)[number]
 
 /** Niveau de chaque bâtiment (0 : non construit). */
 export type Levels = Record<Building, number>
 
-/** Niveau maximal d'un bâtiment. */
-export const MAX_LEVEL = 100
+/** Niveau maximal d'un bâtiment : une partie se joue sur vingt niveaux. */
+export const MAX_LEVEL = 20
 
 /**
  * Pour chaque bâtiment : la ressource produite, la production par minute
@@ -50,6 +51,8 @@ export const CATALOG: Record<
   smelter: { produces: 'iron', perMinute: 3, baseCost: { wood: 90, stone: 60 } },
   barracks: { produces: null, perMinute: 0, baseCost: { wood: 100, stone: 80, food: 40 } },
   wall: { produces: null, perMinute: 0, baseCost: { wood: 40, stone: 150 } },
+  // Le port, sur la côte : il pêche, et ouvre les chantiers des navires.
+  harbor: { produces: 'food', perMinute: 5, baseCost: { wood: 150, stone: 60 } },
 }
 
 /**
@@ -59,7 +62,7 @@ export const CATALOG: Record<
  * et le niveau 100 reste un objectif de longue haleine.
  */
 export const COST_EXPONENT = 1.5
-export const COST_GROWTH = 1.05
+export const COST_GROWTH = 1.3
 
 /**
  * Stock et niveaux d'un village au moment de sa fondation. Les bâtiments ajoutés après les
@@ -76,6 +79,7 @@ export const STARTING_LEVELS: Levels = {
   smelter: 0,
   barracks: 0,
   wall: 0,
+  harbor: 0,
 }
 
 // ---------------------------------------------------------------------------
@@ -125,6 +129,8 @@ export const UNIT_CATALOG: Record<
     carry: number
     msPerTile: number
     barracks: number
+    /** Navires : niveau de port requis. */
+    harbor?: number
     equipment: Equipment | null
   }
 > = {
@@ -240,6 +246,7 @@ export const UNIT_CATALOG: Record<
     carry: 100,
     msPerTile: 3_500,
     barracks: 6,
+    harbor: 1,
     equipment: null,
   },
   warship: {
@@ -250,6 +257,7 @@ export const UNIT_CATALOG: Record<
     carry: 20,
     msPerTile: 3_500,
     barracks: 9,
+    harbor: 3,
     equipment: null,
   },
 }

@@ -5,6 +5,14 @@
  * Ce fichier est écrit en TypeScript pur : il n'importe que le catalogue et les règles de
  * guerre du domaine.
  */
+
+import {
+  autoPlace,
+  buildingBonus,
+  PLACED_BUILDINGS,
+  placementError,
+  placesBuildings,
+} from './capital'
 import {
   type Army,
   BANNER_COLORS,
@@ -93,6 +101,8 @@ export interface VillageState {
   founded: boolean
   /** Mode de vie du seigneur, choisi à l'entrée dans la partie ; absent dans l'archive. */
   lifestyle?: Lifestyle
+  /** Case de chaque bâtiment de la capitale, dans une partie (absente dans l'archive). */
+  placements?: Partial<Record<Building, string>>
   name: string
   /**
    * Case du village, choisie à la fondation. Null pour un village fondé avant que la case ne
@@ -353,6 +363,7 @@ export const initialState: VillageState = {
     smelter: 0,
     barracks: 0,
     wall: 0,
+    harbor: 0,
   },
   asOf: 0,
   transfers: {},
@@ -386,6 +397,8 @@ export type VillageEvent =
         seed?: MapSeed
         /** Mode de vie du seigneur, choisi à l'entrée dans la partie. */
         lifestyle?: Lifestyle
+        /** Cases des bâtiments de départ, posés à la fondation de la capitale. */
+        placements?: Partial<Record<Building, string>>
       }
     }
   /**
@@ -423,7 +436,14 @@ export type VillageEvent =
     }
   | {
       type: 'BuildingUpgraded'
-      data: { building: Building; toLevel: number; cost: Partial<Stock>; at: number }
+      data: {
+        building: Building
+        toLevel: number
+        cost: Partial<Stock>
+        at: number
+        /** Construction d'un bâtiment posé sur la carte : sa case. */
+        tileId?: string
+      }
     }
   // Mouvements de ressources demandés par un autre module (TD9). Chacun porte l'identifiant
   // du mouvement, choisi par le demandeur, qui permet d'en reconnaître un doublon.
@@ -663,7 +683,8 @@ export type VillageCommand =
       /** L'or complète les ressources qui manquent. */
       withGold?: boolean
     }
-  | { type: 'UpgradeBuilding'; building: Building }
+  /** tileId : case où poser le bâtiment, à sa construction (dans une partie). */
+  | { type: 'UpgradeBuilding'; building: Building; tileId?: string }
   | {
       type: 'TrainUnits'
       unit: Unit
@@ -873,6 +894,11 @@ export type DomainError =
   | { code: 'SETTLER_RESERVED' }
   /** La mer ne s'atteint qu'en flotte : des navires qui portent toutes les troupes. */
   | { code: 'FLEET_REQUIRED' }
+  /** Un bâtiment se pose sur une case proche de la capitale, à sa construction. */
+  | { code: 'PLACEMENT_REQUIRED' }
+  | { code: 'PLACEMENT_INVALID'; reason: string }
+  /** Les navires se construisent au port. */
+  | { code: 'HARBOR_REQUIRED'; unit: Unit; level: number }
   /** Les décisions s'ouvrent avec l'unification du territoire du village. */
   | { code: 'DECISION_LOCKED' }
   /** Décision déjà prise récemment : elle se reprend à readyAt. */
@@ -898,9 +924,26 @@ export function productionPerMinute(levels: Levels): Stock {
   return rates
 }
 
+/**
+ * Production des bâtiments de la capitale : chacun produit selon son niveau, majorée par le
+ * terrain de sa case et de ses voisines quand il est posé sur la carte.
+ */
+export function capitalProduction(state: VillageState): Stock {
+  const rates = productionPerMinute(state.levels)
+  if (!state.placements) return rates
+  for (const [building, tileId] of Object.entries(state.placements)) {
+    const { produces, perMinute } = CATALOG[building as Building]
+    const hex = tileId ? hexOf(tileId) : null
+    if (!produces || !hex) continue
+    const bonus = buildingBonus(building as Building, hex, state.seed)
+    rates[produces] += perMinute * state.levels[building as Building] * bonus
+  }
+  return rates
+}
+
 /** Production par minute d'un village : ses bâtiments, ses colonies, puis les cases qu'il tient. */
 export function ratesOf(state: VillageState): Stock {
-  const rates = productionPerMinute(state.levels)
+  const rates = capitalProduction(state)
   for (const colony of Object.values(state.colonies)) {
     const extra = productionPerMinute(colony.levels)
     for (const resource of RESOURCES) rates[resource] += extra[resource]
@@ -987,6 +1030,7 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
         world: event.data.world ?? 0,
         seed: event.data.seed ?? 0,
         ...(event.data.lifestyle ? { lifestyle: event.data.lifestyle } : {}),
+        ...(event.data.placements ? { placements: event.data.placements } : {}),
         stock: { ...STARTING_STOCK },
         levels: { ...STARTING_LEVELS },
         asOf: event.data.at,
@@ -1008,6 +1052,14 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
         ...current,
         stock,
         levels: { ...current.levels, [event.data.building]: event.data.toLevel },
+        ...(event.data.tileId
+          ? {
+              placements: {
+                ...(current.placements ?? {}),
+                [event.data.building]: event.data.tileId,
+              },
+            }
+          : {}),
       }
     }
 
@@ -1781,6 +1833,18 @@ export function decide(state: VillageState, command: VillageCommand, now: number
               ...(command.home ? { home: command.home } : {}),
               ...(command.world ? { world: command.world, seed: command.seed ?? 0 } : {}),
               ...(command.lifestyle ? { lifestyle: command.lifestyle } : {}),
+              // Les bâtiments de départ sont posés au mieux autour de la capitale.
+              ...(command.home && placesBuildings(command.seed ?? 0)
+                ? {
+                    placements: autoPlace(
+                      BUILDINGS.filter(
+                        (b) => STARTING_LEVELS[b] > 0 && PLACED_BUILDINGS.includes(b),
+                      ),
+                      command.home,
+                      command.seed ?? 0,
+                    ),
+                  }
+                : {}),
             },
           },
         ],
@@ -1792,9 +1856,31 @@ export function decide(state: VillageState, command: VillageCommand, now: number
       if (level >= MAX_LEVEL) {
         return { ok: false, error: { code: 'MAX_LEVEL_REACHED', building: command.building } }
       }
+      // Dans une partie, un bâtiment se pose sur une case proche de la capitale, à sa
+      // construction : son terrain, et celui de ses voisines, en augmentent la production.
+      const { building } = command
+      const placing =
+        placesBuildings(state.seed) &&
+        PLACED_BUILDINGS.includes(building) &&
+        !state.placements?.[building]
+      if (placing) {
+        if (!command.tileId) return { ok: false, error: { code: 'PLACEMENT_REQUIRED' } }
+        const taken = [
+          ...(Object.values(state.placements ?? {}) as string[]),
+          ...Object.values(state.colonies).map((colony) => colony.tileId),
+        ]
+        const reason = placementError(
+          building,
+          command.tileId,
+          homeOf(state, ''),
+          state.seed,
+          taken,
+        )
+        if (reason) return { ok: false, error: { code: 'PLACEMENT_INVALID', reason } }
+      }
       // Le stock est évalué à l'instant de la commande, production comprise.
       const current = accrue(state, now)
-      const cost = upgradeCost(command.building, level)
+      const cost = upgradeCost(building, level)
       const missing = missingFor(current.stock, cost)
       if (Object.keys(missing).length > 0) {
         return { ok: false, error: { code: 'INSUFFICIENT_RESOURCES', missing } }
@@ -1806,7 +1892,13 @@ export function decide(state: VillageState, command: VillageCommand, now: number
         events: [
           {
             type: 'BuildingUpgraded',
-            data: { building: command.building, toLevel: level + 1, cost, at: now },
+            data: {
+              building,
+              toLevel: level + 1,
+              cost,
+              at: now,
+              ...(placing && command.tileId ? { tileId: command.tileId } : {}),
+            },
           },
         ],
       }
@@ -1836,6 +1928,10 @@ export function decide(state: VillageState, command: VillageCommand, now: number
       const required = UNIT_CATALOG[unit].barracks
       if (state.levels.barracks < required) {
         return { ok: false, error: { code: 'BARRACKS_REQUIRED', unit, level: required } }
+      }
+      const harbor = UNIT_CATALOG[unit].harbor ?? 0
+      if (state.levels.harbor < harbor) {
+        return { ok: false, error: { code: 'HARBOR_REQUIRED', unit, level: harbor } }
       }
       if (!Number.isInteger(count) || count < 1 || count > MAX_BATCH) {
         return { ok: false, error: { code: 'INVALID_COUNT', max: MAX_BATCH } }
@@ -2621,6 +2717,11 @@ export interface VillageView {
   home: Hex | null
   /** Vrai tant que le joueur n'a pas rejoint la carte courante : son village n'y est pas. */
   unplaced: boolean
+  /** Bâtiments posés sur la carte : leur case, et leur bonus de production (une part). */
+  placements: Partial<Record<Building, string>>
+  bonuses: Partial<Record<Building, number>>
+  /** Vrai dans une partie : chaque bâtiment se pose sur une case à sa construction. */
+  placesBuildings: boolean
   /** Village conquis par un autre joueur : à replacer en rejoignant la carte. */
   ousted: boolean
   name: string
@@ -2724,6 +2825,14 @@ export function toView(state: VillageState, now: number): VillageView {
     name: current.name,
     home: current.home,
     unplaced: current.unplaced === true,
+    placements: current.placements ?? {},
+    bonuses: Object.fromEntries(
+      Object.entries(current.placements ?? {}).flatMap(([building, tileId]) => {
+        const hex = tileId ? hexOf(tileId) : null
+        return hex ? [[building, buildingBonus(building as Building, hex, current.seed)]] : []
+      }),
+    ),
+    placesBuildings: placesBuildings(current.seed),
     ousted: current.ousted === true,
     world: current.world,
     seed: current.seed,

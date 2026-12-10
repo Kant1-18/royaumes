@@ -9,7 +9,6 @@ import { Affordability, affordable, Cost } from '@/ui/cost'
 import { Entity } from '@/ui/entity'
 import { AnimatePresence, motion, SPRING } from '@/ui/motion'
 import { useResources } from '@/ui/resources'
-import { MarketScene, type MarketStall } from '@/ui/scene'
 import { look } from '@/ui/theme'
 import type { MarketApi } from './api'
 import {
@@ -75,7 +74,7 @@ function AmountsText({ amounts }: { amounts: Amounts }) {
 }
 
 /** Quantités de biens en texte simple, pour les étiquettes de la scène : « 50 bois ». */
-function amountsLabel(amounts: Amounts) {
+function _amountsLabel(amounts: Amounts) {
   return Object.entries(amounts)
     .map(([good, amount]) => `${amount} ${look(good).label.toLowerCase()}`)
     .join(', ')
@@ -203,11 +202,10 @@ export function MarketScreen({ userId }: { userId: string }) {
     </>
   )
 
-  // Sélection partagée entre la scène 3D et les listes : un étal choisi en 3D fait défiler
-  // la liste jusqu'à son offre.
+  // Offre mise en avant dans les listes.
   const [selected, setSelected] = useState<string | null>(null)
   const rows = useRef(new Map<string, HTMLLIElement>())
-  const pick = (id: string) => {
+  const _pick = (id: string) => {
     setSelected(id)
     rows.current.get(id)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
   }
@@ -215,15 +213,6 @@ export function MarketScreen({ userId }: { userId: string }) {
     if (element) rows.current.set(id, element)
     else rows.current.delete(id)
   }
-
-  const stalls: MarketStall[] = [...mine, ...others].map((offer) => ({
-    id: offer.offerId,
-    give: offer.give,
-    want: offer.want,
-    mine: offer.mine,
-    pending: offer.status !== 'open',
-    label: `${offer.mine ? 'Votre étal' : offer.sellerName} : ${amountsLabel(offer.give)} contre ${amountsLabel(offer.want)}`,
-  }))
 
   const row = (offer: (typeof mine)[number], children: ReactNode) => (
     <motion.li
@@ -261,13 +250,6 @@ export function MarketScreen({ userId }: { userId: string }) {
           </span>
         </span>
       </div>
-
-      <MarketScene
-        stalls={stalls}
-        selected={selected}
-        onSelect={pick}
-        top={<span className="hint">Cliquez sur un étal pour voir son offre</span>}
-      />
 
       <motion.section
         className="panel publish"

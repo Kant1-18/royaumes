@@ -145,7 +145,21 @@ export const FoundVillageInput = z.object({
 /** Corps attendu pour améliorer un bâtiment : un bâtiment du catalogue. */
 export const UpgradeBuildingInput = z.object({
   building: z.enum(BUILDINGS),
+  /** Case où poser le bâtiment, à sa construction (dans une partie). */
+  tileId: z
+    .string()
+    .regex(/^\d{1,3}-\d{1,3}$/)
+    .optional(),
 })
+
+export {
+  BUILD_RADIUS,
+  buildingBonus,
+  FAVOURITE_TERRAINS,
+  PLACED_BUILDINGS,
+  placementCandidates,
+  placesBuildings,
+} from './domain/capital'
 
 /** Corps attendu pour entraîner des unités : une sorte d'unité et un nombre. */
 export const TrainUnitsInput = z.object({

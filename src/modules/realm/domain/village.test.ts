@@ -39,6 +39,7 @@ describe('Village - fondation', () => {
       smelter: 0,
       barracks: 0,
       wall: 0,
+      harbor: 0,
     })
   })
 
@@ -88,19 +89,19 @@ describe('Village - production paresseuse', () => {
 
 describe('Village - amélioration', () => {
   it('applique la règle de coût', () => {
-    expect(upgradeCost('sawmill', 1)).toEqual({ wood: 119, stone: 59 })
-    expect(upgradeCost('sawmill', 2)).toEqual({ wood: 229, stone: 115 })
+    expect(upgradeCost('sawmill', 1)).toEqual({ wood: 147, stone: 74 })
+    expect(upgradeCost('sawmill', 2)).toEqual({ wood: 351, stone: 176 })
   })
 
   it('améliore un bâtiment et déduit son coût', () => {
     const events = eventsOf(
-      decide(replay([founded]), { type: 'UpgradeBuilding', building: 'quarry' }, T0 + minutes(10)),
+      decide(replay([founded]), { type: 'UpgradeBuilding', building: 'quarry' }, T0 + minutes(20)),
     )
     const state = replay([founded, ...events])
 
     expect(state.levels.quarry).toBe(2)
-    // 100 + 10 minutes x 10 = 200 bois, moins 178 pour la carrière.
-    expect(state.stock.wood).toBe(22)
+    // 100 + 20 minutes x 10 = 300 bois, moins 221 pour la carrière.
+    expect(state.stock.wood).toBe(79)
   })
 
   it('indique les ressources manquantes', () => {
