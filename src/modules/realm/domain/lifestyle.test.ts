@@ -19,6 +19,7 @@ function village(lifestyle?: Lifestyle): VillageState {
     ...base,
     stock: { wood: 1e4, stone: 1e4, gold: 1e4, food: 1e4, iron: 1e4 },
     villageUnified: true,
+    rank: 3,
     territory: {
       '1-1': { seq: 1, held: true, unified: true, yield: {} },
       '1-2': { seq: 1, held: true, unified: true, yield: {} },

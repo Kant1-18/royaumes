@@ -15,7 +15,7 @@ export interface LifestyleEffects {
   production: number
   /** Coût des bâtiments, de la capitale comme des bourgs. */
   buildCost: number
-  /** Or rapporté par l'impôt royal. */
+  /** Or rapporté par l'impôt. */
   tax: number
   /** Butin emporté par un raid victorieux. */
   loot: number
@@ -67,7 +67,7 @@ export const LIFESTYLE_TEXTS: Record<Lifestyle, { name: string; bonus: string }>
   },
   stewardship: {
     name: 'Intendance',
-    bonus: '+15 % de production, bâtiments 15 % moins chers, impôt royal majoré',
+    bonus: '+15 % de production, bâtiments 15 % moins chers, impôt majoré',
   },
   diplomacy: {
     name: 'Diplomatie',

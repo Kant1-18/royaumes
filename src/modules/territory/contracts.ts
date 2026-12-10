@@ -149,7 +149,12 @@ export interface OwnedTile {
 }
 
 /** Titres de noblesse, du rang 1 (baron) au rang 6 (roi). */
-export { TITLES, type Title, titleOf } from './domain/nobility'
+export { rankOf, TITLES, type Title, titleOf } from './domain/nobility'
+
+import type { Title as NobleTitle } from './domain/nobility'
+
+/** Titre qui ouvre chaque décision du Territoire. */
+export const DECISION_TITLES: Partial<Record<DecisionId, NobleTitle>> = { 'unify-realm': 'Roi' }
 
 /**
  * Avancement de l'unification du territoire autour d'un lieu : les cases à tenir (toutes les
@@ -187,8 +192,10 @@ export type DecisionId = (typeof DECISIONS)[number]
 /** Décision présentée au joueur : ouverte ou non, et ce qu'elle ferait maintenant. */
 export interface DecisionView {
   id: DecisionId
-  /** Vrai une fois le territoire du village principal unifié. */
+  /** Vrai une fois le territoire du village principal unifié, et le titre requis atteint. */
   unlocked: boolean
+  /** Titre requis, s'il y en a un. */
+  title: NobleTitle | null
   /** Cases que la décision unifierait maintenant. */
   tiles: string[]
 }

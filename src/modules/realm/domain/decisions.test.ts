@@ -20,6 +20,7 @@ function unifiedVillage(): VillageState {
     ...base,
     stock: { wood: 1e4, stone: 1e4, gold: 1e4, food: 1e4, iron: 1e4 },
     villageUnified: true,
+    rank: 3,
     territory: {
       '1-1': { seq: 1, held: true, unified: true, yield: {} },
       '1-2': { seq: 1, held: true, unified: true, yield: {} },
@@ -43,6 +44,18 @@ describe('Décisions du village', () => {
       error: { code: 'DECISION_LOCKED' },
     })
     expect(toView(state, T0).decisions.every((d) => !d.unlocked)).toBe(true)
+  })
+
+  it('réserve l’impôt au comte : il faut trois unifications', () => {
+    const state = { ...unifiedVillage(), rank: 2 }
+    expect(decide(state, { type: 'TakeDecision', decision: 'tax' }, T0)).toMatchObject({
+      ok: false,
+      error: { code: 'TITLE_REQUIRED', rank: 3 },
+    })
+    const tax = toView(state, T0).decisions.find((d) => d.id === 'tax')
+    expect(tax).toMatchObject({ unlocked: false, rank: 3 })
+    // Les autres décisions restent ouvertes dès l'unification du village.
+    expect(toView(state, T0).decisions.find((d) => d.id === 'levy')?.unlocked).toBe(true)
   })
 
   it('lève l’impôt sur les terres unifiées, une fois par délai', () => {

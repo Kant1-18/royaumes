@@ -151,6 +151,7 @@ const ERRORS: Record<ApiError['code'], string> = {
   DECISION_LOCKED: 'Unifiez d’abord le territoire de votre village.',
   DECISION_COOLDOWN: 'Cette décision a déjà été prise récemment.',
   PEACE: 'Paix de départ : aucun raid pendant les 48 premières heures de la partie.',
+  TITLE_REQUIRED: 'Cette décision demande un titre plus élevé.',
   TREATY: 'Un traité vous lie à ce seigneur : rompez-le d’abord, au risque du parjure.',
   WONDER_BUILT: 'Votre Merveille est déjà achevée.',
   WONDER_LOCKED: 'La Merveille demande une capitale plus développée.',
@@ -1144,6 +1145,7 @@ const UNIFY_ERRORS: Record<string, string> = {
   VILLAGE_FIRST: "Unifiez d'abord le territoire de votre village.",
   ALREADY_UNIFIED: 'Ce territoire est déjà unifié.',
   NOTHING_TO_UNIFY: 'Aucune terre reliée à unifier pour le moment.',
+  TITLE_REQUIRED: 'Il faut le titre de roi pour unifier le royaume.',
 }
 
 /**
@@ -1166,7 +1168,7 @@ const DECISION_TEXTS = {
   },
   tax: {
     icon: 'gi-gold',
-    name: 'Impôt royal',
+    name: 'Lever l’impôt',
     text: `Vos terres unifiées paient l’impôt : ${TAX_GOLD_PER_LAND} or par terre. Une fois toutes les ${DECISION_COOLDOWN_MS.tax / 3_600_000} heures.`,
     confirm: null,
   },
@@ -1256,6 +1258,11 @@ function Decisions({
               <Icon name={texts.icon} /> {texts.name}
             </b>
             <p className="muted">{texts.text}</p>
+            {!decision.unlocked && decision.title && unlocked && (
+              <p className="muted">
+                <Icon name="crown" /> Demande le titre de {decision.title.toLowerCase()}.
+              </p>
+            )}
             {decision.unlocked && (
               <button
                 type="button"
@@ -1283,6 +1290,12 @@ function Decisions({
               <Icon name={texts.icon} /> {texts.name}
             </b>
             <p className="muted">{texts.text}</p>
+            {!decision.unlocked && decision.rank > 0 && unlocked && (
+              <p className="muted">
+                <Icon name="crown" /> Demande le titre de{' '}
+                {(titleOf(decision.rank) ?? '').toLowerCase()}.
+              </p>
+            )}
             {decision.unlocked && (
               <>
                 <div className="costs">

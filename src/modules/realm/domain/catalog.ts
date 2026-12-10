@@ -457,6 +457,12 @@ export const COLONY_LEVEL_RATIO = 0.5
 export const VILLAGE_DECISIONS = ['tax', 'levy', 'feast'] as const
 export type VillageDecision = (typeof VILLAGE_DECISIONS)[number]
 
+/**
+ * Rang de noblesse (nombre d'unifications) qu'ouvre chaque décision, en plus de l'unification
+ * du village : lever l'impôt demande le titre de comte (rang 3).
+ */
+export const DECISION_RANKS: Partial<Record<VillageDecision, number>> = { tax: 3 }
+
 /** Délai avant de pouvoir reprendre chaque décision. */
 export const DECISION_COOLDOWN_MS: Record<VillageDecision, number> = {
   tax: 12 * 3_600_000,
@@ -464,7 +470,7 @@ export const DECISION_COOLDOWN_MS: Record<VillageDecision, number> = {
   feast: 24 * 3_600_000,
 }
 
-/** Impôt royal : or levé par terre unifiée. */
+/** Lever l'impôt : or levé par terre unifiée. */
 export const TAX_GOLD_PER_LAND = 25
 
 /** Lever le ban : fantassins levés par terre unifiée, et nourriture pour chacun. */
@@ -492,7 +498,7 @@ export const WONDER_COST: Stock = {
 export const WONDER_LEVEL = 12
 export const WONDER_BUILDINGS = ['sawmill', 'quarry', 'mine', 'farm', 'smelter'] as const
 
-/** Parjure : les décisions coûtent moitié plus, et l'impôt royal rapporte moitié moins. */
+/** Parjure : les décisions coûtent moitié plus, et l'impôt rapporte moitié moins. */
 export const PERJURY_SURCHARGE = 1.5
 
 /** Alliance défensive ou complète : chaque allié majore de 15 % la défense du village. */

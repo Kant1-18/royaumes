@@ -30,6 +30,7 @@ import {
   COST_GROWTH,
   type ColonyBuilding,
   DECISION_COOLDOWN_MS,
+  DECISION_RANKS,
   DEFAULT_STYLE,
   EMBLEMS,
   type Equipment,
@@ -752,7 +753,7 @@ export type VillageCommand =
   | { type: 'CustomizeVillage'; style: VillageStyle }
   /** Achève la Merveille du village. */
   | { type: 'BuildWonder' }
-  /** Prend une décision du village : impôt royal, levée du ban ou grand festin. */
+  /** Prend une décision du village : lever l'impôt, lever le ban ou grand festin. */
   | { type: 'TakeDecision'; decision: VillageDecision }
   /** Relations du seigneur, annoncées par la Diplomatie. */
   | { type: 'SetRelations'; trade: number; perjuredUntil: number | null }
@@ -939,6 +940,8 @@ export type DomainError =
   | { code: 'PEACE'; until: number }
   /** Un traité interdit d'attaquer ce seigneur. */
   | { code: 'TREATY' }
+  /** La décision demande un rang de noblesse plus élevé. */
+  | { code: 'TITLE_REQUIRED'; rank: number }
   /** Merveille : déjà achevée, ou capitale encore trop peu développée. */
   | { code: 'WONDER_BUILT' }
   | { code: 'WONDER_LOCKED'; level: number }
@@ -1844,7 +1847,7 @@ function feastRates(state: VillageState, at: number): Stock {
   return result
 }
 
-/** Terres unifiées que tient le village : elles fondent l'impôt royal et la levée du ban. */
+/** Terres unifiées que tient le village : elles fondent l'impôt et la levée du ban. */
 const unifiedLands = (state: VillageState) =>
   Object.values(state.territory).filter((tile) => tile.held && tile.unified).length
 
@@ -1904,7 +1907,10 @@ function baseOffer(
 /** Décision présentée au joueur : ouverte ou non, son délai, son coût et ce qu'elle rapporte. */
 export interface VillageDecisionView {
   id: VillageDecision
+  /** Ouverte : territoire du village unifié, et rang requis atteint. */
   unlocked: boolean
+  /** Rang de noblesse requis (0 : aucun titre). */
+  rank: number
   readyAt: number
   cost: Partial<Stock>
   gain: Partial<Stock>
@@ -2414,6 +2420,10 @@ export function decide(state: VillageState, command: VillageCommand, now: number
       if (!state.founded) return { ok: false, error: { code: 'NOT_FOUNDED' } }
       if (!state.villageUnified) return { ok: false, error: { code: 'DECISION_LOCKED' } }
       const { decision } = command
+      const needed = DECISION_RANKS[decision] ?? 0
+      if ((state.rank ?? 0) < needed) {
+        return { ok: false, error: { code: 'TITLE_REQUIRED', rank: needed } }
+      }
       const readyAt = decisionReadyAt(state, decision)
       if (readyAt > now) return { ok: false, error: { code: 'DECISION_COOLDOWN', readyAt } }
       const current = accrue(state, now)
@@ -2896,7 +2906,7 @@ export interface VillageView {
   rank: number
   /** Merveille : son coût, et l'instant de son achèvement (null tant qu'elle ne l'est pas). */
   wonder: { cost: Partial<Stock>; level: number; builtAt: number | null }
-  /** Décisions du village : impôt royal, levée du ban, grand festin. */
+  /** Décisions du village : lever l'impôt, lever le ban, grand festin. */
   decisions: VillageDecisionView[]
   /** Instant auquel la vue a été calculée. */
   asOf: number
@@ -3018,7 +3028,8 @@ export function toView(state: VillageState, now: number): VillageView {
     },
     decisions: VILLAGE_DECISIONS.map((id) => ({
       id,
-      unlocked: current.villageUnified === true,
+      unlocked: current.villageUnified === true && (current.rank ?? 0) >= (DECISION_RANKS[id] ?? 0),
+      rank: DECISION_RANKS[id] ?? 0,
       readyAt: decisionReadyAt(current, id),
       ...decisionOffer(current, id, now),
       ...(id === 'feast' && current.feast && current.feast.until > now

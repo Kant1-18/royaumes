@@ -18,6 +18,10 @@ export const EMPEROR_RANK = 11
  * Titre attaché à un rang (nombre d'unifications) ; null sans unification. Le roi le reste
  * jusqu'à ce que son village et dix colonies soient unifiés : il devient alors empereur.
  */
+/** Rang qui donne un titre : le nombre d'unifications. */
+export const rankOf = (title: Title) =>
+  title === 'Empereur' ? EMPEROR_RANK : TITLES.indexOf(title) + 1
+
 export function titleOf(rank: number): Title | null {
   if (rank <= 0) return null
   if (rank >= EMPEROR_RANK) return 'Empereur'
@@ -93,6 +97,8 @@ export type NobilityCommand =
 
 export type NobilityError =
   | { code: 'ALREADY_UNIFIED' }
+  /** La décision demande un titre que le joueur n'a pas encore. */
+  | { code: 'TITLE_REQUIRED'; title: Title }
   | { code: 'VILLAGE_FIRST' }
   | { code: 'NOTHING_TO_UNIFY' }
 

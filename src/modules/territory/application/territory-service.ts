@@ -34,6 +34,7 @@ import { withOptimisticRetry } from '@/platform/event-store/retry'
 import type { NewMessage } from '@/platform/outbox/outbox'
 import {
   type Conquest,
+  DECISION_TITLES,
   type DecisionView,
   type ExpeditionArrival,
   type ExpeditionMarch,
@@ -47,7 +48,13 @@ import {
   type WorldReset,
 } from '../contracts'
 import { type March, returnDelay, stepDelay, stepOutcome } from '../domain/march'
-import { current as currentNobility, decideNobility, type NobilityError } from '../domain/nobility'
+import {
+  current as currentNobility,
+  decideNobility,
+  type NobilityError,
+  rankOf,
+  type Title,
+} from '../domain/nobility'
 import { decide, headcount, type Rules, type TileEvent, type Units } from '../domain/tile'
 import {
   type MarchRepository,
@@ -1116,13 +1123,21 @@ export function createTerritoryService(
     const deps = nobilityRepository()
     const { world } = await g.world()
     const { state } = await deps.nobility.load(playerId)
-    const unlocked = Object.values(currentNobility(state, world).sites).some(
-      (site) => site.kind === 'village',
-    )
-    const realm = unlocked ? await realmLands(playerId) : null
+    const sites = currentNobility(state, world).sites
+    const unlocked = Object.values(sites).some((site) => site.kind === 'village')
+    const rank = Object.keys(sites).length
+    // Unifier le royaume demande en outre le titre de roi.
+    const royal = DECISION_TITLES['unify-realm'] as Title
+    const realmOpen = unlocked && rank >= rankOf(royal)
+    const realm = realmOpen ? await realmLands(playerId) : null
     return [
-      { id: 'unify-realm', unlocked, tiles: realm?.lands ?? [] },
-      { id: 'recall-garrisons', unlocked, tiles: unlocked ? await garrisonedLands(playerId) : [] },
+      { id: 'unify-realm', unlocked: realmOpen, title: royal, tiles: realm?.lands ?? [] },
+      {
+        id: 'recall-garrisons',
+        unlocked,
+        title: null,
+        tiles: unlocked ? await garrisonedLands(playerId) : [],
+      },
     ]
   }
 
@@ -1138,6 +1153,10 @@ export function createTerritoryService(
       const realm = await realmLands(playerId)
       if (!realm) return { ok: false, error: { code: 'NOT_FOUND' } }
       const { state, version } = await deps.nobility.load(playerId)
+      const royal = DECISION_TITLES['unify-realm'] as Title
+      if (Object.keys(currentNobility(state, realm.world).sites).length < rankOf(royal)) {
+        return { ok: false, error: { code: 'TITLE_REQUIRED', title: royal } }
+      }
       const unificationId = crypto.randomUUID()
       const decision = decideNobility(
         state,

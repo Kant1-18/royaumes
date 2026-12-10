@@ -48,6 +48,7 @@ const STATUS: Record<DomainError['code'], 404 | 409 | 422> = {
   FLEET_REQUIRED: 422,
   PEACE: 409,
   TREATY: 409,
+  TITLE_REQUIRED: 409,
   WONDER_BUILT: 409,
   WONDER_LOCKED: 409,
   PLACEMENT_REQUIRED: 422,
@@ -85,7 +86,7 @@ export function createRealmApi(
       // Carte de la partie du joueur : son numéro et sa graine, dont découle le terrain.
       .get('/world', async (c) => c.json(await service.currentWorld(c.var.userId)))
 
-      // Décisions du village : impôt royal, levée du ban, grand festin.
+      // Décisions du village : lever l'impôt, lever le ban, grand festin.
       .post('/village/wonder', async (c) => {
         const result = await service.execute(c.var.userId, { type: 'BuildWonder' })
         return result.ok

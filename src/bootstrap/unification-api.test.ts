@@ -277,6 +277,29 @@ describe('Décision « unifier le royaume »', () => {
     await seize(api, 'alice', 'Valombre', [...chain.map(tileIdOf), tileIdOf(far)])
     await settle(api)
 
+    // Le territoire unifié ne suffit pas : il faut le titre de roi (six unifications).
+    expect(await decisions()).toMatchObject({ unlocked: false, title: 'Roi' })
+    const refused = await api.post('/api/territory/decisions/unify-realm', {})
+    expect(((await refused.json()) as { error: { code: string } }).error.code).toBe(
+      'TITLE_REQUIRED',
+    )
+    const store = createEventStore(api.db)
+    const stream = 'nobility-alice'
+    const titles = [1, 2, 3, 4, 5].map((i) => ({
+      type: 'SiteUnified',
+      data: {
+        unificationId: `titre-${i}`,
+        playerId: 'alice',
+        site: `0-${i}`,
+        kind: 'colony',
+        tiles: [],
+        rank: i + 1,
+        world: 0,
+        at: 0,
+      },
+    }))
+    await store.append(stream, (await store.read(stream)).length, titles as unknown as NewEvent[])
+
     const open = await decisions()
     expect(open?.unlocked).toBe(true)
     expect(open?.tiles.sort()).toEqual(chain.map(tileIdOf).sort())
