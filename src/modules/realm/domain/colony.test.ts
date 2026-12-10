@@ -42,7 +42,7 @@ const rich: VillageState = {
   stock: { wood: 1e6, stone: 1e6, gold: 1e6, food: 1e6, iron: 1e6 },
   asOf: T0,
   levels: { ...replay([founded]).levels, sawmill: 10, quarry: 4 },
-  army: { ...replay([founded]).army, soldier: 10, settler: 5 },
+  army: { ...replay([founded]).army, soldier: 10 },
   territory: { [EDGE]: { seq: 1, held: true, yield: {} } },
 }
 

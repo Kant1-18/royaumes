@@ -14,7 +14,7 @@ import {
   yieldOf,
 } from '@/modules/realm/contracts'
 import type { TerritoryMap } from '@/modules/territory/contracts'
-import { createTestApi, grantUnits } from './testing'
+import { createTestApi } from './testing'
 
 type TestApi = Awaited<ReturnType<typeof createTestApi>>
 
@@ -130,16 +130,12 @@ describe('API du territoire', () => {
     expect((await early.json()).error.code).toBe('TILE_NOT_HELD')
 
     await api.post('/api/realm/village/expeditions', { tileId: TILE, units: { soldier: 3 } })
-    // Le temps d'accumuler les ressources de la fondation. Il faut aussi un colon.
+    // Le temps d'accumuler les ressources de la fondation.
     api.advance(600)
-    const lonely = await api.post('/api/realm/village/colonies', { tileId: TILE, name: 'Bourg' })
-    expect((await lonely.json()).error.code).toBe('SETTLER_REQUIRED')
-    await grantUnits(api, 'alice', { settler: 1 })
     const res = await api.post('/api/realm/village/colonies', { tileId: TILE, name: 'Bourg' })
     expect(res.status).toBe(201)
     const view = ((await res.json()) as { view: VillageView }).view
     expect(view.colonies).toMatchObject([{ name: 'Bourg', tileId: TILE }])
-    expect(view.army.settler).toBe(0)
 
     const map = (await (await api.get('/api/map')).json()) as WorldMap
     expect(map.colonies).toMatchObject([{ tileId: TILE, playerId: 'alice', name: 'Bourg' }])

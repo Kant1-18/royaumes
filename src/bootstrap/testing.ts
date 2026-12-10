@@ -1,6 +1,6 @@
 import type { AuthPort } from '@/platform/auth/port'
 import { createTestDatabase } from '@/platform/db/client'
-import { createEventStore, type NewEvent } from '@/platform/event-store/event-store'
+import { createEventStore } from '@/platform/event-store/event-store'
 import { createVillageServiceApp } from '@/services/village/village-service'
 import { createApi } from './create-api'
 
@@ -103,23 +103,4 @@ export async function createTestApi({ villageService = false } = {}) {
   // La base est aussi renvoyée : certains tests vérifient directement le contenu des tables,
   // par exemple qu'une donnée personnelle a bien été supprimée.
   return { api, db, service, serviceDb, get, post, advance, setServiceUp }
-}
-
-/**
- * Le village du joueur reçoit des unités, comme s'il les avait achetées : par exemple le colon
- * qu'exige toute fondation de colonie.
- */
-export async function grantUnits(
-  api: { db: Parameters<typeof createEventStore>[0] },
-  playerId: string,
-  units: Record<string, number>,
-) {
-  const store = createEventStore(api.db)
-  const stream = `village-${playerId}`
-  const version = (await store.read(stream)).length
-  const events = Object.entries(units).map(([unit, count]) => ({
-    type: 'UnitsBought',
-    data: { unit, count, cost: {}, at: 0 },
-  }))
-  await store.append(stream, version, events as unknown as NewEvent[])
 }

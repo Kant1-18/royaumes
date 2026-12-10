@@ -9,7 +9,7 @@ import {
 } from '@/modules/realm/contracts'
 import type { TerritoryMap, UnificationStatus } from '@/modules/territory/contracts'
 import { createEventStore, type NewEvent } from '@/platform/event-store/event-store'
-import { createTestApi, grantUnits } from './testing'
+import { createTestApi } from './testing'
 
 type TestApi = Awaited<ReturnType<typeof createTestApi>>
 
@@ -112,7 +112,6 @@ describe('API de l’unification', () => {
     // Une colonie sur une terre unifiée, puis l'unification de son territoire : vicomte.
     api.advance(600)
     const site = before.missing[0] as string
-    await grantUnits(api, 'alice', { settler: 1 })
     const founded = await api.post('/api/realm/village/colonies', { tileId: site, name: 'Bourg' })
     expect(founded.status).toBe(201)
     const colony = await unificationOf(api, site)
@@ -160,7 +159,6 @@ describe('API de l’unification', () => {
     await settle(api)
     api.advance(600)
     const site = village.missing[0] as string
-    await grantUnits(api, 'alice', { settler: 1 })
     await api.post('/api/realm/village/colonies', { tileId: site, name: 'Bourg' })
     const colony = await unificationOf(api, site)
     await seize(api, 'alice', 'Valombre', colony.missing)
