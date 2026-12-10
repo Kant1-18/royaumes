@@ -98,6 +98,12 @@ const EMAIL_ERRORS: Record<string, string> = {
   VALIDATION_ERROR: 'Adresse invalide.',
 }
 
+/** Adresse du compte, relue dans la session. */
+async function current() {
+  const { data } = await authClient.getSession({ query: { disableCookieCache: true } })
+  return data?.user.email ?? null
+}
+
 /**
  * Adresse électronique du compte : elle se change sans lien de vérification, mais avec le mot
  * de passe actuel. L'ancienne adresse est avertie du changement.
@@ -106,12 +112,6 @@ function EmailSection() {
   const [email, setEmail] = useState<string | null>(null)
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null)
   const [busy, setBusy] = useState(false)
-
-  /** Adresse du compte, relue dans la session. */
-  async function current() {
-    const { data } = await authClient.getSession({ query: { disableCookieCache: true } })
-    return data?.user.email ?? null
-  }
 
   useEffect(() => {
     current().then(setEmail)
