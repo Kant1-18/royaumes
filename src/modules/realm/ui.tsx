@@ -2519,8 +2519,9 @@ export function WarScreen({ userId }: { userId: string }) {
         <p className="muted">
           <b>Conquérir</b> : toute l'armée du seigneur défend, derrière une milice et un rempart qui
           comptent {VILLAGE_CONQUEST_FORTIFICATION} fois ; rien n'est pillé. Vainqueur, vous prenez
-          toutes ses terres, son village devient votre bourg, gardé par vos survivants, et son armée
-          est anéantie. Il garde ses bâtiments et ses ressources, et replace son village ailleurs.
+          les terres du territoire de sa capitale (6 cases autour), qui devient votre bourg, gardé
+          par vos survivants, et son armée est anéantie. Il garde ses bourgs, ses autres terres, ses
+          bâtiments et ses ressources, et replace son village ailleurs.
         </p>
         <motion.button
           type="button"

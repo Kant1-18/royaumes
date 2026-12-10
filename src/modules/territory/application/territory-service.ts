@@ -939,9 +939,9 @@ export function createTerritoryService(
   }
 
   /**
-   * Conquête d'un bourg, annoncée par le village vaincu. Le vainqueur annexe le bourg (un titre
-   * de plus) et ses terres : celles de son territoire, sauf celles qui appartiennent aussi au
-   * territoire du village ou d'un autre bourg du vaincu. Le vaincu perd le bourg, et son titre.
+   * Conquête d'un lieu (bourg ou capitale), annoncée par le village vaincu. Le vainqueur
+   * l'annexe (un titre de plus) avec ses terres, sauf celles qui appartiennent aussi au
+   * territoire d'un autre lieu du vaincu. Le vaincu perd le lieu, et son titre.
    * Chaque étape est idempotente : un message rejoué ne produit rien de plus.
    */
   async function conquer(request: Conquest) {
@@ -955,16 +955,21 @@ export function createTerritoryService(
         .filter(([site]) => site !== request.site)
         .flatMap(([site, unification]) => [site, ...unification.tiles]),
     )
-    // La case du bourg passe toujours au vainqueur, même au cœur du territoire du village.
-    // Un village principal conquis livre toutes les terres de son joueur.
-    const lands = request.village
-      ? [request.site, ...(await landsOf(request.from)).filter((tileId) => tileId !== request.site)]
-      : [
-          request.site,
-          ...(sites[request.site]?.tiles ?? []).filter(
-            (tileId) => tileId !== request.site && !others.has(tileId),
-          ),
-        ]
+    // Terres du lieu conquis : celles de son territoire unifié, et celles que le vaincu tient
+    // autour (6 cases d'une capitale, 4 d'un bourg), sauf celles du territoire d'un autre de
+    // ses lieux. La case du lieu passe toujours au vainqueur. Les autres terres du vaincu, et
+    // ses bourgs, lui restent.
+    const center = hexOf(request.site)
+    const range = request.village ? EXPEDITION_RANGE : COLONY_RANGE
+    const around = new Set(center ? hexesWithin(center, range).map(tileIdOf) : [])
+    const settled = new Set((await g.sites()).map((place) => place.tileId))
+    const held = (await landsOf(request.from)).filter((tileId) => around.has(tileId))
+    const lands = [
+      request.site,
+      ...[...new Set([...(sites[request.site]?.tiles ?? []), ...held])].filter(
+        (tileId) => tileId !== request.site && !others.has(tileId) && !settled.has(tileId),
+      ),
+    ]
     // Le vainqueur d'abord : tant que le vaincu garde le bourg, ses terres restent connues.
     await withOptimisticRetry(async () => {
       const { state, version } = await deps.nobility.load(request.to)

@@ -280,8 +280,8 @@ export function createVillageService(
         event.type === 'ColonyLost' ? [state.colonies[event.data.colonyId]] : [],
       )
       const borough = lost[0]
-      // Village principal conquis : il devient un bourg du vainqueur, qui en prend le nom, et
-      // ses bourgs tombent avec lui.
+      // Village principal conquis : il devient un bourg du vainqueur, qui en prend le nom ; les
+      // bourgs du vaincu lui restent (seules les conquêtes anciennes les emportaient).
       const fallen = decision.events.find((event) => event.type === 'VillageConquered')
       const colony =
         fallen?.type === 'VillageConquered'

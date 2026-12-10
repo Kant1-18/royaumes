@@ -448,8 +448,19 @@ export type VillageEvent =
    */
   | {
       type: 'VillageConquered'
-      /** unified : le titre du territoire unifié du village se perd avec lui. */
-      data: { raidId: string; site: string; to: string; unified?: true; at: number }
+      /**
+       * unified : le titre du territoire unifié du village se perd avec lui. partial : seules
+       * les terres du territoire de la capitale passent au vainqueur (le Territoire les
+       * transfère une à une) ; sans lui (conquêtes anciennes), toutes les terres passaient.
+       */
+      data: {
+        raidId: string
+        site: string
+        to: string
+        unified?: true
+        partial?: true
+        at: number
+      }
     }
   | {
       type: 'BuildingUpgraded'
@@ -1426,7 +1437,7 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
         home: null,
         unplaced: true,
         ousted: true,
-        territory: {},
+        territory: event.data.partial ? current.territory : {},
         rank: Math.max(0, (current.rank ?? 0) - (villageUnified ? 1 : 0)),
       }
     }
@@ -2717,22 +2728,12 @@ export function decide(state: VillageState, command: VillageCommand, now: number
               site: command.homeTile,
               to: command.attackerId,
               ...(state.villageUnified ? { unified: true as const } : {}),
+              partial: true,
               at: now,
             },
           })
-          // Les bourgs du vaincu tombent avec son village, garnisons comprises.
-          for (const colony of Object.values(state.colonies)) {
-            if (!colony.borough) continue
-            events.push({
-              type: 'ColonyLost',
-              data: {
-                colonyId: colony.colonyId,
-                site: colony.tileId,
-                to: command.attackerId,
-                at: now,
-              },
-            })
-          }
+          // Seule la capitale tombe : le vaincu garde ses bourgs, et les terres hors du
+          // territoire de sa capitale.
         }
         return { ok: true, events }
       }

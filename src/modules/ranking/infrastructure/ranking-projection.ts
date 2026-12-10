@@ -38,7 +38,7 @@ async function upsert(
     .onConflictDoUpdate({ target: players.playerId, set })
 }
 
-/** Le joueur perd toutes ses terres : nouvelle carte, ou village conquis. */
+/** Le joueur perd toutes ses terres : nouvelle carte, ou village conquis avant la règle partielle. */
 async function dropLands(tx: DbTransaction, playerId: string) {
   await tx.delete(holdings).where(eq(holdings.playerId, playerId))
   await upsert(tx, playerId, {}, { tiles: 0 })
@@ -127,7 +127,8 @@ export const rankingProjection: Projection = {
       }
       // Village conquis : ses terres passent au vainqueur, et le titre de son territoire.
       case 'VillageConquered': {
-        await dropLands(tx, playerId)
+        // Conquête partielle : les terres perdues sont retirées une à une, à leur transfert.
+        if (!(event.data as { partial?: boolean }).partial) await dropLands(tx, playerId)
         if (!(event.data as { unified?: boolean }).unified) return
         await upsert(tx, playerId, {}, { nobility: sql`greatest(${players.nobility} - 1, 0)` })
         return
