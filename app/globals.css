@@ -878,3 +878,5 @@ details.fold[open] > summary::after { transform: rotate(-135deg); }
 .admin-user-head { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: center; }
 .admin-password { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .admin-password input { flex: 1 1 200px; font-family: ui-monospace, monospace; }
+.decisions .decision { border: 1px solid var(--panel-border); border-radius: var(--radius); padding: 10px 12px; margin-top: 8px; }
+.decisions .decision p { margin: 6px 0; }

@@ -36,6 +36,13 @@ export function createTerritoryApi(service: TerritoryService, dispatch?: () => P
         if (result.ok) return c.json({ rank: result.rank })
         return c.json({ error: result.error }, result.error.code === 'NOT_FOUND' ? 404 : 409)
       })
+      // Décisions du joueur sur son territoire, ouvertes après l'unification de son village.
+      .get('/decisions', async (c) => c.json({ decisions: await service.decisions(c.var.userId) }))
+      .post('/decisions/unify-realm', async (c) => {
+        const result = await service.unifyRealm(c.var.userId)
+        if (result.ok) return c.json({ ok: true })
+        return c.json({ error: result.error }, result.error.code === 'NOT_FOUND' ? 404 : 409)
+      })
       // Rappel d'une expédition en marche : l'armée fait demi-tour.
       .post('/marches/:id/recall', async (c) => {
         const result = await service.recallMarch(c.var.userId, c.req.param('id'))

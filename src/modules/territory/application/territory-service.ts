@@ -12,6 +12,7 @@ import {
   isClaimable,
   isShip,
   NO_ARMY,
+  neighbours,
   type RaidRequest,
   REALM_TOPICS,
   SETTLE_CLEARANCE,
@@ -30,6 +31,7 @@ import { withOptimisticRetry } from '@/platform/event-store/retry'
 import type { NewMessage } from '@/platform/outbox/outbox'
 import {
   type Conquest,
+  type DecisionView,
   type ExpeditionArrival,
   type ExpeditionMarch,
   type MarchEngaged,
@@ -923,6 +925,89 @@ export function createTerritoryService(
     return lands
   }
 
+  /**
+   * Terres que la décision « unifier le royaume » unifierait : celles que le joueur tient, à
+   * terre et pas encore unifiées, reliées au village principal par une chaîne de cases qui
+   * sont à lui (gardées par ses troupes, ou déjà unifiées) ou par ses colonies.
+   */
+  async function realmLands(playerId: string) {
+    const deps = nobilityRepository()
+    const places = (await deps.sites()).filter((place) => place.playerId === playerId)
+    const village = places.find((place) => place.kind === 'village')
+    const start = village ? hexOf(village.tileId) : null
+    if (!village || !start) return null
+    const map = await repo.world()
+    const owned = new Map(
+      (await reader.map()).tiles
+        .filter((tile) => tile.ownerId === playerId)
+        .map((tile) => [tile.tileId, tile]),
+    )
+    const colonies = new Set(places.map((place) => place.tileId))
+    const seen = new Set([village.tileId])
+    const queue = [start]
+    const lands: string[] = []
+    while (queue.length > 0) {
+      const hex = queue.shift() as Hex
+      for (const next of neighbours(hex)) {
+        const id = tileIdOf(next)
+        if (seen.has(id)) continue
+        const tile = owned.get(id)
+        if (!tile && !colonies.has(id)) continue
+        seen.add(id)
+        queue.push(next)
+        // La mer relie les terres, mais ne s'unifie pas.
+        if (tile && !tile.unified && terrainOf(next, map.seed) !== 'water') lands.push(id)
+      }
+    }
+    return { village: village.tileId, lands, world: map.world }
+  }
+
+  /** Décisions du joueur : ouvertes après l'unification du territoire de son village. */
+  async function decisions(playerId: string): Promise<DecisionView[]> {
+    const deps = nobilityRepository()
+    const { world } = await repo.world()
+    const { state } = await deps.nobility.load(playerId)
+    const unlocked = Object.values(currentNobility(state, world).sites).some(
+      (site) => site.kind === 'village',
+    )
+    const realm = unlocked ? await realmLands(playerId) : null
+    return [{ id: 'unify-realm', unlocked, tiles: realm?.lands ?? [] }]
+  }
+
+  /**
+   * Décision « unifier le royaume » : toutes les terres reliées au village rejoignent son
+   * territoire unifié. Leurs garnisons disparaissent, comme à toute unification ; aucun titre
+   * n'est gagné.
+   */
+  async function unifyRealm(playerId: string): Promise<UnifyResult> {
+    const deps = nobilityRepository()
+    const result = await withOptimisticRetry(async (): Promise<UnifyResult> => {
+      const realm = await realmLands(playerId)
+      if (!realm) return { ok: false, error: { code: 'NOT_FOUND' } }
+      const { state, version } = await deps.nobility.load(playerId)
+      const unificationId = crypto.randomUUID()
+      const decision = decideNobility(
+        state,
+        { type: 'Extend', unificationId, tiles: realm.lands, world: realm.world },
+        clock(),
+      )
+      if (!decision.ok) return decision
+      const messages: NewMessage[] = []
+      for (const event of decision.events) {
+        if (event.type !== 'SiteExtended') continue
+        for (const tileId of event.data.tiles) {
+          const payload: UnifyTile = { tileId, playerId, unificationId }
+          messages.push({ topic: TERRITORY_TOPICS.unifyTile, payload })
+        }
+      }
+      await deps.nobility.save(playerId, version, decision.events, messages)
+      const rank = Object.keys(currentNobility(state, realm.world).sites).length
+      return { ok: true, rank }
+    })
+    if (result.ok) await dispatch?.()
+    return result
+  }
+
   /** Terre d'un bourg conquis : elle passe au vainqueur, si le vaincu la tient encore. */
   function transferTile({ tileId, transferId, from, to, toName }: TransferTile) {
     return withOptimisticRetry(async () => {
@@ -980,6 +1065,8 @@ export function createTerritoryService(
     detail,
     unification,
     unify,
+    decisions,
+    unifyRealm,
     unifyTile,
     conquer,
     transferTile,

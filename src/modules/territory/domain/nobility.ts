@@ -57,6 +57,14 @@ export type NobilityEvent =
     }
   /** Bourg perdu, conquis par un autre joueur : le titre qu'il portait est perdu avec lui. */
   | { type: 'SiteLost'; data: { site: string; to: string; world: number; at: number } }
+  /**
+   * Décision « unifier le royaume » : des terres reliées au village rejoignent son territoire
+   * unifié, sans titre de plus.
+   */
+  | {
+      type: 'SiteExtended'
+      data: { unificationId: string; site: string; tiles: string[]; world: number; at: number }
+    }
 
 export type NobilityCommand =
   | {
@@ -80,6 +88,8 @@ export type NobilityCommand =
     }
   /** Bourg perdu au profit d'un autre joueur. */
   | { type: 'Lose'; site: string; to: string; world: number }
+  /** Étend le territoire unifié du village à des terres qui lui sont reliées. */
+  | { type: 'Extend'; unificationId: string; tiles: string[]; world: number }
 
 export type NobilityError =
   | { code: 'ALREADY_UNIFIED' }
@@ -95,6 +105,13 @@ export const current = (state: NobilityState, world: number): NobilityState =>
   state.world === world ? state : { world, sites: {} }
 
 export function evolveNobility(state: NobilityState, event: NobilityEvent): NobilityState {
+  if (event.type === 'SiteExtended') {
+    const base = current(state, event.data.world)
+    const site = base.sites[event.data.site]
+    if (!site) return base
+    const tiles = [...new Set([...site.tiles, ...event.data.tiles])]
+    return { ...base, sites: { ...base.sites, [event.data.site]: { ...site, tiles } } }
+  }
   if (event.type === 'SiteLost') {
     const { [event.data.site]: _lost, ...sites } = current(state, event.data.world).sites
     return { world: event.data.world, sites }
@@ -116,6 +133,29 @@ export function decideNobility(
   now: number,
 ): NobilityDecision {
   const sites = current(state, command.world).sites
+  if (command.type === 'Extend') {
+    // La décision n'est ouverte qu'au village dont le territoire est déjà unifié.
+    const village = Object.entries(sites).find(([, site]) => site.kind === 'village')
+    if (!village) return { ok: false, error: { code: 'VILLAGE_FIRST' } }
+    const known = new Set(village[1].tiles)
+    const tiles = command.tiles.filter((tileId) => !known.has(tileId))
+    if (tiles.length === 0) return { ok: false, error: { code: 'NOTHING_TO_UNIFY' } }
+    return {
+      ok: true,
+      events: [
+        {
+          type: 'SiteExtended',
+          data: {
+            unificationId: command.unificationId,
+            site: village[0],
+            tiles,
+            world: command.world,
+            at: now,
+          },
+        },
+      ],
+    }
+  }
   if (command.type === 'Lose') {
     if (!(command.site in sites)) return { ok: true, events: [] }
     const { site, to, world } = command

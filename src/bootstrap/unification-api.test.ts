@@ -1,13 +1,20 @@
 import { describe, expect, it } from 'vitest'
 import type { WorldMap } from '@/modules/map/contracts'
 import {
+  type Hex,
+  hexDistance,
+  hexesWithin,
   hexOf,
+  isClaimable,
+  neighbours,
   REALM_TOPICS,
   type TileUpdateRequest,
+  terrainOf,
+  tileIdOf,
   type VillageView,
   yieldOf,
 } from '@/modules/realm/contracts'
-import type { TerritoryMap, UnificationStatus } from '@/modules/territory/contracts'
+import type { DecisionView, TerritoryMap, UnificationStatus } from '@/modules/territory/contracts'
 import { createEventStore, type NewEvent } from '@/platform/event-store/event-store'
 import { createTestApi } from './testing'
 
@@ -226,5 +233,63 @@ describe('API de l’unification', () => {
       NINA,
     )
     expect(raid.status).toBe(404)
+  })
+})
+
+describe('Décision « unifier le royaume »', () => {
+  it('unifie les terres reliées au village, et pas les terres isolées', async () => {
+    const api = await createTestApi()
+    await arm(api, 'alice', 'Valombre', 3)
+    const alice = await villageOf(api)
+    const homeHex = alice.home as Hex
+    const home = tileIdOf(homeHex)
+    const decisions = async () =>
+      ((await (await api.get('/api/territory/decisions')).json()) as { decisions: DecisionView[] })
+        .decisions[0]
+
+    // Fermée tant que le territoire du village n'est pas unifié.
+    expect(await decisions()).toMatchObject({ id: 'unify-realm', unlocked: false })
+    expect((await api.post('/api/territory/decisions/unify-realm', {})).status).toBe(409)
+
+    const before = await unificationOf(api, home)
+    await seize(api, 'alice', 'Valombre', before.missing)
+    await settle(api)
+    await api.post(`/api/territory/unification/${home}`, {})
+    await settle(api)
+
+    // Une chaîne de deux terres qui prolonge le territoire unifié, et une terre isolée.
+    const land = (hex: Hex) => isClaimable(hex, 0) && terrainOf(hex, 0) !== 'water'
+    let chain: Hex[] = []
+    for (const edge of hexesWithin(homeHex, 6).filter((h) => hexDistance(homeHex, h) === 6)) {
+      const first = neighbours(edge).find((n) => hexDistance(homeHex, n) === 7 && land(n))
+      const second = first
+        ? neighbours(first).find((n) => hexDistance(homeHex, n) === 8 && land(n))
+        : undefined
+      if (land(edge) && first && second) {
+        chain = [first, second]
+        break
+      }
+    }
+    expect(chain).toHaveLength(2)
+    const far = hexesWithin(homeHex, 12).find(
+      (h) => hexDistance(homeHex, h) >= 11 && land(h) && chain.every((c) => hexDistance(c, h) > 2),
+    ) as Hex
+    await seize(api, 'alice', 'Valombre', [...chain.map(tileIdOf), tileIdOf(far)])
+    await settle(api)
+
+    const open = await decisions()
+    expect(open?.unlocked).toBe(true)
+    expect(open?.tiles.sort()).toEqual(chain.map(tileIdOf).sort())
+
+    expect((await api.post('/api/territory/decisions/unify-realm', {})).status).toBe(200)
+    await settle(api)
+    const tiles = ((await (await api.get('/api/territory')).json()) as TerritoryMap).tiles
+    for (const hex of chain) {
+      expect(tiles.find((t) => t.tileId === tileIdOf(hex))).toMatchObject({ unified: true })
+    }
+    expect(tiles.find((t) => t.tileId === tileIdOf(far))).toMatchObject({ unified: false })
+    // Aucun titre de plus : la décision n'est pas une unification de territoire.
+    expect((await villageOf(api)).rank).toBe(1)
+    expect((await decisions())?.tiles).toEqual([])
   })
 })

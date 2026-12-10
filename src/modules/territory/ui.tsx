@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useChannel } from '@/platform/realtime/use-channel'
 import type { TerritoryApi } from './api'
 import {
+  type DecisionView,
   TERRITORY_CHANNEL,
   type TerritoryMap,
   type TileDetail,
@@ -110,4 +111,26 @@ export async function unifyTerritory(site: string): Promise<{ rank: number } | {
   const res = await client.unification[':site'].$post({ param: { site } })
   const body = (await res.json()) as { rank: number } | { error: { code: string } }
   return 'rank' in body ? body : { error: body.error.code }
+}
+
+/** Décisions du joueur sur son territoire ; relues quand la carte du territoire change. */
+export function useDecisions(position: number | undefined) {
+  const [decisions, setDecisions] = useState<DecisionView[] | null>(null)
+  const refresh = useCallback(async () => {
+    const res = await client.decisions.$get()
+    if (res.ok) setDecisions(((await res.json()) as { decisions: DecisionView[] }).decisions)
+  }, [])
+  // biome-ignore lint/correctness/useExhaustiveDependencies: relu à chaque changement de la carte
+  useEffect(() => {
+    refresh()
+  }, [refresh, position])
+  return { decisions, refresh }
+}
+
+/** Prend la décision « unifier le royaume » ; renvoie le code de l'erreur, ou null. */
+export async function unifyRealm(): Promise<string | null> {
+  const res = await client.decisions['unify-realm'].$post()
+  if (res.ok) return null
+  const body = (await res.json().catch(() => ({}))) as { error?: { code?: string } }
+  return body.error?.code ?? 'ERROR'
 }

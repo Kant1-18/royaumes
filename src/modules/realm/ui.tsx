@@ -20,7 +20,9 @@ import {
   recallGarrison,
   recallMarch,
   tileDetail,
+  unifyRealm,
   unifyTerritory,
+  useDecisions,
   useTerritory,
   useUnification,
 } from '@/modules/territory/ui'
@@ -1059,12 +1061,79 @@ const UNIFY_ERRORS: Record<string, string> = {
   NOT_CONTROLLED: 'Toutes les cases du territoire ne sont pas encore à vous.',
   VILLAGE_FIRST: "Unifiez d'abord le territoire de votre village.",
   ALREADY_UNIFIED: 'Ce territoire est déjà unifié.',
+  NOTHING_TO_UNIFY: 'Aucune terre reliée à unifier pour le moment.',
 }
 
 /**
  * Unification du territoire autour du village ou d'une colonie : avancement (cases tenues sur
  * cases à tenir), puis bouton d'unification une fois toutes les cases tenues.
  */
+/**
+ * Décisions du village, à la manière des grandes stratégies : ouvertes après l'unification du
+ * territoire du village principal. La seule, pour l'heure : unifier le royaume.
+ */
+function Decisions({ position, onDone }: { position: number | undefined; onDone: () => void }) {
+  const { decisions, refresh } = useDecisions(position)
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null)
+  const realm = decisions?.find((decision) => decision.id === 'unify-realm')
+  if (!realm) return null
+
+  async function take() {
+    const sure = window.confirm(
+      `Unifier le royaume ?\n\n${realm?.tiles.length ?? 0} terres reliées à votre village vous ` +
+        'appartiendront pour de bon. Leurs garnisons seront dissoutes.',
+    )
+    if (!sure) return
+    setBusy(true)
+    const error = await unifyRealm()
+    setBusy(false)
+    setMessage(
+      error
+        ? { ok: false, text: UNIFY_ERRORS[error] ?? 'La décision n’a pas pu être prise.' }
+        : { ok: true, text: 'Le royaume est unifié : vos terres reliées vous sont acquises.' },
+    )
+    refresh()
+    onDone()
+  }
+
+  return (
+    <div className="unify decisions">
+      <h3>
+        <Icon name="flag" /> Décisions
+      </h3>
+      <div className="decision">
+        <b>Unifier le royaume</b>
+        <p className="muted">
+          Toutes les terres que vous tenez, reliées à votre village par des cases gardées par vos
+          troupes ou déjà unifiées (ou par vos colonies), deviennent des terres unifiées : elles
+          vous appartiennent pour de bon, et leurs garnisons sont dissoutes. La mer relie, mais ne
+          s'unifie pas.
+        </p>
+        {!realm.unlocked ? (
+          <p className="muted">Disponible après l'unification du territoire de votre village.</p>
+        ) : (
+          <>
+            <p className="unify-count">
+              {realm.tiles.length === 0
+                ? 'Aucune terre reliée à unifier pour le moment.'
+                : `${realm.tiles.length} terre${realm.tiles.length > 1 ? 's' : ''} à unifier`}
+            </p>
+            <button type="button" disabled={busy || realm.tiles.length === 0} onClick={take}>
+              <Icon name="crown" /> Unifier le royaume
+            </button>
+          </>
+        )}
+        {message && (
+          <p className={message.ok ? 'muted' : 'error'} role="status">
+            {message.text}
+          </p>
+        )}
+      </div>
+    </div>
+  )
+}
+
 function Unification({
   site,
   position,
@@ -2733,6 +2802,7 @@ export function WarScreen({ userId, isAdmin = false }: { userId: string; isAdmin
             onUnified={unified}
             onMissing={setMissing}
           />
+          <Decisions position={territory?.position} onDone={unified} />
           <p className="muted">
             Les cases éclaircies sont à portée d'expédition : {EXPEDITION_RANGE} cases autour du
             village, {COLONY_RANGE} autour de chaque colonie et {UNIFIED_REACH} autour des terres

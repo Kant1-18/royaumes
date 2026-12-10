@@ -175,3 +175,16 @@ export interface TerritoryMap {
 export interface TileDetail extends OwnedTile {
   units: Record<string, number> | null
 }
+
+/** Décisions du joueur sur son territoire, à la manière des grandes stratégies. */
+export const DECISIONS = ['unify-realm'] as const
+export type DecisionId = (typeof DECISIONS)[number]
+
+/** Décision présentée au joueur : ouverte ou non, et ce qu'elle ferait maintenant. */
+export interface DecisionView {
+  id: DecisionId
+  /** Vrai une fois le territoire du village principal unifié. */
+  unlocked: boolean
+  /** Cases que la décision unifierait maintenant. */
+  tiles: string[]
+}
