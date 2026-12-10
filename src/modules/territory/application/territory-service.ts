@@ -904,6 +904,7 @@ export function createTerritoryService(
             at !== null &&
             !settled.has(tileId) &&
             FREE_TERRAINS.has(terrainOf(at, map.seed)) &&
+            isClaimable(at, map.seed) &&
             !held.has(tileId)
           )
         }),
@@ -1069,15 +1070,29 @@ export function createTerritoryService(
     const start = village ? hexOf(village.tileId) : null
     if (!village || !start) return null
     const map = await g.world()
+    const all = (await g.map()).tiles
+    const taken = new Set(all.map((tile) => tile.tileId))
     const owned = new Map(
-      (await g.map()).tiles
-        .filter((tile) => tile.ownerId === playerId)
-        .map((tile) => [tile.tileId, tile]),
+      all.filter((tile) => tile.ownerId === playerId).map((tile) => [tile.tileId, tile]),
     )
+    const settled = new Set((await g.sites()).map((place) => place.tileId))
     const colonies = new Set(places.map((place) => place.tileId))
     const seen = new Set([village.tileId])
     const queue = [start]
     const lands: string[] = []
+    // Eau libre au bord des terres du royaume : il la revendique, unifiée.
+    const coast = new Set<string>()
+    const shore = (hex: Hex) => {
+      if (terrainOf(hex, map.seed) === 'water') return
+      for (const near of neighbours(hex)) {
+        const id = tileIdOf(near)
+        if (taken.has(id) || settled.has(id) || terrainOf(near, map.seed) !== 'water') continue
+        // Sur une carte ancienne, la mer ne produit rien et ne se tient pas.
+        if (!isClaimable(near, map.seed)) continue
+        coast.add(id)
+      }
+    }
+    shore(start)
     while (queue.length > 0) {
       const hex = queue.shift() as Hex
       for (const next of neighbours(hex)) {
@@ -1087,11 +1102,12 @@ export function createTerritoryService(
         if (!tile && !colonies.has(id)) continue
         seen.add(id)
         queue.push(next)
-        // La mer relie les terres, mais ne s'unifie pas.
-        if (tile && !tile.unified && terrainOf(next, map.seed) !== 'water') lands.push(id)
+        shore(next)
+        // Terres et eau tenues par ses troupes ou ses flottes : elles s'unifient.
+        if (tile && !tile.unified) lands.push(id)
       }
     }
-    return { village: village.tileId, lands, world: map.world }
+    return { village: village.tileId, lands: [...lands, ...coast], coast, world: map.world }
   }
 
   /** Décisions du joueur : ouvertes après l'unification du territoire de son village. */
@@ -1132,8 +1148,17 @@ export function createTerritoryService(
       const messages: NewMessage[] = []
       for (const event of decision.events) {
         if (event.type !== 'SiteExtended') continue
+        // Nom du seigneur, pour l'eau qu'il revendique.
+        const name =
+          (await scopeOf(playerId).map()).tiles.find((tile) => tile.ownerId === playerId)
+            ?.ownerName ?? 'Seigneur'
         for (const tileId of event.data.tiles) {
-          const payload: UnifyTile = { tileId, playerId, unificationId }
+          const payload: UnifyTile = {
+            tileId,
+            playerId,
+            unificationId,
+            ...(realm.coast.has(tileId) ? { claimAs: name } : {}),
+          }
           messages.push({ topic: TERRITORY_TOPICS.unifyTile, payload })
         }
       }

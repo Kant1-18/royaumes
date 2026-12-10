@@ -142,12 +142,13 @@ describe('Territoire - unification', () => {
 
     const tile = missing[0] as string
     expect((await repo.load(tile)).state).toMatchObject({ unified: true, garrison: {} })
-    // L'eau et la montagne libres du territoire lui reviennent, unifiées.
+    // La montagne (et, sur une carte de continents, l'eau) libre du territoire lui revient.
     const home = hexOf(HOME) as { x: number; y: number }
     const free = hexesWithin(home, 6).filter((hex) => {
       const terrain = terrainOf(hex)
       const settled = sites.some((site) => site.tileId === tileIdOf(hex))
-      return !settled && (terrain === 'water' || terrain === 'mountain')
+      // Sur cette carte ancienne, l'eau ne se tient pas : seule la montagne entre.
+      return !settled && isClaimable(hex) && (terrain === 'water' || terrain === 'mountain')
     })
     expect(free.length).toBeGreaterThan(0)
     for (const hex of free) {
