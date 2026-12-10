@@ -110,6 +110,7 @@ export function createBetterAuth(db: Db): AuthPort {
         '/sign-up/email': { window: 60, max: 40 },
         '/sign-in/email': { window: 60, max: 60 },
         '/change-email': { window: 60, max: 10 },
+        '/change-password': { window: 60, max: 10 },
       },
     },
   })

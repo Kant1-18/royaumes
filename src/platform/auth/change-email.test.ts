@@ -76,3 +76,29 @@ describe("Changement d'adresse", () => {
     expect((await post('/sign-in/email', alice)).status).toBe(200)
   })
 })
+
+describe('Changement de mot de passe', () => {
+  it('exige le mot de passe actuel, et ferme les autres sessions', async () => {
+    const first = cookieOf(await post('/sign-up/email', alice))
+    const second = cookieOf(await post('/sign-in/email', alice))
+    const change = (body: unknown) =>
+      post('/change-password', body, { cookie: second.get('cookie') ?? '' })
+    expect(
+      (await change({ currentPassword: 'mauvais-mot', newPassword: 'nouveau-secret' })).status,
+    ).toBe(400)
+    expect((await change({ currentPassword: alice.password, newPassword: 'court' })).status).toBe(
+      400,
+    )
+    const ok = await change({
+      currentPassword: alice.password,
+      newPassword: 'nouveau-secret',
+      revokeOtherSessions: true,
+    })
+    expect(ok.status).toBe(200)
+    expect(await auth.getUser(first)).toBeNull()
+    expect((await post('/sign-in/email', alice)).status).toBe(401)
+    expect((await post('/sign-in/email', { ...alice, password: 'nouveau-secret' })).status).toBe(
+      200,
+    )
+  })
+})

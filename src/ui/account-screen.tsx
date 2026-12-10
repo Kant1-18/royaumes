@@ -38,6 +38,8 @@ export function AccountScreen() {
 
       <EmailSection />
 
+      <PasswordSection />
+
       <section className="panel" aria-label="Exporter mes données">
         <h2>Exporter mes données</h2>
         <p>
@@ -181,6 +183,101 @@ function EmailSection() {
         />
         <button type="submit" disabled={busy}>
           {busy ? 'Changement…' : 'Changer d’adresse'}
+        </button>
+      </form>
+      {message && (
+        <p className={message.ok ? 'muted' : 'error'} role="status">
+          {message.text}
+        </p>
+      )}
+    </section>
+  )
+}
+
+/** Messages des erreurs du changement de mot de passe. */
+const PASSWORD_ERRORS: Record<string, string> = {
+  INVALID_PASSWORD: 'Mot de passe actuel incorrect.',
+  PASSWORD_TOO_SHORT: 'Le nouveau mot de passe doit comporter au moins 8 caractères.',
+  PASSWORD_TOO_LONG: 'Le nouveau mot de passe doit comporter au plus 128 caractères.',
+}
+
+/**
+ * Mot de passe du compte : il se change avec le mot de passe actuel. Les autres sessions
+ * ouvertes sont fermées ; celle-ci reste ouverte.
+ */
+function PasswordSection() {
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const formElement = event.currentTarget
+    const form = new FormData(formElement)
+    const newPassword = String(form.get('newPassword'))
+    if (newPassword !== String(form.get('confirm'))) {
+      setMessage({ ok: false, text: 'Les deux nouveaux mots de passe ne sont pas identiques.' })
+      return
+    }
+    setBusy(true)
+    setMessage(null)
+    const result = await authClient.changePassword({
+      currentPassword: String(form.get('currentPassword')),
+      newPassword,
+      revokeOtherSessions: true,
+    })
+    setBusy(false)
+    if (result.error) {
+      const { status, code } = result.error
+      setMessage({
+        ok: false,
+        text:
+          status === 429
+            ? 'Trop de tentatives : réessayez dans une minute.'
+            : ((code && PASSWORD_ERRORS[code]) ?? 'Le changement a échoué.'),
+      })
+      return
+    }
+    formElement.reset()
+    setMessage({
+      ok: true,
+      text: 'Mot de passe changé. Vos autres sessions ouvertes ont été fermées.',
+    })
+  }
+
+  return (
+    <section className="panel" aria-label="Mot de passe">
+      <h2>Mot de passe</h2>
+      <form className="email-form" onSubmit={submit}>
+        <input
+          name="currentPassword"
+          type="password"
+          placeholder="Mot de passe actuel"
+          aria-label="Mot de passe actuel"
+          required
+          autoComplete="current-password"
+        />
+        <input
+          name="newPassword"
+          type="password"
+          placeholder="Nouveau mot de passe (8 caractères minimum)"
+          aria-label="Nouveau mot de passe"
+          required
+          minLength={8}
+          maxLength={128}
+          autoComplete="new-password"
+        />
+        <input
+          name="confirm"
+          type="password"
+          placeholder="Confirmez le nouveau mot de passe"
+          aria-label="Confirmez le nouveau mot de passe"
+          required
+          minLength={8}
+          maxLength={128}
+          autoComplete="new-password"
+        />
+        <button type="submit" disabled={busy}>
+          {busy ? 'Changement…' : 'Changer le mot de passe'}
         </button>
       </form>
       {message && (
