@@ -62,7 +62,7 @@ export const CATALOG: Record<
  * et le niveau 100 reste un objectif de longue haleine.
  */
 export const COST_EXPONENT = 1.5
-export const COST_GROWTH = 1.3
+export const COST_GROWTH = 1.18
 
 /**
  * Stock et niveaux d'un village au moment de sa fondation. Les bâtiments ajoutés après les
@@ -482,13 +482,13 @@ export const TRADE_BONUS = 0.05
  * capitale développée (chaque bâtiment de production au niveau requis) et un coût immense.
  */
 export const WONDER_COST: Stock = {
-  wood: 40_000,
-  stone: 40_000,
-  gold: 25_000,
-  food: 25_000,
-  iron: 15_000,
+  wood: 150_000,
+  stone: 120_000,
+  gold: 60_000,
+  food: 100_000,
+  iron: 60_000,
 }
-export const WONDER_LEVEL = 10
+export const WONDER_LEVEL = 12
 export const WONDER_BUILDINGS = ['sawmill', 'quarry', 'mine', 'farm', 'smelter'] as const
 
 /** Parjure : les décisions coûtent moitié plus, et l'impôt royal rapporte moitié moins. */

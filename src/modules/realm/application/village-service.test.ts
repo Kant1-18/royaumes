@@ -72,7 +72,7 @@ describe('Service du Village', () => {
     expect(results.map((r) => r.ok).sort()).toEqual([false, true])
     expect(results.find((r) => !r.ok)).toEqual({
       ok: false,
-      error: { code: 'INSUFFICIENT_RESOURCES', missing: { wood: 348, stone: 170 } },
+      error: { code: 'INSUFFICIENT_RESOURCES', missing: { wood: 273, stone: 132 } },
     })
     expect((await service().getView('alice'))?.levels.sawmill).toBe(2)
   })
