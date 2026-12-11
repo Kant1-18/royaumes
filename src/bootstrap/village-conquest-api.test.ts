@@ -173,6 +173,27 @@ describe('Conquête du village principal', () => {
       })
     }
     expect(territory.tiles.find((t) => t.tileId === byBorough)?.ownerId).toBe(NINA)
+
+    // Réparation par l'administration : une terre de la capitale restée chez Nina (comme
+    // après une conquête faite avant la règle) passe à Alice, et une seconde fois rien.
+    const left = lands[0] as string
+    const stream = `tile-${left}`
+    const version = (await store.read(stream)).length
+    await store.append(stream, version, [
+      {
+        type: 'TileTransferred',
+        data: { transferId: 'retour', from: 'alice', to: NINA, toName: 'Brumeval', seq: 9, at: T0 },
+      } as unknown as NewEvent,
+    ])
+    const repaired = await api.post(`/api/admin/games/archive/repair-conquest/${site}`, {}, 'admin')
+    expect(repaired.status).toBe(200)
+    expect(((await repaired.json()) as { moved: number }).moved).toBeGreaterThanOrEqual(1)
+    await settle(api)
+    const after = (await (await api.get('/api/territory')).json()) as TerritoryMap
+    expect(after.tiles.find((t) => t.tileId === left)?.ownerId).toBe('alice')
+    expect(after.tiles.find((t) => t.tileId === far)?.ownerId).toBe(NINA)
+    const again = await api.post(`/api/admin/games/archive/repair-conquest/${site}`, {}, 'admin')
+    expect(((await again.json()) as { moved: number }).moved).toBe(0)
     const map = (await (await api.get('/api/map')).json()) as WorldMap
     expect(map.villages.map((v) => v.playerId)).toEqual(['alice'])
     expect(map.colonies.map((c) => [c.tileId, c.playerId]).sort()).toEqual(

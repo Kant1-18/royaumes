@@ -66,6 +66,23 @@ function GamesSection() {
     load()
   }
 
+  async function repair(game: AdminGame) {
+    const site = window.prompt(
+      `Partie « ${game.name} » : case du lieu conquis (capitale ou bourg), au format x-y.\n\nSes terres restées chez l’ancien seigneur passeront à celui qui le tient.`,
+    )
+    if (!site) return
+    const res = await fetch(
+      `/api/admin/games/${encodeURIComponent(game.id)}/repair-conquest/${encodeURIComponent(site.trim())}`,
+      { method: 'POST' },
+    )
+    if (res.ok) {
+      const { moved } = (await res.json()) as { moved: number }
+      setMessage(
+        `Conquête de ${site.trim()} réparée : ${moved} case${moved > 1 ? 's' : ''} transférée${moved > 1 ? 's' : ''}.`,
+      )
+    } else setMessage(await errorOf(res))
+  }
+
   return (
     <section className="panel" aria-label="Parties">
       <h2>Parties</h2>
@@ -85,9 +102,14 @@ function GamesSection() {
                   </span>
                 </span>
                 {game.status !== 'ended' && (
-                  <button type="button" className="danger" onClick={() => end(game)}>
-                    Clore
-                  </button>
+                  <span className="row">
+                    <button type="button" className="ghost" onClick={() => repair(game)}>
+                      Réparer une conquête
+                    </button>
+                    <button type="button" className="danger" onClick={() => end(game)}>
+                      Clore
+                    </button>
+                  </span>
                 )}
               </div>
             </li>

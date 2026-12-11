@@ -76,6 +76,8 @@ export function createTerritoryModule(deps: TerritoryModuleDeps) {
     channelPolicy,
     handlers: createTerritoryHandlers(service),
     personalData: createTerritoryPersonalData(db, projections),
+    /** Administration : rend au seigneur d'un lieu conquis les terres qui lui appartiennent. */
+    repairConquest: service.repairConquest,
   }
 }
 

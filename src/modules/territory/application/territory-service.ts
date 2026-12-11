@@ -1009,63 +1009,123 @@ export function createTerritoryService(
    * territoire d'un autre lieu du vaincu. Le vaincu perd le lieu, et son titre.
    * Chaque étape est idempotente : un message rejoué ne produit rien de plus.
    */
-  async function conquer(request: Conquest) {
-    const g = scopeOf(request.from)
+  /**
+   * Terres d'un lieu (capitale ou bourg) chez son seigneur : celles qui lui appartiennent,
+   * unifiées, et les cases gardées à sa portée dont il est le plus proche. La case du lieu en
+   * tête. Elles passent avec lui à qui le prend.
+   */
+  async function siteLands(from: string, site: string, village: boolean): Promise<string[]> {
+    const g = scopeOf(from)
     const deps = nobilityRepository()
     const map = await g.world()
-    const loser = (await deps.nobility.load(request.from)).state
+    const loser = (await deps.nobility.load(from)).state
     const sites = currentNobility(loser, map.world).sites
     // Lieux du vaincu : sa capitale, ses colonies et bourgs, et le lieu conquis lui-même.
     const places = new Set([
-      request.site,
-      ...(await g.sites()).filter((p) => p.playerId === request.from).map((p) => p.tileId),
+      site,
+      ...(await g.sites()).filter((p) => p.playerId === from).map((p) => p.tileId),
     ])
     const settled = new Set((await g.sites()).map((place) => place.tileId))
-    const center = hexOf(request.site)
-    const range = request.village ? EXPEDITION_RANGE : COLONY_RANGE
+    const center = hexOf(site)
+    const range = village ? EXPEDITION_RANGE : COLONY_RANGE
     // Lieu dont relève une case du vaincu : celui qu'elle porte (posé à son unification), ou
     // celui dont l'unification l'a enregistrée, ou à défaut le plus proche de ses lieux (à
     // égalité, la case reste au vaincu, sauf si c'est sa capitale qui tombe).
     const recorded = new Map<string, string>()
-    for (const [site, unification] of Object.entries(sites)) {
-      for (const tileId of unification.tiles) if (!recorded.has(tileId)) recorded.set(tileId, site)
+    for (const [place, unification] of Object.entries(sites)) {
+      for (const tileId of unification.tiles) if (!recorded.has(tileId)) recorded.set(tileId, place)
     }
     const nearest = (tileId: string) => {
       const at = hexOf(tileId)
       if (!at || !center) return null
       const here = hexDistance(center, at)
       const closer = [...places].some((place) => {
-        if (place === request.site) return false
+        if (place === site) return false
         const hex = hexOf(place)
         if (!hex) return false
         const d = hexDistance(hex, at)
-        return request.village ? d < here : d <= here
+        return village ? d < here : d <= here
       })
-      return closer ? null : request.site
+      return closer ? null : site
     }
-    const lands = [request.site]
-    for (const tileId of await landsOf(request.from)) {
-      if (tileId === request.site || settled.has(tileId)) continue
+    const lands = [site]
+    for (const tileId of await landsOf(from)) {
+      if (tileId === site || settled.has(tileId)) continue
       const { state } = await g.load(tileId)
       const at = hexOf(tileId)
       let belongs: boolean
       if (state.unified) {
         // Les terres unifiées du lieu passent toutes, quelle que soit leur distance.
         const record = recorded.get(tileId)
-        const site =
+        const owner =
           state.site && places.has(state.site)
             ? state.site
             : record && places.has(record)
               ? record
               : undefined
-        belongs = site ? site === request.site : nearest(tileId) === request.site
+        belongs = owner ? owner === site : nearest(tileId) === site
       } else {
         // Une case gardée par une troupe passe si le lieu est le plus proche, à sa portée.
-        belongs =
-          !!at && !!center && hexDistance(center, at) <= range && nearest(tileId) === request.site
+        belongs = !!at && !!center && hexDistance(center, at) <= range && nearest(tileId) === site
       }
       if (belongs) lands.push(tileId)
     }
+    return lands
+  }
+
+  /**
+   * Réparation (administration) : transfère au seigneur qui tient un lieu les terres qui lui
+   * appartiennent encore chez d'autres joueurs, comme une conquête l'aurait fait (pour les
+   * conquêtes faites avant la règle des terres des lieux). Renvoie le nombre de cases
+   * transférées ; null si aucun lieu n'est sur cette case. Rejouée, elle ne transfère rien de
+   * plus.
+   */
+  async function repairConquest(game: string, site: string): Promise<number | null> {
+    const g = scope(game)
+    const place = (await g.sites()).find((p) => p.tileId === site)
+    if (!place) return null
+    const winner = place.playerId
+    const tiles = (await g.map()).tiles
+    const toName = tiles.find((t) => t.ownerId === winner)?.ownerName ?? 'Seigneur'
+    // L'ancien seigneur du lieu : celui qui tient encore des terres unifiées collées à lui
+    // (celles de sa fondation, ou de son unification). Les autres joueurs ne sont pas touchés.
+    const center = hexOf(site)
+    const losers = [
+      ...new Set(
+        tiles
+          .filter((t) => {
+            const at = hexOf(t.tileId)
+            return (
+              t.unified && t.ownerId !== winner && !!at && !!center && hexDistance(at, center) === 1
+            )
+          })
+          .map((t) => t.ownerId),
+      ),
+    ]
+    let moved = 0
+    for (const loser of losers) {
+      const lands = (await siteLands(loser, site, true)).filter((tileId) => tileId !== site)
+      for (const tileId of lands) {
+        await transferTile({
+          tileId,
+          transferId: `repair-${site}`,
+          from: loser,
+          to: winner,
+          toName,
+          site,
+        })
+        moved++
+      }
+    }
+    await dispatch?.()
+    return moved
+  }
+
+  async function conquer(request: Conquest) {
+    const g = scopeOf(request.from)
+    const deps = nobilityRepository()
+    const map = await g.world()
+    const lands = await siteLands(request.from, request.site, request.village === true)
     // Le vainqueur d'abord : tant que le vaincu garde le bourg, ses terres restent connues.
     await withOptimisticRetry(async () => {
       const { state, version } = await deps.nobility.load(request.to)
@@ -1348,6 +1408,7 @@ export function createTerritoryService(
     unifyTile,
     conquer,
     transferTile,
+    repairConquest,
     /** Carte du territoire de la partie d'un joueur. */
     /** Carte du territoire de la partie du joueur : cases tenues et armées en route. */
     map: async (playerId: string): Promise<TerritoryMap> => {

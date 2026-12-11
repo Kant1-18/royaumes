@@ -403,7 +403,12 @@ export function createApi({
     .route('/account', createPrivacyApi(privacy))
     .route(
       '/admin',
-      createAdminApi(auth.admin, privacy, (gameId) => games.service.close(gameId)),
+      createAdminApi(
+        auth.admin,
+        privacy,
+        (gameId) => games.service.close(gameId),
+        (gameId, site) => territory.repairConquest(gameId, site),
+      ),
     )
     .route('/games', games.api)
     .route('/stream', createRealtimeApi({ store, policies, ...realtime }))

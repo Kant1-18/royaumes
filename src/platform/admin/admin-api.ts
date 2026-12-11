@@ -31,6 +31,8 @@ export function createAdminApi(
   privacy: PrivacyService,
   /** Clôt une partie, sans vainqueur ; faux si elle n'existe pas. Fournie par la composition. */
   endGame?: (gameId: string) => Promise<boolean>,
+  /** Transfère au seigneur d'un lieu conquis ses terres restées à l'ancien ; null sans lieu. */
+  repairConquest?: (gameId: string, site: string) => Promise<number | null>,
 ) {
   const unavailable = { error: { code: 'UNAVAILABLE', message: 'Back-office indisponible' } }
   return (
@@ -79,6 +81,24 @@ export function createAdminApi(
         }
         console.info(`Back-office : partie ${id} close par ${c.var.userId}`)
         return c.json({ ok: true })
+      })
+
+      // Réparation d'une conquête faite avant la règle des terres des lieux : les terres du lieu
+      // conquis passent à son seigneur.
+      .post('/games/:id/repair-conquest/:site', async (c) => {
+        const id = c.req.param('id')
+        const site = c.req.param('site')
+        if (!/^\d{1,3}-\d{1,3}$/.test(site)) {
+          return c.json({ error: { code: 'INVALID_INPUT', message: 'Case invalide' } }, 422)
+        }
+        const moved = repairConquest ? await repairConquest(id, site) : null
+        if (moved === null) {
+          return c.json({ error: { code: 'NOT_FOUND', message: 'Aucun lieu sur cette case' } }, 404)
+        }
+        console.info(
+          `Back-office : conquête de ${site} réparée (${moved} cases) dans ${id} par ${c.var.userId}`,
+        )
+        return c.json({ ok: true, moved })
       })
 
       // Suppression d'un compte : celle que le joueur peut demander lui-même (droit à
