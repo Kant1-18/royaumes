@@ -114,8 +114,9 @@ export const IMPROVEMENT_GROWTH = 0.25
 export const BASE_SCIENCE = 1
 export const LIBRARY_SCIENCE = 2
 
-/** Distance de la capitale à laquelle on bâtit sans avoir unifié la case. */
+/** Distance de la capitale, puis d'un bourg, à laquelle on bâtit sans avoir unifié la case. */
 export const CAPITAL_GROUNDS = 3
+export const BOROUGH_GROUNDS = 2
 
 /** Aménagement : un bâtiment de production sur une case, à son niveau. */
 export interface Improvement {
@@ -124,11 +125,19 @@ export interface Improvement {
 }
 
 /**
- * Cases où le joueur peut bâtir : celles qui entourent sa capitale (CAPITAL_GROUNDS), et
- * ses terres unifiées, où qu'elles soient.
+ * Cases où le joueur peut bâtir : celles qui entourent sa capitale (CAPITAL_GROUNDS) et
+ * chacun de ses bourgs (BOROUGH_GROUNDS), et ses terres unifiées, où qu'elles soient.
  */
-export function buildableTiles(home: Hex, unified: readonly string[]): Set<string> {
-  return new Set([...hexesWithin(home, CAPITAL_GROUNDS).map(tileIdOf), ...unified])
+export function buildableTiles(
+  home: Hex,
+  unified: readonly string[],
+  boroughs: readonly Hex[] = [],
+): Set<string> {
+  return new Set([
+    ...hexesWithin(home, CAPITAL_GROUNDS).map(tileIdOf),
+    ...boroughs.flatMap((b) => hexesWithin(b, BOROUGH_GROUNDS).map(tileIdOf)),
+    ...unified,
+  ])
 }
 
 /** Raison pour laquelle un aménagement ne peut pas être posé sur une case ; null s'il le peut. */

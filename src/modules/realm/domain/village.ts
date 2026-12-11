@@ -1080,7 +1080,11 @@ export function territoryOf(state: VillageState): Set<string> {
   const unified = Object.entries(state.territory)
     .filter(([, tile]) => tile.held && tile.unified)
     .map(([tileId]) => tileId)
-  return buildableTiles(state.home, unified)
+  const boroughs = Object.values(state.colonies)
+    .filter((colony) => colony.borough)
+    .map((colony) => hexOf(colony.tileId))
+    .filter((hex): hex is Hex => hex !== null)
+  return buildableTiles(state.home, unified, boroughs)
 }
 
 /** Aménagements qui produisent : ceux dont la case est encore au territoire du joueur. */
@@ -2436,6 +2440,11 @@ export function decide(state: VillageState, command: VillageCommand, now: number
           : COLONY_BUILDINGS.includes(command.building)
       if (!colony || !allowed) {
         return { ok: false, error: { code: 'COLONY_NOT_FOUND' } }
+      }
+      // Règles des ères : la production d'un bourg vient de ses aménagements, posés autour de
+      // lui ; seul son rempart s'améliore ici.
+      if (state.civ && command.building !== 'wall') {
+        return { ok: false, error: { code: 'USE_IMPROVEMENTS' } }
       }
       const { building } = command
       const level = colony.levels[building]

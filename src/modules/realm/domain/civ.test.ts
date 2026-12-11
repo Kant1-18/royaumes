@@ -180,3 +180,41 @@ describe('Ressources spéciales', () => {
     }
   })
 })
+
+describe('Bourgs (règles des ères)', () => {
+  it('bâtit autour d’un bourg, dont la production vient des aménagements', () => {
+    const base = civ()
+    // Un bourg à quelques cases de la capitale.
+    const site = hexesWithin(HOME, 9).find(
+      (h) => hexDistance(h, HOME) >= 7 && !['water', 'mountain'].includes(terrainOf(h, SEED)),
+    ) as Hex
+    const boroughTile = tileIdOf(site)
+    const state: VillageState = {
+      ...base,
+      colonies: {
+        b1: {
+          colonyId: 'b1',
+          name: 'Hautbourg',
+          tileId: boroughTile,
+          levels: base.levels,
+          foundedAt: T0,
+          borough: true,
+        },
+      },
+    }
+    const near = hexesWithin(site, 2)
+      .filter((h) => hexDistance(h, site) > 0 && hexDistance(h, HOME) > CAPITAL_GROUNDS)
+      .filter((h) => !['water', 'mountain'].includes(terrainOf(h, SEED)))
+      .map(tileIdOf)[0] as string
+    const built = apply(
+      state,
+      decide(state, { type: 'BuildImprovement', building: 'farm', tileId: near }, T0),
+    )
+    expect(built.improvements?.[near]).toEqual({ building: 'farm', level: 1 })
+    expect(toView(built, T0).civ?.territory).toContain(near)
+    // Ses bâtiments de production ne s'améliorent plus en bloc ; son rempart, si.
+    expect(
+      decide(built, { type: 'UpgradeColony', colonyId: 'b1', building: 'farm' }, T0),
+    ).toMatchObject({ ok: false, error: { code: 'USE_IMPROVEMENTS' } })
+  })
+})

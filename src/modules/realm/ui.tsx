@@ -43,6 +43,7 @@ import {
   attackOf,
   BANNER_COLORS,
   type BarracksRecord,
+  BOROUGH_GROUNDS,
   BUILD_RADIUS,
   BUILDING_ERA,
   BUILDINGS,
@@ -1068,6 +1069,7 @@ function ColoniesPanel({
             seed={view.seed}
             stock={stock}
             onUpgrade={onUpgrade}
+            civ={view.civ !== null}
           />
         ))}
       </div>
@@ -1081,11 +1083,14 @@ function ColonyCard({
   seed,
   stock,
   onUpgrade,
+  civ = false,
 }: {
   colony: ColonyView
   seed: number
   stock: Stock
   onUpgrade: (colonyId: string, building: ColonyBuilding | 'wall') => void
+  /** Règles des ères : la production du bourg vient de ses aménagements, posés autour de lui. */
+  civ?: boolean
 }) {
   const at = hexOf(colony.tileId)
   const rates = Object.entries(colony.ratesPerMinute).filter(([, n]) => n > 0)
@@ -1095,7 +1100,7 @@ function ColonyCard({
     level: number
     cap: number
     cost: Partial<Stock> | null
-  }[] = COLONY_BUILDINGS.map((building) => ({
+  }[] = (civ ? [] : COLONY_BUILDINGS).map((building) => ({
     building,
     level: colony.levels[building],
     cap: colony.caps[building],
@@ -1135,6 +1140,13 @@ function ColonyCard({
           )}
         </span>
       </header>
+      {civ && (
+        <p className="muted">
+          {colony.borough
+            ? `Ses bâtiments se posent autour de lui, à ${BOROUGH_GROUNDS} cases au plus : choisissez « ${colony.name} » sur la carte du territoire de l’onglet Village, ou bâtissez depuis la Carte.`
+            : 'Unifiez son territoire : devenue bourg, elle bâtit autour d’elle.'}
+        </p>
+      )}
       <ul className="colony-buildings">
         {rows.map(({ building, level, cap, cost }) => {
           return (

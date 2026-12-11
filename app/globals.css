@@ -927,3 +927,4 @@ details.fold[open] > summary::after { transform: rotate(-135deg); }
 .build-options .row, .tile-improvement .row { display: inline-flex; gap: 8px; align-items: center; }
 .capital-level { font-size: 0.5px; font-weight: 700; fill: #fff3c4; paint-order: stroke; stroke: #2b1d10; stroke-width: 0.12px; }
 .improvement-totals { margin-top: 8px; }
+.centre-picker { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 10px; padding: 0; border: 0; }
