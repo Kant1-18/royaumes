@@ -71,7 +71,9 @@ export {
   WONDER_COST,
   WONDER_LEVEL,
 } from './domain/catalog'
+export * from './domain/civ'
 export { effectsOf, LIFESTYLE_TEXTS, type LifestyleEffects } from './domain/lifestyle'
+export * from './domain/resources'
 export type {
   BarracksRecord,
   Campaign,

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { CAPITAL_GROUNDS, ERA_COSTS, ERA_LEVEL_CAP, improvementCost } from './civ'
+import { LUXURY_BONUS, SPECIAL_TEXTS, specialOf } from './resources'
 import { decide, evolve, initialState, toView, type VillageState } from './village'
 import {
   CONTINENT_SEED_BASE,
@@ -120,5 +121,62 @@ describe('Règles Civ', () => {
     const after = apply(state, decide(state, { type: 'AdvanceEra' }, later))
     expect(toView(after, later).civ).toMatchObject({ era: 1, levelCap: ERA_LEVEL_CAP[1] })
     expect(toView(after, later).civ?.buildCosts.mine).not.toBeNull()
+  })
+})
+
+describe('Ressources spéciales', () => {
+  it('sème des ressources sur les cartes de continents, et aucune sur une carte ancienne', () => {
+    const tiles = hexesWithin({ x: 32, y: 32 }, 20)
+    const found = tiles.filter((h) => specialOf(h, SEED) !== null)
+    expect(found.length).toBeGreaterThan(20)
+    expect(tiles.some((h) => specialOf(h, 0) !== null)).toBe(false)
+  })
+
+  it('exploite une ressource par un aménagement : luxe et unités', () => {
+    // Une capitale dont le territoire porte une ressource de luxe, sur une terre bâtissable.
+    let home: Hex | null = null
+    let luxury: string | null = null
+    for (const site of villageSites(SEED)) {
+      const tile = hexesWithin(site, CAPITAL_GROUNDS).find((h) => {
+        const special = specialOf(h, SEED)
+        return (
+          hexDistance(h, site) > 0 &&
+          special !== null &&
+          SPECIAL_TEXTS[special].kind === 'luxury' &&
+          !['water', 'mountain'].includes(terrainOf(h, SEED))
+        )
+      })
+      if (tile) {
+        home = site
+        luxury = tileIdOf(tile)
+        break
+      }
+    }
+    if (!home || !luxury) throw new Error('aucune capitale près d’un luxe')
+    const founded = apply(
+      initialState,
+      decide(
+        initialState,
+        { type: 'FoundVillage', name: 'Valombre', home, world: 1, seed: SEED, civ: true },
+        T0,
+      ),
+    )
+    let state: VillageState = { ...founded, stock: { ...RICH }, improvements: {} }
+    const before = toView(state, T0).civ?.luxuryBonus
+    expect(before).toBe(0)
+    state = apply(
+      state,
+      decide(state, { type: 'BuildImprovement', building: 'farm', tileId: luxury }, T0),
+    )
+    expect(toView(state, T0).civ?.luxuryBonus).toBeCloseTo(LUXURY_BONUS)
+    // Le chevalier demande des chevaux exploités.
+    const knightReady = { ...state, era: 2, levels: { ...state.levels, barracks: 10 } }
+    const refused = decide(knightReady, { type: 'TrainUnits', unit: 'knight', count: 1 }, T0)
+    if (!toView(knightReady, T0).civ?.specials.includes('horses')) {
+      expect(refused).toMatchObject({
+        ok: false,
+        error: { code: 'RESOURCE_REQUIRED', resource: 'horses' },
+      })
+    }
   })
 })

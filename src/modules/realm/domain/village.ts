@@ -86,6 +86,7 @@ import {
   WONDER_ERA,
 } from './civ'
 import { effectsOf } from './lifestyle'
+import { LUXURY_BONUS, SPECIAL_TEXTS, type Special, specialOf, UNIT_SPECIALS } from './resources'
 import {
   addUnits,
   coordinatesOf,
@@ -999,6 +1000,7 @@ export type DomainError =
   | { code: 'IMPROVEMENT_NOT_FOUND' }
   | { code: 'USE_IMPROVEMENTS' }
   | { code: 'NOT_AN_IMPROVEMENT' }
+  | { code: 'RESOURCE_REQUIRED'; resource: Special }
   | { code: 'CIV_ONLY' }
   /** La décision demande un rang de noblesse plus élevé. */
   | { code: 'TITLE_REQUIRED'; rank: number }
@@ -1090,6 +1092,24 @@ export function activeImprovements(state: VillageState) {
   })
 }
 
+/** Ressources spéciales exploitées : celles des cases qui portent un aménagement actif. */
+export function exploitedSpecials(state: VillageState): Set<Special> {
+  const found = new Set<Special>()
+  for (const { tileId } of activeImprovements(state)) {
+    const hex = hexOf(tileId)
+    const special = hex ? specialOf(hex, state.seed) : null
+    if (special) found.add(special)
+  }
+  return found
+}
+
+/** Majoration de la production par les ressources de luxe exploitées, toutes différentes. */
+function luxuryFactor(state: VillageState) {
+  if (!state.civ) return 1
+  const luxuries = [...exploitedSpecials(state)].filter((s) => SPECIAL_TEXTS[s].kind === 'luxury')
+  return 1 + LUXURY_BONUS * luxuries.length
+}
+
 /** Savoir produit par minute : celui de la capitale, et celui des bibliothèques. */
 export function scienceRate(state: VillageState): number {
   if (!state.civ) return 0
@@ -1103,7 +1123,8 @@ export function scienceRate(state: VillageState): number {
 /** Production par minute d'un village : ses bâtiments, ses colonies, puis les cases qu'il tient. */
 export function ratesOf(state: VillageState): Stock {
   const rates = baseRatesOf(state)
-  const factor = traits(state).production * (1 + TRADE_BONUS * (state.trade ?? 0))
+  const factor =
+    traits(state).production * (1 + TRADE_BONUS * (state.trade ?? 0)) * luxuryFactor(state)
   if (factor !== 1) for (const resource of RESOURCES) rates[resource] *= factor
   return rates
 }
@@ -2263,6 +2284,11 @@ export function decide(state: VillageState, command: VillageCommand, now: number
       if (state.civ && UNIT_ERA[unit] > (state.era ?? 0)) {
         return { ok: false, error: { code: 'ERA_REQUIRED', era: UNIT_ERA[unit] } }
       }
+      // Règles des ères : certaines unités demandent une ressource stratégique exploitée.
+      const needs = UNIT_SPECIALS[unit]
+      if (state.civ && needs && !exploitedSpecials(state).has(needs)) {
+        return { ok: false, error: { code: 'RESOURCE_REQUIRED', resource: needs } }
+      }
       const harbor = UNIT_CATALOG[unit].harbor ?? 0
       if (state.levels.harbor < harbor) {
         return { ok: false, error: { code: 'HARBOR_REQUIRED', unit, level: harbor } }
@@ -3335,6 +3361,10 @@ export interface CivView {
   buildCosts: Partial<Record<Building, Partial<Stock> | null>>
   /** Cases où le joueur peut bâtir. */
   territory: string[]
+  /** Ressources spéciales exploitées. */
+  specials: Special[]
+  /** Majoration de la production par les ressources de luxe. */
+  luxuryBonus: number
 }
 
 function civView(state: VillageState): CivView {
@@ -3373,6 +3403,8 @@ function civView(state: VillageState): CivView {
       ]),
     ),
     territory: [...territoryOf(state)],
+    specials: [...exploitedSpecials(state)],
+    luxuryBonus: luxuryFactor(state) - 1,
   }
 }
 

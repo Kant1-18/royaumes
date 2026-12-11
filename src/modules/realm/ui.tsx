@@ -161,6 +161,8 @@ const ERRORS: Record<ApiError['code'], string> = {
   USE_IMPROVEMENTS: 'Ce bâtiment se bâtit en aménagements, case par case, sur votre territoire.',
   NOT_AN_IMPROVEMENT: 'Ce bâtiment n’est pas un aménagement.',
   CIV_ONLY: 'Réservé aux parties aux règles des ères.',
+  RESOURCE_REQUIRED:
+    'Cette unité demande une ressource stratégique : bâtissez un aménagement sur une case qui la porte.',
   TREATY: 'Un traité vous lie à ce seigneur : rompez-le d’abord, au risque du parjure.',
   WONDER_BUILT: 'Votre Merveille est déjà achevée.',
   WONDER_LOCKED: 'La Merveille demande une capitale plus développée.',
