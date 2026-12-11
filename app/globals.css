@@ -899,6 +899,9 @@ details.fold[open] > summary::after { transform: rotate(-135deg); }
 .capital { display: grid; gap: 10px; justify-items: center; }
 .capital-map { width: min(100%, 560px); height: auto; }
 .capital-tile[data-pickable='true'] { cursor: pointer; }
+/* Le contour de focus du navigateur, dessiné à l'échelle du SVG, couvrirait la carte : la
+   case choisie se signale par sa bordure. */
+.capital-map g, .capital-map g:focus, .capital-map g:focus-visible { outline: none; }
 .capital-tile[data-pickable='true']:hover polygon, .capital-tile[data-pickable='true']:focus-visible polygon { stroke: #ffd36b; stroke-width: 0.14; }
 .capital-tile[data-selected='true'] circle { stroke: #ffd36b; }
 .capital-bonus { font-size: 0.42px; font-weight: 700; fill: #2b1d10; }
