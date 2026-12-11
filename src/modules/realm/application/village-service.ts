@@ -552,6 +552,7 @@ export function createVillageService(
           playerId: userId,
           unificationId: `fondation-${userId}`,
           claimAs: name,
+          site: tileIdOf(home),
         }
         return { topic: TERRITORY_TOPICS.unifyTile, payload }
       })

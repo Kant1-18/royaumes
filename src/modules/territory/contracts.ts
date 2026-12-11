@@ -112,6 +112,8 @@ export const UnifyTile = z.object({
   unificationId: z.string().min(1),
   /** Case d'eau ou de montagne sans maître : le joueur, nommé ici, la revendique. */
   claimAs: z.string().optional(),
+  /** Lieu (capitale ou bourg) auquel la case unifiée appartient. */
+  site: z.string().optional(),
 })
 export type UnifyTile = z.infer<typeof UnifyTile>
 
@@ -134,6 +136,8 @@ export const TransferTile = z.object({
   from: z.string().min(1),
   to: z.string().min(1),
   toName: z.string(),
+  /** Lieu conquis, auquel la case continue d'appartenir. */
+  site: z.string().optional(),
 })
 export type TransferTile = z.infer<typeof TransferTile>
 

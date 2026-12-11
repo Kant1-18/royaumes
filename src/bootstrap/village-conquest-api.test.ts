@@ -111,7 +111,26 @@ describe('Conquête du village principal', () => {
     // Une terre lointaine, hors du territoire de la capitale : elle reste à Nina.
     const home0 = nina.home as { x: number; y: number }
     const far = tileIdOf({ x: home0.x + 9, y: home0.y })
-    await seize(api, NINA, 'Brumeval', [far])
+    // Une case plus proche de son bourg que de sa capitale : elle reste à Nina.
+    const byBorough = tileIdOf({ x: home0.x, y: home0.y + 3 })
+    await seize(api, NINA, 'Brumeval', [far, byBorough])
+    // Une case revendiquée et unifiée au nom de la capitale, sans troupe : elle passe.
+    const claimed = tileIdOf({ x: home0.x, y: home0.y - 2 })
+    const store = createEventStore(api.db)
+    await store.append(`tile-${claimed}`, 0, [
+      {
+        type: 'TileUnified',
+        data: {
+          playerId: NINA,
+          unificationId: 'fondation',
+          claimedAs: 'Brumeval',
+          site: tileIdOf(home0),
+          dissolved: {},
+          seq: 1,
+          at: T0,
+        },
+      } as unknown as NewEvent,
+    ])
     await settle(api)
     // 20 soldats et des défenses décuplées : 240 + 10 × 40 = 640, contre 60 × 28 = 1 680.
     await endow(api, 'alice', { knight: 60 })
@@ -128,7 +147,7 @@ describe('Conquête du village principal', () => {
     const site = tileIdOf(nina.home as { x: number; y: number })
     const fallen = await villageOf(api, NINA)
     expect(fallen).toMatchObject({ unplaced: true, ousted: true, home: null })
-    expect(fallen.tiles.map((t) => t.tileId)).toEqual([far])
+    expect(fallen.tiles.map((t) => t.tileId).sort()).toEqual([byBorough, far].sort())
     expect(fallen.army.soldier).toBe(0)
     // Bâtiments et ressources restent au vaincu : rien n'est pillé.
     expect(fallen.levels).toEqual(nina.levels)
@@ -144,12 +163,16 @@ describe('Conquête du village principal', () => {
     expect(alice.colonies[0]?.garrison.knight).toBeGreaterThan(0)
     expect(alice.campaigns).toEqual([])
     const territory = (await (await api.get('/api/territory')).json()) as TerritoryMap
-    for (const tileId of lands) {
-      expect(territory.tiles.find((t) => t.tileId === tileId)).toMatchObject({
+    for (const tileId of [...lands, claimed]) {
+      expect(
+        territory.tiles.find((t) => t.tileId === tileId),
+        tileId,
+      ).toMatchObject({
         ownerId: 'alice',
         unified: true,
       })
     }
+    expect(territory.tiles.find((t) => t.tileId === byBorough)?.ownerId).toBe(NINA)
     const map = (await (await api.get('/api/map')).json()) as WorldMap
     expect(map.villages.map((v) => v.playerId)).toEqual(['alice'])
     expect(map.colonies.map((c) => [c.tileId, c.playerId]).sort()).toEqual(

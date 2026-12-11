@@ -43,6 +43,11 @@ export interface TileState {
    * plus, ne reçoit plus d'expédition, et les armées la traversent.
    */
   unified?: true
+  /**
+   * Lieu auquel appartient la case unifiée : la capitale ou le bourg (sa case). Elle passe
+   * avec lui au vainqueur qui le prend. Absent pour les cases unifiées avant cette règle.
+   */
+  site?: string
 }
 
 export const initialState: TileState = { owner: null, garrison: {}, seq: 0, handled: {} }
@@ -135,6 +140,8 @@ export type TileEvent =
       data: {
         playerId: string
         unificationId: string
+        /** Lieu auquel la case appartient désormais. */
+        site?: string
         dissolved: Units
         /** Numéro d'annonce : le village apprend que la case est unifiée (absent jadis). */
         seq?: number
@@ -152,6 +159,8 @@ export type TileEvent =
         to: string
         toName: string
         seq: number
+        /** Lieu conquis, auquel la case continue d'appartenir. */
+        site?: string
         at: number
       }
     }
@@ -199,9 +208,16 @@ export type TileCommand =
     }
   | { type: 'Recall'; playerId: string; returnId: string }
   /** Unification : la case, tenue par le joueur, lui est acquise pour de bon. */
-  | { type: 'Unify'; playerId: string; unificationId: string; claimAs?: string }
+  | { type: 'Unify'; playerId: string; unificationId: string; claimAs?: string; site?: string }
   /** Conquête d'un bourg : la terre de l'ancien maître passe au nouveau. */
-  | { type: 'Transfer'; transferId: string; from: string; to: string; toName: string }
+  | {
+      type: 'Transfer'
+      transferId: string
+      from: string
+      to: string
+      toName: string
+      site?: string
+    }
   | { type: 'Clear'; world: number }
 
 export type TileError = { code: 'NOT_OWNER' } | { code: 'UNIFIED' }
@@ -274,6 +290,7 @@ export function evolve(state: TileState, event: TileEvent): TileState {
           : {}),
         garrison: {},
         unified: true,
+        ...(event.data.site ? { site: event.data.site } : {}),
         seq: event.data.seq ?? state.seq,
         handled: { ...state.handled, [event.data.unificationId]: true },
       }
@@ -283,6 +300,7 @@ export function evolve(state: TileState, event: TileEvent): TileState {
         garrison: {},
         seq: event.data.seq,
         unified: true,
+        ...(event.data.site ? { site: event.data.site } : {}),
         handled: { ...state.handled, [event.data.transferId]: true },
       }
     case 'TileCleared': {
@@ -326,13 +344,21 @@ export function decide(
     if (command.transferId in state.handled || state.owner?.id !== command.from) {
       return { ok: true, events: [] }
     }
-    const { transferId, from, to, toName } = command
+    const { transferId, from, to, toName, site } = command
     return {
       ok: true,
       events: [
         {
           type: 'TileTransferred',
-          data: { transferId, from, to, toName, seq: state.seq + 1, at: now },
+          data: {
+            transferId,
+            from,
+            to,
+            toName,
+            seq: state.seq + 1,
+            ...(site ? { site } : {}),
+            at: now,
+          },
         },
       ],
     }
@@ -353,6 +379,7 @@ export function decide(
           data: {
             playerId: command.playerId,
             unificationId: command.unificationId,
+            ...(command.site ? { site: command.site } : {}),
             dissolved: state.garrison,
             seq: state.seq + 1,
             ...(claim ? { claimedAs: command.claimAs } : {}),

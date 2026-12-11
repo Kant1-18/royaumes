@@ -10,7 +10,15 @@ import { replay, type TileEvent } from '../domain/tile'
 const WORLD_STREAM = 'territory-world'
 
 /** Événements qui changent le propriétaire d'une case. */
-const OWNERSHIP = ['TileOccupied', 'TileConquered', 'GarrisonRecalled', 'TileCleared']
+const OWNERSHIP = [
+  'TileOccupied',
+  'TileConquered',
+  // Une case revendiquée à l'unification (sans troupe), ou reçue d'une conquête, est tenue.
+  'TileUnified',
+  'TileTransferred',
+  'GarrisonRecalled',
+  'TileCleared',
+]
 
 /**
  * Adaptateur du port TileRepository fondé sur le journal d'événements : un flux par case,
@@ -41,7 +49,17 @@ export function createEventStoreTileRepository(
         const key = e.stream.slice(TILE_STREAM_PREFIX.length)
         // Les cases d'une autre partie ne comptent pas.
         if (gameOf(key) !== game) continue
-        held.set(unqualify(key), e.type === 'TileOccupied' || e.type === 'TileConquered')
+        const tile = unqualify(key)
+        // Une unification ne fait tenir une case que si elle la revendique ; sinon la case
+        // était déjà tenue.
+        if (e.type === 'TileUnified') {
+          if ((e.data as { claimedAs?: string }).claimedAs) held.set(tile, true)
+          continue
+        }
+        held.set(
+          tile,
+          e.type === 'TileOccupied' || e.type === 'TileConquered' || e.type === 'TileTransferred',
+        )
       }
       return [...held].filter(([, isHeld]) => isHeld).map(([tileId]) => tileId)
     },
