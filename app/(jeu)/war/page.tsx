@@ -1,14 +1,7 @@
-import { headers } from 'next/headers'
-import { currentSeat } from '@/bootstrap/server'
-import { WarScreen } from '@/modules/realm/ui'
-
 /**
- * Page de la Carte. Elle transmet au composant l'identifiant du joueur connecté, qui sert
- * à nommer le canal temps réel de son village, et lui indique s'il est administrateur.
- * La mise en page du groupe (jeu) garantit qu'un joueur est connecté.
+ * Page de la Carte : la carte est toujours montée au fond de l'espace de jeu (sa mise en
+ * page) ; sur cette page, aucune fenêtre ne la couvre.
  */
-export default async function WarPage() {
-  const incoming = await headers()
-  const seat = await currentSeat(incoming)
-  return <WarScreen userId={seat} />
+export default function WarPage() {
+  return null
 }

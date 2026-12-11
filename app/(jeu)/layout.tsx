@@ -5,8 +5,8 @@ import { currentGame, currentUser } from '@/bootstrap/server'
 import { AchievementToasts } from '@/modules/achievements/ui'
 import { GameOver } from '@/modules/games/ui'
 import { PresenceBeacon } from '@/modules/map/ui'
-import { ResourceBar, VillageProvider } from '@/modules/realm/ui'
-import { AppShell } from '@/ui/app-shell'
+import { ResourceBar, VillageProvider, WarScreen } from '@/modules/realm/ui'
+import { GameShell } from '@/ui/game-shell'
 
 // La mise en page dépend de la session : elle est rendue à chaque requête, jamais à l'avance.
 export const dynamic = 'force-dynamic'
@@ -23,22 +23,23 @@ export default async function GameLayout({ children }: { children: ReactNode }) 
   // La partie ouverte par le joueur (cookie) ; sans partie, retour au salon.
   const current = await currentGame(incoming)
   if (!current) redirect('/parties')
-  // Sur toutes les pages du jeu : le village du joueur, lu une seule fois, et le bandeau de
-  // ses ressources ; le signal de présence, qui place le village sur la carte des autres
-  // joueurs, et les notifications de succès.
+  // Sur toutes les pages du jeu : le village du joueur, lu une seule fois ; la carte, au fond
+  // de l'écran, sous les fenêtres des autres écrans ; le bandeau des ressources ; le signal de
+  // présence, qui place le village sur la carte des autres joueurs, et les succès.
   return (
     <VillageProvider userId={current.seatId}>
-      <AppShell
+      <GameShell
         userName={user.name}
         isAdmin={user.isAdmin === true}
         game={current}
-        toolbar={<ResourceBar />}
+        resources={<ResourceBar />}
+        world={<WarScreen userId={current.seatId} />}
+        notice={current.ended ? <GameOver outcome={current.outcome} /> : undefined}
       >
-        {current.ended && <GameOver outcome={current.outcome} />}
         {children}
-        <PresenceBeacon />
-        <AchievementToasts />
-      </AppShell>
+      </GameShell>
+      <PresenceBeacon />
+      <AchievementToasts />
     </VillageProvider>
   )
 }

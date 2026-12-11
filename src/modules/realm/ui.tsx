@@ -34,6 +34,7 @@ import { AnimatedNumber, AnimatePresence, motion, Reveal, rise, SPRING, stagger 
 import { ResourcesContext, useNow } from '@/ui/resources'
 import { type TabItem, Tabs, useHashTab } from '@/ui/tabs'
 import { look } from '@/ui/theme'
+import { useWorldCovered } from '@/ui/world'
 import type { RealmApi } from './api'
 import { CapitalMap, placementLabel } from './capital-map'
 import { CivTerritory, EraPanel, TileWorks } from './civ-ui'
@@ -400,6 +401,20 @@ export function VillageScreen({ userId }: { userId: string }) {
       PLACED_BUILDINGS.includes(building) &&
       !view.placements[building]
     ) {
+      // Règles des ères : le bâtiment se pose de lui-même sur la meilleure case libre.
+      if (view.civ && view.home) {
+        const taken = [
+          ...(Object.values(view.placements) as string[]),
+          ...view.civ.improvements.map((i) => i.tileId),
+          ...view.colonies.map((colony) => colony.tileId),
+        ]
+        const best = placementCandidates(building, view.home, view.seed, taken).find((c) =>
+          view.civ?.territory.includes(c.tileId),
+        )
+        if (best) return build(building, best.tileId)
+        setError('Aucune case libre de votre territoire pour ce bâtiment.')
+        return
+      }
       setPlacing(building)
       setError(null)
       window.scrollTo({ top: 0, behavior: 'smooth' })
@@ -552,14 +567,7 @@ export function VillageScreen({ userId }: { userId: string }) {
       {view.civ && (
         <>
           <EraPanel view={view} stock={stock} onReply={(r) => handle(r as never)} />
-          <CivTerritory
-            view={view}
-            stock={stock}
-            placing={placing}
-            onPlace={build}
-            onCancel={() => setPlacing(null)}
-            onReply={(r) => handle(r as never)}
-          />
+          <CivTerritory view={view} stock={stock} onReply={(r) => handle(r as never)} />
         </>
       )}
       {!view.civ && view.placesBuildings && view.home ? (
@@ -2026,7 +2034,15 @@ function Spies({ targetId }: { targetId: string }) {
 
 export function WarScreen({ userId }: { userId: string }) {
   const { view, setView, refresh, status } = useVillage()
-  const now = useNow(250)
+  // Sous une fenêtre, la carte ne se voit plus : ses marches avancent bien moins souvent.
+  const covered = useWorldCovered()
+  const now = useNow(covered ? 5_000 : 250)
+  // Volet replié : seuls ses boutons restent, la carte se voit en entier (téléphone surtout).
+  const [folded, setFolded] = useState(false)
+  // Sur un téléphone, le volet part replié : la carte d'abord.
+  useEffect(() => {
+    if (window.matchMedia('(max-width: 760px)').matches) setFolded(true)
+  }, [])
   const [error, setError] = useState<string | null>(null)
   const [selected, setSelected] = useState<string | null>(null)
   // Menu ouvert dans le volet de la carte, quand aucune case n'est choisie.
@@ -2121,6 +2137,7 @@ export function WarScreen({ userId }: { userId: string }) {
 
   function choose(tileId: string) {
     setError(null)
+    setFolded(false)
     if (drawing) {
       extendRoute(tileId)
       return
@@ -2133,6 +2150,7 @@ export function WarScreen({ userId }: { userId: string }) {
   /** Ouvre un menu dans le panneau de droite. */
   function openMenu(next: 'army' | 'marches' | 'reports') {
     setError(null)
+    setFolded(false)
     setSelected(null)
     setDrawing(false)
     setDrawn(null)
@@ -3368,8 +3386,17 @@ export function WarScreen({ userId }: { userId: string }) {
         </div>
 
         {/* Panneau des menus, à droite de la carte : un menu, ou la case choisie. */}
-        <aside className="panel war-side" aria-label="Panneau de la carte">
+        <aside className="panel war-side" aria-label="Panneau de la carte" data-folded={folded}>
           <nav className="war-menu" aria-label="Menus de la carte">
+            <button
+              type="button"
+              className="war-fold"
+              aria-label={folded ? 'Déplier le volet' : 'Replier le volet'}
+              aria-expanded={!folded}
+              onClick={() => setFolded(!folded)}
+            >
+              <span aria-hidden="true">{folded ? '▴' : '▾'}</span>
+            </button>
             <button
               type="button"
               disabled={unplaced}
@@ -3407,22 +3434,25 @@ export function WarScreen({ userId }: { userId: string }) {
               {view.reports.length > 0 && <b className="menu-count">{view.reports.length}</b>}
             </button>
           </nav>
-          {selected && (
+          {selected && !folded && (
             <button type="button" className="ghost war-back" onClick={close}>
               ← Retour au menu
             </button>
           )}
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={selected ?? menu}
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-            >
-              {drawer}
-              {errorLine}
-            </motion.div>
-          </AnimatePresence>
+          {!folded && (
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={selected ?? menu}
+                className="war-content"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+              >
+                {drawer}
+                {errorLine}
+              </motion.div>
+            </AnimatePresence>
+          )}
         </aside>
       </div>
     </>

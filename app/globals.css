@@ -972,3 +972,171 @@ details.fold[open] > summary::after { transform: rotate(-135deg); }
 .lord-actions label { display: grid; gap: 2px; }
 .terms { display: grid; gap: 6px; border: 1px solid var(--panel-border); border-radius: var(--radius-sm); padding: 10px 12px; }
 .cost[data-missing] { color: var(--danger); }
+
+/* ===========================================================================
+ * Cadre du jeu, à la manière d'un jeu sur PC : la carte remplit l'écran, l'interface
+ * flotte par-dessus, et chaque écran s'ouvre dans une fenêtre au-dessus de la carte.
+ * ========================================================================= */
+:root {
+  --hud-gap: 12px;
+  --hud-top: 64px;
+  --hud-bottom: calc(70px + env(safe-area-inset-bottom));
+}
+body:has(.game-frame) { overflow: hidden; overscroll-behavior: none; }
+.game-frame { position: fixed; inset: 0; z-index: 1; overflow: hidden; }
+.game-world { position: absolute; inset: 0; }
+/* Sous une fenêtre, la carte s'assombrit. */
+.game-world::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: rgb(6 8 14 / 0); transition: background 220ms var(--ease-out); }
+.game-frame[data-covered] .game-world::after { background: rgb(6 8 14 / 0.55); }
+.game-frame[data-covered] .war-side, .game-frame[data-covered] .war-head { opacity: 0; pointer-events: none; }
+
+/* Bandeau du haut : la partie, les ressources, le joueur. */
+.hud-top {
+  position: absolute; z-index: 30; top: var(--hud-gap); left: var(--hud-gap); right: var(--hud-gap);
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px;
+  pointer-events: none;
+}
+.hud-top > * { pointer-events: auto; }
+.hud-brand {
+  display: flex; align-items: center; gap: 6px; padding: 6px 8px 6px 14px; border-radius: 999px;
+  border: 1px solid var(--panel-border); background: rgb(15 19 28 / 0.82); box-shadow: var(--shadow);
+  backdrop-filter: blur(16px) saturate(1.3); -webkit-backdrop-filter: blur(16px) saturate(1.3);
+  min-width: 0;
+}
+.hud-brand .brand {
+  font-family: var(--font-display); font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase;
+  font-size: 0.9rem; text-decoration: none; color: transparent; flex: none;
+  background: linear-gradient(90deg, var(--accent-2), var(--accent)); -webkit-background-clip: text; background-clip: text;
+}
+.hud-resources { display: flex; justify-content: center; min-width: 0; }
+.hud-resources .resource-bar { max-width: 100%; }
+.hud-player { margin-left: 0; border-radius: 999px; border: 1px solid var(--panel-border); background: rgb(15 19 28 / 0.82); box-shadow: var(--shadow); padding: 2px; }
+.hud-notice { position: absolute; z-index: 25; top: calc(var(--hud-top) + var(--hud-gap)); left: 50%; transform: translateX(-50%); width: min(560px, calc(100vw - 24px)); }
+.hud-notice .panel { margin: 0; padding: 12px 16px; }
+
+/* Dock du bas : les écrans du jeu, avec leur raccourci. */
+.hud-dock {
+  position: absolute; z-index: 30; left: 50%; transform: translateX(-50%);
+  bottom: calc(var(--hud-gap) + env(safe-area-inset-bottom));
+  display: flex; gap: 2px; padding: 5px; border-radius: 18px;
+  border: 1px solid var(--panel-border); background: rgb(15 19 28 / 0.88); box-shadow: var(--shadow);
+  backdrop-filter: blur(16px) saturate(1.3); -webkit-backdrop-filter: blur(16px) saturate(1.3);
+  max-width: calc(100vw - 2 * var(--hud-gap));
+}
+.hud-dock a {
+  position: relative; display: grid; justify-items: center; gap: 2px; min-width: 64px; padding: 6px 8px 5px;
+  border-radius: 13px; color: var(--muted); text-decoration: none; font-size: 0.72rem; font-weight: 600;
+  transition: background 160ms, color 160ms, transform 160ms var(--ease-out);
+}
+.hud-dock a .icon-svg { width: 1.45em; height: 1.45em; }
+.hud-dock a:hover { color: var(--ink); background: rgb(255 255 255 / 0.06); transform: translateY(-2px); }
+.hud-dock a[aria-current='page'] { color: var(--accent-ink); background: linear-gradient(180deg, var(--accent-2), var(--accent)); box-shadow: 0 6px 20px -6px rgb(226 169 79 / 0.7); }
+.dock-key { position: absolute; top: 3px; right: 5px; font: 600 0.6rem var(--font-body); opacity: 0.55; }
+kbd { font-family: var(--font-body); }
+.hud-kbd { font-size: 0.7rem; padding: 2px 6px; border-radius: 6px; border: 1px solid var(--panel-border); color: var(--muted); }
+
+/* Fenêtre : un écran du jeu, au-dessus de la carte. */
+.hud-window {
+  position: absolute; z-index: 20; left: 50%; translate: -50% 0;
+  top: calc(var(--hud-top) + var(--hud-gap)); bottom: calc(var(--hud-bottom) + var(--hud-gap));
+  width: min(1200px, calc(100vw - 2 * var(--hud-gap)));
+  display: flex; flex-direction: column; border-radius: var(--radius);
+  border: 1px solid rgb(232 196 128 / 0.22);
+  background: linear-gradient(180deg, rgb(255 255 255 / 0.03), transparent 120px), rgb(18 22 33 / 0.96);
+  box-shadow: 0 30px 80px -20px rgb(0 0 0 / 0.8), 0 1px 0 rgb(255 255 255 / 0.05) inset;
+}
+.hud-window-bar { display: flex; align-items: center; gap: 10px; padding: 10px 12px 10px 18px; border-bottom: 1px solid var(--panel-border); flex: none; }
+.hud-window-title { flex: 1; font-family: var(--font-display); color: var(--accent-2); font-weight: 600; letter-spacing: 0.04em; }
+.hud-close { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; color: var(--ink); text-decoration: none; font-size: 1.4rem; line-height: 1; background: rgb(255 255 255 / 0.06); }
+.hud-close:hover { background: rgb(224 86 91 / 0.85); color: #fff; }
+.hud-window-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 18px 22px 28px; scrollbar-gutter: stable; -webkit-overflow-scrolling: touch; }
+.hud-window-body .screen-head { margin-top: 0; }
+.toasts { bottom: calc(var(--hud-bottom) + var(--hud-gap)); }
+
+/* La carte, en plein écran, sous l'interface. */
+.game-frame .war-stage { position: absolute; inset: 0; display: block; margin: 0; width: auto; }
+.game-frame .war-map { position: absolute; inset: 0; }
+.game-frame .war-stage .hex-map { height: 100%; aspect-ratio: auto; border: 0; border-radius: 0; box-shadow: none; }
+.game-frame .join-overlay { border-radius: 0; }
+.game-frame .war-head {
+  position: absolute; z-index: 10; top: calc(var(--hud-top) + var(--hud-gap)); left: var(--hud-gap);
+  margin: 0; transition: opacity 200ms;
+}
+.game-frame .war-head > div { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.game-frame .war-head .row { gap: 6px; }
+.game-frame .war-head .badge { background: rgb(15 19 28 / 0.82); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+.game-frame .war-head + .panel { position: absolute; z-index: 10; top: calc(var(--hud-top) + 60px); left: var(--hud-gap); }
+.game-frame .hex-controls { top: calc(var(--hud-top) + var(--hud-gap) + 40px); right: auto; left: var(--hud-gap); }
+.game-frame .hex-legend { left: var(--hud-gap); bottom: calc(var(--hud-bottom) + var(--hud-gap)); }
+/* Volet de la carte : une colonne flottante à droite. */
+.game-frame .war-side {
+  position: absolute; z-index: 15; margin: 0;
+  top: calc(var(--hud-top) + var(--hud-gap)); right: var(--hud-gap);
+  bottom: calc(var(--hud-bottom) + var(--hud-gap));
+  width: clamp(300px, 27vw, 400px); height: auto;
+  background: rgb(18 22 33 / 0.9); transition: opacity 200ms;
+}
+.game-frame .war-side[data-folded='true'] { bottom: auto; }
+.war-fold { margin-left: auto; order: 9; min-width: 34px; justify-content: center; }
+.war-content { display: flex; flex-direction: column; gap: 10px; }
+
+/* Écran moyen : le dock perd ses libellés, le bandeau se resserre. */
+@media (max-width: 1100px) {
+  .hud-dock a { min-width: 48px; }
+  .dock-label { display: none; }
+  .hud-top .player-name, .hud-kbd { display: none; }
+  .resource-rate { display: none; }
+}
+
+/* Téléphone : bandeau sur deux lignes, dock pleine largeur, fenêtre en plein écran, et
+   le volet de la carte en feuille au bas de l'écran. */
+@media (max-width: 760px) {
+  :root { --hud-gap: 6px; --hud-top: 96px; --hud-bottom: calc(58px + env(safe-area-inset-bottom)); }
+  .hud-top { grid-template-columns: minmax(0, 1fr) auto; row-gap: 6px; }
+  .hud-brand { padding: 4px 6px 4px 12px; }
+  .hud-brand .brand { display: none; }
+  .hud-resources { grid-column: 1 / -1; grid-row: 2; }
+  .hud-resources .resource-bar { width: 100%; }
+  .hud-dock { left: 0; right: 0; transform: none; bottom: 0; max-width: none; justify-content: space-around; border-radius: 16px 16px 0 0; padding: 4px 4px calc(4px + env(safe-area-inset-bottom)); border-bottom: 0; }
+  .hud-dock a { min-width: 0; flex: 1; padding: 8px 0; }
+  .dock-key { display: none; }
+  .hud-window { left: 0; translate: none; width: 100%; top: calc(var(--hud-top) + var(--hud-gap)); bottom: var(--hud-bottom); border-radius: 16px 16px 0 0; }
+  .hud-window-body { padding: 14px 12px 24px; scrollbar-gutter: auto; }
+  /* Sous une fenêtre plein écran, la carte n'est plus dessinée du tout. */
+  .game-frame[data-covered] .game-world { visibility: hidden; }
+  .game-frame .war-side {
+    top: auto; left: 0; right: 0; bottom: var(--hud-bottom); width: auto;
+    max-height: 48dvh; border-radius: 18px 18px 0 0; padding: 10px 12px; border-bottom: 0;
+  }
+  .game-frame .war-side[data-folded='true'] { max-height: none; }
+  .game-frame .war-menu { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .game-frame .war-menu button span { display: none; }
+  .game-frame .war-head .badge:not(:first-child), .game-frame .war-head .status { display: none; }
+  .game-frame .hex-legend { display: none; }
+  .toasts { right: 8px; left: 8px; }
+}
+@media (max-width: 560px) {
+  .hud-resources .resource-bar { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+  .feudal-chip .resource-amount { font-size: 0.72rem; }
+}
+
+/* Ajustements du cadre du jeu. */
+.game-frame .game-world::after { z-index: 12; }
+.game-frame[data-covered] .hex-controls, .game-frame[data-covered] .hex-legend { opacity: 0; }
+.game-frame .war-side { bottom: auto; max-height: calc(100% - var(--hud-top) - var(--hud-bottom) - 3 * var(--hud-gap)); background: rgb(18 22 33 / 0.96); }
+.game-frame .war-side > * { flex-shrink: 0; }
+.hud-player { display: block; }
+.improvement-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
+.improvement-list > li { border: 1px solid var(--panel-border); border-radius: var(--radius-sm); background: rgb(255 255 255 / 0.03); }
+.improvement-list > li[data-open] { padding-bottom: 10px; }
+.improvement-list > li > :not(button) { margin: 0 12px; }
+.improvement-row { width: 100%; display: flex; gap: 12px; align-items: center; justify-content: flex-start; background: none; border: 0; box-shadow: none; color: var(--ink); font-weight: 500; padding: 9px 12px; }
+.improvement-row:hover:not(:disabled) { background: rgb(255 255 255 / 0.05); filter: none; }
+.improvement-row > span:nth-child(3) { margin-left: auto; font-variant-numeric: tabular-nums; }
+@media (max-width: 760px) {
+  :root { --hud-top: 108px; }
+  .game-frame .war-side { max-height: 52dvh; bottom: var(--hud-bottom); }
+}
+@media (max-width: 760px) {
+  .game-frame .war-side[data-folded='true'] { bottom: var(--hud-bottom); top: auto; }
+}

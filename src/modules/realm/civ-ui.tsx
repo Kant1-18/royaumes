@@ -1,12 +1,13 @@
 'use client'
 import { hc } from 'hono/client'
+import Link from 'next/link'
 import { useState } from 'react'
 import { Cost, compact } from '@/ui/cost'
 import { Entity } from '@/ui/entity'
 import { Icon } from '@/ui/icons'
 import { look } from '@/ui/theme'
 import type { RealmApi } from './api'
-import { CapitalMap, SPECIAL_ICONS } from './capital-map'
+import { SPECIAL_ICONS } from './capital-map'
 import {
   BOROUGH_GROUNDS,
   BUILDING_ERA,
@@ -285,40 +286,15 @@ export function TileWorks({
 export function CivTerritory({
   view,
   stock,
-  placing,
-  onPlace,
-  onCancel,
   onReply,
 }: {
   view: VillageView
   stock: Stock
-  placing: Building | null
-  onPlace: (building: Building, tileId: string) => void
-  onCancel: () => void
   onReply: (reply: Reply) => void
 }) {
   const [focus, setFocus] = useState<string | null>(null)
-  // Lieu au centre de la carte : la capitale, ou l'un des bourgs.
-  const [centre, setCentre] = useState<string | null>(null)
   const civ = view.civ
   if (!civ || !view.home) return null
-  const home = view.home
-  const boroughs = view.colonies.filter((colony) => colony.borough)
-  const borough = boroughs.find((b) => b.tileId === centre)
-  const middle = (borough && hexOf(borough.tileId)) || home
-  const territory = new Set(civ.territory)
-  const improvements = Object.fromEntries(
-    civ.improvements.map((i) => [i.tileId, { building: i.building, level: i.level }]),
-  )
-  const taken = occupied(view)
-  const candidates = placing
-    ? civ.territory
-        .filter((id) => improvementError(placing, id, home, view.seed, taken, territory) === null)
-        .map((tileId) => {
-          const hex = hexOf(tileId)
-          return { tileId, bonus: hex ? buildingBonus(placing, hex, view.seed) : 0 }
-        })
-    : undefined
   // Totaux par sorte d'aménagement.
   const totals = IMPROVEMENTS.map((building) => {
     const mine = civ.improvements.filter((i) => i.building === building)
@@ -330,71 +306,29 @@ export function CivTerritory({
   }).filter((t) => t.count > 0)
   // Premiers pas : la première scierie et la première carrière sont offertes.
   const firstFree = civ.heldOnly && civ.improvements.length === 0
+  const rows = [...civ.improvements].sort(
+    (a, b) => a.building.localeCompare(b.building) || b.level - a.level,
+  )
   return (
-    <section className="panel capital" aria-label="Territoire de la capitale">
-      {boroughs.length > 0 && (
-        <fieldset className="centre-picker" aria-label="Lieu montré sur la carte">
-          <button
-            type="button"
-            className={borough ? 'ghost' : undefined}
-            onClick={() => {
-              setCentre(null)
-              setFocus(null)
-            }}
-          >
-            <Icon name="castle" /> Capitale
-          </button>
-          {boroughs.map((b) => (
-            <button
-              key={b.colonyId}
-              type="button"
-              className={borough?.tileId === b.tileId ? undefined : 'ghost'}
-              onClick={() => {
-                setCentre(b.tileId)
-                setFocus(null)
-              }}
-            >
-              <Icon name="houses" /> {b.name}
-            </button>
-          ))}
-        </fieldset>
-      )}
-      <CapitalMap
-        home={middle}
-        seed={view.seed}
-        placements={view.placements}
-        radius={(borough ? BOROUGH_GROUNDS : CAPITAL_GROUNDS) + 2}
-        improvements={improvements}
-        territory={territory}
-        candidates={candidates}
-        focus={focus}
-        onPick={(tileId) => placing && onPlace(placing, tileId)}
-        onSelect={setFocus}
-      />
-      {firstFree && !placing && (
+    <section className="panel civ-works" aria-label="Aménagements du territoire">
+      <h2>
+        <Icon name="map" /> Aménagements
+      </h2>
+      {firstFree && (
         <p className="badge" data-tone="ok">
-          Votre première scierie et votre première carrière sont offertes : choisissez leur case.
+          Votre première scierie et votre première carrière sont offertes : choisissez leur case sur
+          la carte.
         </p>
       )}
-      {placing ? (
-        <p className="muted">
-          Choisissez la case de votre {look(placing).label.toLowerCase()}.{' '}
-          <button type="button" className="ghost" onClick={onCancel}>
-            Annuler
-          </button>
-        </p>
-      ) : focus ? (
-        <TileWorks view={view} stock={stock} tileId={focus} onReply={onReply} />
-      ) : (
-        <p className="muted">
-          {civ.heldOnly
-            ? 'Choisissez une case que vous contrôlez (unifiée, ou gardée par une de vos troupes ; on bâtit aussi depuis la Carte)'
-            : `Choisissez une case de votre territoire (${CAPITAL_GROUNDS} cases autour de la capitale, ${BOROUGH_GROUNDS} autour de chaque bourg, et vos terres unifiées, que l’on bâtit aussi depuis la Carte)`}{' '}
-          pour y bâtir un aménagement : ferme, scierie, carrière, bibliothèque… autant que vous
-          voulez, chacun sur sa case. Le terrain favori, sous lui et autour, en augmente la
-          production ; une ressource spéciale sur la case est exploitée.
-        </p>
-      )}
+      <p className="muted">
+        On bâtit depuis la <Link href="/war">carte</Link> : choisissez une case{' '}
+        {civ.heldOnly
+          ? 'que vous contrôlez (unifiée, ou gardée par une de vos troupes)'
+          : `de votre territoire (${CAPITAL_GROUNDS} cases autour de la capitale, ${BOROUGH_GROUNDS} autour de chaque bourg, et vos terres unifiées)`}
+        , puis l’aménagement à y bâtir : ferme, scierie, carrière, bibliothèque, chapelle… autant
+        que vous voulez, chacun sur sa case. Le terrain favori, sous lui et autour, en augmente la
+        production ; une ressource spéciale sur la case est exploitée.
+      </p>
       {totals.length > 0 && (
         <p className="improvement-totals">
           {totals.map((t) => (
@@ -413,6 +347,28 @@ export function CivTerritory({
             </span>
           ))}
         </p>
+      )}
+      {rows.length > 0 && (
+        <ul className="improvement-list">
+          {rows.map((i) => (
+            <li key={i.tileId} data-open={focus === i.tileId || undefined}>
+              <button
+                type="button"
+                className="improvement-row"
+                aria-expanded={focus === i.tileId}
+                onClick={() => setFocus(focus === i.tileId ? null : i.tileId)}
+              >
+                <Entity kind={i.building} showLabel />
+                <span className="muted">case {i.tileId}</span>
+                <span>niv. {i.level}</span>
+                {!i.active && <span className="badge">hors territoire</span>}
+              </button>
+              {focus === i.tileId && (
+                <TileWorks view={view} stock={stock} tileId={i.tileId} onReply={onReply} />
+              )}
+            </li>
+          ))}
+        </ul>
       )}
     </section>
   )

@@ -22,7 +22,10 @@ export const ResourcesContext = createContext<Resources | null>(null)
 export function useNow(intervalMs: number) {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), intervalMs)
+    // Onglet caché : rien ne s'affiche, l'horloge s'arrête (batterie, processeur).
+    const timer = setInterval(() => {
+      if (document.visibilityState !== 'hidden') setNow(Date.now())
+    }, intervalMs)
     return () => clearInterval(timer)
   }, [intervalMs])
   return now
