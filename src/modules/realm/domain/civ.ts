@@ -118,6 +118,30 @@ export const LIBRARY_SCIENCE = 2
 export const CAPITAL_GROUNDS = 3
 export const BOROUGH_GROUNDS = 2
 
+/** Cases unifiées autour de la capitale dès sa fondation. */
+export const FOUNDING_GROUNDS = 2
+
+/**
+ * Rang de noblesse des règles des ères (le même que celui du Territoire, qui le calcule à
+ * chaque unification) : baron puis vicomte par les deux unifications du village, puis comte
+ * (1 bourg), marquis (2), duc (3), roi (5) et empereur (10).
+ */
+export function civRank(villageStage: number, boroughs: number): number {
+  const fromBoroughs =
+    boroughs >= 10
+      ? 11
+      : boroughs >= 5
+        ? 6
+        : boroughs >= 3
+          ? 5
+          : boroughs >= 2
+            ? 4
+            : boroughs >= 1
+              ? 3
+              : 0
+  return Math.max(Math.min(villageStage, 2), fromBoroughs)
+}
+
 /** Aménagement : un bâtiment de production sur une case, à son niveau. */
 export interface Improvement {
   building: Building

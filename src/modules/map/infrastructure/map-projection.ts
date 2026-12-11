@@ -91,14 +91,19 @@ export const mapProjection: Projection = {
       case 'VillageConquered': {
         // Village conquis : il quitte la carte (sa case devient un bourg du vainqueur), et perd
         // le titre de son territoire unifié.
-        const { unified } = event.data as { unified?: boolean }
+        const { unified, rank } = event.data as { unified?: boolean; rank?: number }
         await tx
           .update(villages)
           .set({
             x: null,
             y: null,
             placed: false,
-            ...(unified ? { rank: sql`greatest(${villages.rank} - 1, 0)` } : {}),
+            // Règles des ères : le rang restant est donné.
+            ...(rank !== undefined
+              ? { rank }
+              : unified
+                ? { rank: sql`greatest(${villages.rank} - 1, 0)` }
+                : {}),
           })
           .where(sql`${villages.playerId} = ${playerId}`)
         return
@@ -145,13 +150,13 @@ export const mapProjection: Projection = {
       }
       case 'ColonyLost': {
         // Bourg conquis par un autre joueur : il quitte le perdant, avec un titre.
-        const { site } = event.data as unknown as ColonyLostData
+        const { site, rank } = event.data as unknown as ColonyLostData & { rank?: number }
         await tx
           .delete(colonies)
           .where(sql`${colonies.tileId} = ${key(site)} and ${colonies.playerId} = ${playerId}`)
         await tx
           .update(villages)
-          .set({ rank: sql`greatest(${villages.rank} - 1, 0)` })
+          .set({ rank: rank !== undefined ? rank : sql`greatest(${villages.rank} - 1, 0)` })
           .where(sql`${villages.playerId} = ${playerId}`)
         return
       }

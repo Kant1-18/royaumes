@@ -200,6 +200,7 @@ export function createApi({
     seedOf,
     pacts: diplomacy.relations,
     ...('spies' in realm ? { spies: realm.spies } : {}),
+    civOf: async (game) => (await games.service.record(game))?.civ === true,
   })
 
   // La Forge déclenche elle aussi la distribution après ses commandes et ses consultations.

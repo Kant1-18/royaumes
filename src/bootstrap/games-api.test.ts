@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { GameView, SeatView } from '@/modules/games/contracts'
 import type { WorldMap } from '@/modules/map/contracts'
 import { hexDistance, type VillageView } from '@/modules/realm/contracts'
-import type { TerritoryMap } from '@/modules/territory/contracts'
+import type { TerritoryMap, UnificationStatus } from '@/modules/territory/contracts'
 import { createEventStore, type NewEvent } from '@/platform/event-store/event-store'
 import { createTestApi, TEST_CRON_SECRET } from './testing'
 
@@ -138,6 +138,17 @@ describe('Parties', () => {
       units: { soldier: 1 },
     })
     expect((await raid.json()).error.code).toBe('NOT_ENOUGH_UNITS')
+  })
+
+  it('unifie le village en deux étapes : 4 cases pour baron, puis 6 pour vicomte', async () => {
+    const api = await createTestApi()
+    const seat = await createGame(api, 'alice', 'Titres')
+    const alice = await villageIn(api, 'alice', seat.gameId)
+    const home = `${alice?.home?.x}-${alice?.home?.y}`
+    const status = (await (
+      await call(api, 'GET', `/api/territory/unification/${home}`, 'alice', seat.gameId)
+    ).json()) as { unification: UnificationStatus }
+    expect(status.unification).toMatchObject({ kind: 'village', range: 4, stage: 0, unified: false })
   })
 
   it('montre la composition des armées ennemies aux seuls espions (Intrigue)', async () => {

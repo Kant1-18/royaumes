@@ -23,7 +23,7 @@ import {
   type UnitsReturnRequest,
 } from '../contracts'
 import type { Army, Lifestyle, Stock, Unit } from '../domain/catalog'
-import { CAPITAL_GROUNDS } from '../domain/civ'
+import { FOUNDING_GROUNDS } from '../domain/civ'
 import {
   type DomainError,
   decide,
@@ -546,7 +546,7 @@ export function createVillageService(
       const now = clock()
       const decision = decide(state, command, now)
       if (!decision.ok) return decision
-      const messages: NewMessage[] = hexesWithin(home, CAPITAL_GROUNDS).map((hex) => {
+      const messages: NewMessage[] = hexesWithin(home, FOUNDING_GROUNDS).map((hex) => {
         const payload: UnifyTile = {
           tileId: tileIdOf(hex),
           playerId: userId,

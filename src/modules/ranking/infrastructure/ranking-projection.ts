@@ -91,17 +91,20 @@ export const rankingProjection: Projection = {
       case 'ColonyConquered':
         await upsert(tx, playerId, { colonies: 1 }, { colonies: sql`${players.colonies} + 1` })
         return
-      case 'ColonyLost':
+      case 'ColonyLost': {
+        // Règles des ères : le rang restant est donné ; sinon, un rang de moins.
+        const { rank } = event.data as { rank?: number }
         await upsert(
           tx,
           playerId,
           {},
           {
-            nobility: sql`greatest(${players.nobility} - 1, 0)`,
+            nobility: rank !== undefined ? rank : sql`greatest(${players.nobility} - 1, 0)`,
             colonies: sql`greatest(${players.colonies} - 1, 0)`,
           },
         )
         return
+      }
       case 'TileUpdated': {
         // Une terre gagnée compte une fois, une terre perdue cesse de compter.
         const { tileId, held } = event.data as unknown as TileUpdatedData
@@ -129,7 +132,12 @@ export const rankingProjection: Projection = {
       case 'VillageConquered': {
         // Conquête partielle : les terres perdues sont retirées une à une, à leur transfert.
         if (!(event.data as { partial?: boolean }).partial) await dropLands(tx, playerId)
-        if (!(event.data as { unified?: boolean }).unified) return
+        const { unified, rank } = event.data as { unified?: boolean; rank?: number }
+        if (rank !== undefined) {
+          await upsert(tx, playerId, {}, { nobility: rank })
+          return
+        }
+        if (!unified) return
         await upsert(tx, playerId, {}, { nobility: sql`greatest(${players.nobility} - 1, 0)` })
         return
       }

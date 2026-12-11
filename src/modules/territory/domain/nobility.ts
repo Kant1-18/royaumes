@@ -32,6 +32,39 @@ export interface Unification {
   kind: SiteKind
   tiles: string[]
   at: number
+  /** Règles des ères : étape d'unification du village (1 : baron, 2 : vicomte). */
+  stage?: number
+}
+
+/**
+ * Règles des ères : rayons des deux unifications du village (les deux premières cases le
+ * sont dès sa fondation), et bourgs qui font chaque titre au-delà de vicomte.
+ */
+export const VILLAGE_STAGE_RANGES: readonly number[] = [4, 6]
+export const BOROUGH_TITLES: readonly { boroughs: number; rank: number }[] = [
+  { boroughs: 10, rank: EMPEROR_RANK },
+  { boroughs: 5, rank: 6 },
+  { boroughs: 3, rank: 5 },
+  { boroughs: 2, rank: 4 },
+  { boroughs: 1, rank: 3 },
+]
+
+/**
+ * Rang de noblesse des règles des ères : baron puis vicomte par les deux unifications du
+ * village, puis comte (1 bourg), marquis (2), duc (3), roi (5), empereur (10).
+ */
+export function civRank(villageStage: number, boroughs: number): number {
+  const fromBoroughs = BOROUGH_TITLES.find((t) => boroughs >= t.boroughs)?.rank ?? 0
+  return Math.max(Math.min(villageStage, 2), fromBoroughs)
+}
+
+/** Rang d'un ensemble d'unifications : leur nombre, ou la règle des ères. */
+export function rankOfSites(sites: Record<string, Unification>, civ = false): number {
+  if (!civ) return Object.keys(sites).length
+  const all = Object.values(sites)
+  const village = all.find((site) => site.kind === 'village')
+  const boroughs = all.filter((site) => site.kind === 'colony').length
+  return civRank(village ? (village.stage ?? 2) : 0, boroughs)
 }
 
 export interface NobilityState {
@@ -56,11 +89,26 @@ export type NobilityEvent =
         world: number
         /** Bourg conquis sur un autre joueur, et non unifié. */
         conquered?: true
+        /** Règles des ères : première étape de l'unification du village. */
+        stage?: number
         at: number
       }
     }
   /** Bourg perdu, conquis par un autre joueur : le titre qu'il portait est perdu avec lui. */
   | { type: 'SiteLost'; data: { site: string; to: string; world: number; at: number } }
+  /** Règles des ères : seconde unification du village, sur un rayon plus large (vicomte). */
+  | {
+      type: 'SiteDeepened'
+      data: {
+        unificationId: string
+        site: string
+        tiles: string[]
+        stage: number
+        rank: number
+        world: number
+        at: number
+      }
+    }
   /**
    * Décision « unifier le royaume » : des terres reliées au village rejoignent son territoire
    * unifié, sans titre de plus.
@@ -80,6 +128,16 @@ export type NobilityCommand =
       /** Cases du territoire à unifier : toutes doivent être tenues par le joueur. */
       tiles: string[]
       world: number
+      /** Règles des ères : rang par la règle des titres, et unification du village par étapes. */
+      civ?: boolean
+    }
+  /** Règles des ères : seconde unification du village. */
+  | {
+      type: 'Deepen'
+      unificationId: string
+      site: string
+      tiles: string[]
+      world: number
     }
   /** Bourg conquis : il compte aussitôt pour le titre du vainqueur, village unifié ou non. */
   | {
@@ -89,6 +147,7 @@ export type NobilityCommand =
       site: string
       tiles: string[]
       world: number
+      civ?: boolean
     }
   /** Bourg perdu au profit d'un autre joueur. */
   | { type: 'Lose'; site: string; to: string; world: number }
@@ -118,6 +177,16 @@ export function evolveNobility(state: NobilityState, event: NobilityEvent): Nobi
     const tiles = [...new Set([...site.tiles, ...event.data.tiles])]
     return { ...base, sites: { ...base.sites, [event.data.site]: { ...site, tiles } } }
   }
+  if (event.type === 'SiteDeepened') {
+    const base = current(state, event.data.world)
+    const site = base.sites[event.data.site]
+    if (!site) return base
+    const tiles = [...new Set([...site.tiles, ...event.data.tiles])]
+    return {
+      ...base,
+      sites: { ...base.sites, [event.data.site]: { ...site, tiles, stage: event.data.stage } },
+    }
+  }
   if (event.type === 'SiteLost') {
     const { [event.data.site]: _lost, ...sites } = current(state, event.data.world).sites
     return { world: event.data.world, sites }
@@ -126,7 +195,15 @@ export function evolveNobility(state: NobilityState, event: NobilityEvent): Nobi
   const base = current(state, data.world)
   return {
     world: data.world,
-    sites: { ...base.sites, [data.site]: { kind: data.kind, tiles: data.tiles, at: data.at } },
+    sites: {
+      ...base.sites,
+      [data.site]: {
+        kind: data.kind,
+        tiles: data.tiles,
+        at: data.at,
+        ...(data.stage ? { stage: data.stage } : {}),
+      },
+    },
   }
 }
 
@@ -162,6 +239,31 @@ export function decideNobility(
       ],
     }
   }
+  if (command.type === 'Deepen') {
+    const village = sites[command.site]
+    if (village?.kind !== 'village') return { ok: false, error: { code: 'VILLAGE_FIRST' } }
+    const stage = (village.stage ?? 2) + 1
+    if (stage > VILLAGE_STAGE_RANGES.length)
+      return { ok: false, error: { code: 'ALREADY_UNIFIED' } }
+    const after = { ...sites, [command.site]: { ...village, stage } }
+    return {
+      ok: true,
+      events: [
+        {
+          type: 'SiteDeepened',
+          data: {
+            unificationId: command.unificationId,
+            site: command.site,
+            tiles: command.tiles,
+            stage,
+            rank: rankOfSites(after, true),
+            world: command.world,
+            at: now,
+          },
+        },
+      ],
+    }
+  }
   if (command.type === 'Lose') {
     if (!(command.site in sites)) return { ok: true, events: [] }
     const { site, to, world } = command
@@ -181,7 +283,10 @@ export function decideNobility(
             site: command.site,
             kind: 'colony',
             tiles: command.tiles,
-            rank: Object.keys(sites).length + 1,
+            rank: rankOfSites(
+              { ...sites, [command.site]: { kind: 'colony', tiles: [], at: now } },
+              command.civ,
+            ),
             world: command.world,
             conquered: true,
             at: now,
@@ -197,6 +302,8 @@ export function decideNobility(
     return { ok: false, error: { code: 'VILLAGE_FIRST' } }
   }
   if (command.tiles.length === 0) return { ok: false, error: { code: 'NOTHING_TO_UNIFY' } }
+  // Règles des ères : la première unification du village n'en est que la première étape.
+  const civStage = command.civ && command.kind === 'village' ? 1 : undefined
   return {
     ok: true,
     events: [
@@ -208,8 +315,20 @@ export function decideNobility(
           site: command.site,
           kind: command.kind,
           tiles: command.tiles,
-          rank: Object.keys(sites).length + 1,
+          rank: rankOfSites(
+            {
+              ...sites,
+              [command.site]: {
+                kind: command.kind,
+                tiles: [],
+                at: now,
+                ...(civStage ? { stage: civStage } : {}),
+              },
+            },
+            command.civ,
+          ),
           world: command.world,
+          ...(civStage ? { stage: civStage } : {}),
           at: now,
         },
       },

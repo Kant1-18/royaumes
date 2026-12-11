@@ -56,6 +56,7 @@ import {
   type ColonyView,
   canEnter,
   carryOf,
+  civRank,
   coordinatesOf,
   DECISION_COOLDOWN_MS,
   type DomainError,
@@ -1338,6 +1339,7 @@ function Unification({
   onMissing?: (tileIds: string[]) => void
 }) {
   const { status, refresh, loading } = useUnification(site, position)
+  const { view: village } = useVillage()
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   useEffect(() => {
@@ -1359,7 +1361,23 @@ function Unification({
     )
   }
   const held = status.required - status.missing.length
-  const next = titleOf(status.rank + 1)
+  // Règles des ères : le village s'unifie en deux étapes (baron, vicomte), puis chaque bourg
+  // compte pour les titres suivants.
+  const civ = village?.civ != null
+  const boroughs = village?.colonies.filter((c) => c.borough).length ?? 0
+  const civNext =
+    status.stage !== undefined
+      ? status.stage === 0
+        ? 'Baron'
+        : 'Vicomte'
+      : civ && status.kind === 'colony'
+        ? (() => {
+            const rank = civRank(0, boroughs + 1)
+            return rank > status.rank ? titleOf(rank) : null
+          })()
+        : undefined
+  const next = civNext !== undefined ? civNext : titleOf(status.rank + 1)
+  const heading = status.stage === 1 && !status.unified ? 'Seconde unification du village' : null
   const ready = status.missing.length === 0 && !status.villageFirst && !status.unified
 
   async function unify() {
@@ -1377,8 +1395,15 @@ function Unification({
   return (
     <div className="unify">
       <h3>
-        <Icon name="crown" /> {status.unified ? 'Territoire unifié' : 'Unifier le territoire'}
+        <Icon name="crown" />{' '}
+        {status.unified ? 'Territoire unifié' : (heading ?? 'Unifier le territoire')}
       </h3>
+      {status.stage === 1 && !status.unified && (
+        <p className="muted">
+          Première étape faite : vous êtes baron. Étendez maintenant le territoire unifié du village
+          à {status.range} cases pour devenir vicomte.
+        </p>
+      )}
       {status.unified ? (
         <p className="muted">
           Les {status.required} cases à {status.range} cases à la ronde vous appartiennent pour de

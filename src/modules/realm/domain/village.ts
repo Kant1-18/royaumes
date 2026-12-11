@@ -73,6 +73,7 @@ import {
   BASE_SCIENCE,
   BUILDING_ERA,
   buildableTiles,
+  civRank,
   ERA_COSTS,
   ERA_LEVEL_CAP,
   ERAS,
@@ -215,6 +216,8 @@ export interface VillageState {
   instantUses?: Partial<Record<Unit, number>>
   /** Règles Civ (nouvelles parties) : ères, Savoir, aménagements sur le territoire. */
   civ?: true
+  /** Règles des ères : étape d'unification du village (1 : baron, 2 : vicomte). */
+  villageStage?: number
   /**
    * On ne bâtit que sur les cases que l'on contrôle (unifiées, ou gardées par une troupe) ;
    * la première scierie et la première carrière sont offertes. Villages fondés depuis.
@@ -504,6 +507,8 @@ export type VillageEvent =
         to: string
         unified?: true
         partial?: true
+        /** Règles des ères : le rang qui reste au vaincu, sans le titre de son village. */
+        rank?: number
         at: number
       }
     }
@@ -609,6 +614,9 @@ export type VillageEvent =
         kind: 'village' | 'colony'
         rank: number
         at: number
+        /** Règles des ères : étape d'unification du village, et rayon qu'elle unifie. */
+        stage?: number
+        reach?: number
       }
     }
   | {
@@ -699,7 +707,11 @@ export type VillageEvent =
       }
     }
   /** Bourg perdu, conquis par un autre joueur : il quitte le village, avec un titre. */
-  | { type: 'ColonyLost'; data: { colonyId: string; site: string; to: string; at: number } }
+  | {
+      type: 'ColonyLost'
+      /** rank : règles des ères, le rang qui reste au joueur (sans lui, un rang de moins). */
+      data: { colonyId: string; site: string; to: string; rank?: number; at: number }
+    }
   /** Bourg conquis : il rejoint le village, bâtiments à zéro, gardé par les survivants. */
   | {
       type: 'ColonyConquered'
@@ -912,6 +924,9 @@ export type TerritoryCommand =
       kind: 'village' | 'colony'
       rank: number
       world: number
+      /** Règles des ères : étape d'unification du village, et rayon qu'elle unifie. */
+      stage?: number
+      reach?: number
     }
 
 /** Commandes de guerre reçues d'un autre village, par la boîte d'envoi. */
@@ -1075,6 +1090,16 @@ function occupiedTiles(state: VillageState): Set<string> {
     ...Object.keys(state.improvements ?? {}),
     ...Object.values(state.colonies).map((colony) => colony.tileId),
   ])
+}
+
+/** Règles des ères : rang restant après la perte d'un bourg, ou du village. */
+function rankAfterLoss(state: VillageState, lostColony: string | null, village: boolean) {
+  const boroughs = Object.values(state.colonies).filter(
+    (c) => c.borough && c.colonyId !== lostColony,
+  ).length
+  // Un village unifié avant les étapes compte comme vicomte.
+  const stage = state.villageStage ?? (state.villageUnified ? 2 : 0)
+  return civRank(village ? 0 : stage, boroughs)
 }
 
 /** Premiers aménagements offerts : la première scierie et la première carrière. */
@@ -1436,7 +1461,7 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
       // Les terres tenues à portée du lieu sont unifiées avec lui : elles deviennent des points
       // de départ des expéditions.
       const site = hexOf(data.site)
-      const reach = data.kind === 'village' ? EXPEDITION_RANGE : COLONY_RANGE
+      const reach = data.reach ?? (data.kind === 'village' ? EXPEDITION_RANGE : COLONY_RANGE)
       const territory = { ...state.territory }
       for (const [tileId, holding] of Object.entries(territory)) {
         const at = hexOf(tileId)
@@ -1455,6 +1480,7 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
         territory,
         colonies,
         ...(data.kind === 'village' ? { villageUnified: true as const } : {}),
+        ...(data.kind === 'village' && data.stage ? { villageStage: data.stage } : {}),
         rank: Math.max(state.rank ?? 0, data.rank),
         settled: { ...state.settled, [data.unificationId]: true },
       }
@@ -1464,7 +1490,11 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
       // La production du bourg est acquise jusqu'à sa perte.
       const current = accrue(state, event.data.at)
       const { [event.data.colonyId]: _lost, ...colonies } = current.colonies
-      return { ...current, colonies, rank: Math.max(0, (current.rank ?? 0) - 1) }
+      return {
+        ...current,
+        colonies,
+        rank: event.data.rank ?? Math.max(0, (current.rank ?? 0) - 1),
+      }
     }
 
     case 'ColonyConquered': {
@@ -1636,7 +1666,8 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
         unplaced: true,
         ousted: true,
         territory: event.data.partial ? current.territory : {},
-        rank: Math.max(0, (current.rank ?? 0) - (villageUnified ? 1 : 0)),
+        rank: event.data.rank ?? Math.max(0, (current.rank ?? 0) - (villageUnified ? 1 : 0)),
+        ...(event.data.rank !== undefined ? { villageStage: 0 } : {}),
       }
     }
 
@@ -2626,10 +2657,23 @@ export function decide(state: VillageState, command: VillageCommand, now: number
         return { ok: true, events: [] }
       }
       if (!state.founded) return { ok: false, error: { code: 'NOT_FOUNDED' } }
-      const { unificationId, site, kind, rank } = command
+      const { unificationId, site, kind, rank, stage, reach } = command
       return {
         ok: true,
-        events: [{ type: 'SiteUnified', data: { unificationId, site, kind, rank, at: now } }],
+        events: [
+          {
+            type: 'SiteUnified',
+            data: {
+              unificationId,
+              site,
+              kind,
+              rank,
+              ...(stage ? { stage } : {}),
+              ...(reach ? { reach } : {}),
+              at: now,
+            },
+          },
+        ],
       }
     }
 
@@ -3131,6 +3175,7 @@ export function decide(state: VillageState, command: VillageCommand, now: number
               to: command.attackerId,
               ...(state.villageUnified ? { unified: true as const } : {}),
               partial: true,
+              ...(state.civ ? { rank: rankAfterLoss(state, null, true) } : {}),
               at: now,
             },
           })
@@ -3170,7 +3215,13 @@ export function decide(state: VillageState, command: VillageCommand, now: number
         if (borough && outcome.victory) {
           events.push({
             type: 'ColonyLost',
-            data: { colonyId: borough.colonyId, site, to: command.attackerId, at: now },
+            data: {
+              colonyId: borough.colonyId,
+              site,
+              to: command.attackerId,
+              ...(state.civ ? { rank: rankAfterLoss(state, borough.colonyId, false) } : {}),
+              at: now,
+            },
           })
         }
         return { ok: true, events }

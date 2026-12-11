@@ -170,6 +170,8 @@ export interface UnificationStatus {
   unified: boolean
   /** Le village principal doit être unifié avant les colonies. */
   villageFirst: boolean
+  /** Règles des ères : étape d'unification du village (0, puis 1 : baron, 2 : vicomte). */
+  stage?: number
   /** Nombre d'unifications du joueur sur la carte courante. */
   rank: number
 }

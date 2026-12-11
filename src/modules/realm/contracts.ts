@@ -512,6 +512,9 @@ export const SiteUnifiedRequest = z.object({
   kind: z.enum(['village', 'colony']),
   rank: z.number().int().positive(),
   world: z.number().int().nonnegative(),
+  /** Règles des ères : étape d'unification du village, et rayon qu'elle unifie. */
+  stage: z.number().int().positive().optional(),
+  reach: z.number().int().positive().optional(),
 })
 export type SiteUnifiedRequest = z.infer<typeof SiteUnifiedRequest>
 

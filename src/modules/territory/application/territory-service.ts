@@ -54,7 +54,9 @@ import {
   decideNobility,
   type NobilityError,
   rankOf,
+  rankOfSites,
   type Title,
+  VILLAGE_STAGE_RANGES,
 } from '../domain/nobility'
 import { decide, headcount, type Rules, type TileEvent, type Units } from '../domain/tile'
 import {
@@ -67,6 +69,12 @@ import {
   type TileRepository,
   type VillageLocator,
 } from './ports'
+
+/** Étape d'unification du village : 0 avant la première, 2 une fois achevée. */
+function villageStage(sites: Record<string, { kind: string; stage?: number }>, site: string) {
+  const village = sites[site]
+  return village ? (village.stage ?? VILLAGE_STAGE_RANGES.length) : 0
+}
 
 /** Terrains qui ne sont pas requis pour unifier un territoire, mais qui y entrent. */
 const FREE_TERRAINS = new Set(['water', 'mountain'])
@@ -403,7 +411,10 @@ export function createTerritoryService(
     nobility,
     pacts = NO_PACTS,
     spies,
+    civOf,
   }: {
+    /** Règles des ères de la partie, fournies par le module Parties. */
+    civOf?: (game: string) => Promise<boolean>
     /** Traités entre seigneurs, fournis par la Diplomatie. */
     pacts?: Pacts
     /** Vrai si le joueur voit le détail des troupes ennemies (Intrigue), d'après le Village. */
@@ -430,6 +441,8 @@ export function createTerritoryService(
       heldTiles: () => repo.heldTiles(game),
       villageOwner: (tileId: string) => villageOwner(game, tileId),
       sites: async () => (sites ? sites(game) : []),
+      /** Règles des ères : la partie a été créée depuis leur arrivée. */
+      civ: async () => (civOf && game !== ARCHIVE_GAME ? civOf(game) : false),
       map: () => reader.map(game),
     }
   }
@@ -854,7 +867,17 @@ export function createTerritoryService(
     const center = hexOf(site)
     if (!place || !center) return null
     const map = await g.world()
-    const range = place.kind === 'village' ? EXPEDITION_RANGE : COLONY_RANGE
+    const { state } = await deps.nobility.load(playerId)
+    const done = currentNobility(state, map.world).sites
+    // Règles des ères : le village s'unifie en deux étapes, sur 4 puis 6 cases.
+    const civ = await g.civ()
+    const stage = civ && place.kind === 'village' ? villageStage(done, site) : null
+    const range =
+      stage !== null
+        ? (VILLAGE_STAGE_RANGES[Math.min(stage, VILLAGE_STAGE_RANGES.length - 1)] as number)
+        : place.kind === 'village'
+          ? EXPEDITION_RANGE
+          : COLONY_RANGE
     const settled = new Set(all.map((s) => s.tileId))
     const held = new Map((await g.map()).tiles.map((tile) => [tile.tileId, tile]))
     const required = hexesWithin(center, range)
@@ -868,18 +891,17 @@ export function createTerritoryService(
         return !(tile?.unified && tile.ownerId !== playerId)
       })
     const missing = required.filter((tileId) => held.get(tileId)?.ownerId !== playerId)
-    const { state } = await deps.nobility.load(playerId)
-    const done = currentNobility(state, map.world).sites
     return {
       site,
       kind: place.kind,
       range,
       required: required.length,
       missing,
-      unified: site in done,
+      unified: stage !== null ? stage >= VILLAGE_STAGE_RANGES.length : site in done,
+      ...(stage !== null ? { stage } : {}),
       villageFirst:
         place.kind === 'colony' && !Object.values(done).some((s) => s.kind === 'village'),
-      rank: Object.keys(done).length,
+      rank: rankOfSites(done, civ),
     }
   }
 
@@ -927,33 +949,40 @@ export function createTerritoryService(
         [...held.values()].find((tile) => tile.ownerId === playerId)?.ownerName ?? 'Seigneur'
       const { state, version } = await deps.nobility.load(playerId)
       const unificationId = crypto.randomUUID()
+      const civ = await g.civ()
+      // Règles des ères : la seconde étape du village l'approfondit (vicomte).
       const decision = decideNobility(
         state,
-        {
-          type: 'Unify',
-          unificationId,
-          playerId,
-          site,
-          kind: status.kind,
-          tiles: own,
-          world: map.world,
-        },
+        status.stage === 1
+          ? { type: 'Deepen', unificationId, site, tiles: own, world: map.world }
+          : {
+              type: 'Unify',
+              unificationId,
+              playerId,
+              site,
+              kind: status.kind,
+              tiles: own,
+              world: map.world,
+              civ,
+            },
         clock(),
       )
       if (!decision.ok) return decision
       const messages: NewMessage[] = []
       let rank = status.rank + 1
       for (const event of decision.events) {
-        if (event.type !== 'SiteUnified') continue
+        if (event.type !== 'SiteUnified' && event.type !== 'SiteDeepened') continue
         rank = event.data.rank
+        const stage = event.type === 'SiteDeepened' ? event.data.stage : event.data.stage
         // Le Village d'abord : le titre est annoncé avant l'unification, case par case.
         const notice: SiteUnifiedRequest = {
           playerId,
           unificationId,
           site,
-          kind: event.data.kind,
+          kind: event.type === 'SiteDeepened' ? 'village' : event.data.kind,
           rank: event.data.rank,
           world: event.data.world,
+          ...(stage ? { stage, reach: status.range } : {}),
         }
         messages.push({ topic: REALM_TOPICS.siteUnified, payload: notice })
         for (const tileId of event.data.tiles) {
@@ -1017,6 +1046,7 @@ export function createTerritoryService(
           site: request.site,
           tiles: lands,
           world: map.world,
+          civ: await g.civ(),
         },
         clock(),
       )
@@ -1139,7 +1169,7 @@ export function createTerritoryService(
     const { state } = await deps.nobility.load(playerId)
     const sites = currentNobility(state, world).sites
     const unlocked = Object.values(sites).some((site) => site.kind === 'village')
-    const rank = Object.keys(sites).length
+    const rank = rankOfSites(sites, await g.civ())
     // Unifier le royaume demande en outre le titre de roi.
     const royal = DECISION_TITLES['unify-realm'] as Title
     const realmOpen = unlocked && rank >= rankOf(royal)
@@ -1168,7 +1198,8 @@ export function createTerritoryService(
       if (!realm) return { ok: false, error: { code: 'NOT_FOUND' } }
       const { state, version } = await deps.nobility.load(playerId)
       const royal = DECISION_TITLES['unify-realm'] as Title
-      if (Object.keys(currentNobility(state, realm.world).sites).length < rankOf(royal)) {
+      const civ = await scopeOf(playerId).civ()
+      if (rankOfSites(currentNobility(state, realm.world).sites, civ) < rankOf(royal)) {
         return { ok: false, error: { code: 'TITLE_REQUIRED', title: royal } }
       }
       const unificationId = crypto.randomUUID()
@@ -1196,7 +1227,7 @@ export function createTerritoryService(
         }
       }
       await deps.nobility.save(playerId, version, decision.events, messages)
-      const rank = Object.keys(currentNobility(state, realm.world).sites).length
+      const rank = rankOfSites(currentNobility(state, realm.world).sites, civ)
       return { ok: true, rank }
     })
     if (result.ok) await dispatch?.()
