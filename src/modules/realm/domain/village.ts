@@ -215,6 +215,11 @@ export interface VillageState {
   instantUses?: Partial<Record<Unit, number>>
   /** Règles Civ (nouvelles parties) : ères, Savoir, aménagements sur le territoire. */
   civ?: true
+  /**
+   * On ne bâtit que sur les cases que l'on contrôle (unifiées, ou gardées par une troupe) ;
+   * la première scierie et la première carrière sont offertes. Villages fondés depuis.
+   */
+  heldOnly?: true
   /** Aménagements : bâtiments de production, par case, chacun à son niveau. */
   improvements?: Record<string, Improvement>
   /** Ère atteinte, par son rang (0 : Antiquité). */
@@ -445,6 +450,8 @@ export type VillageEvent =
         /** Règles Civ : les aménagements de départ, par case. */
         civ?: true
         improvements?: Record<string, Improvement>
+        /** Règles Civ, depuis : bâtir sur ses seules cases contrôlées, premiers bâtiments offerts. */
+        heldOnly?: true
       }
     }
   /** Passage à l'ère suivante, contre du Savoir et des ressources. */
@@ -1070,6 +1077,11 @@ function occupiedTiles(state: VillageState): Set<string> {
   ])
 }
 
+/** Premiers aménagements offerts : la première scierie et la première carrière. */
+const FREE_FIRST: readonly Building[] = ['sawmill', 'quarry']
+const firstIsFree = (state: VillageState, building: Building) =>
+  state.heldOnly === true && FREE_FIRST.includes(building) && copiesOf(state, building) === 0
+
 /** Aménagements déjà bâtis d'une sorte : chacun renchérit le suivant. */
 const copiesOf = (state: VillageState, building: Building) =>
   Object.values(state.improvements ?? {}).filter((i) => i.building === building).length
@@ -1077,6 +1089,14 @@ const copiesOf = (state: VillageState, building: Building) =>
 /** Cases du territoire où le joueur bâtit : autour de sa capitale, et ses terres unifiées. */
 export function territoryOf(state: VillageState): Set<string> {
   if (!state.home) return new Set()
+  // Les cases que le joueur contrôle : unifiées, ou gardées par une de ses troupes.
+  if (state.heldOnly) {
+    return new Set(
+      Object.entries(state.territory)
+        .filter(([, tile]) => tile.held)
+        .map(([tileId]) => tileId),
+    )
+  }
   const unified = Object.entries(state.territory)
     .filter(([, tile]) => tile.held && tile.unified)
     .map(([tileId]) => tileId)
@@ -1227,8 +1247,12 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
         ...(event.data.civ
           ? { civ: true as const, improvements: event.data.improvements ?? {}, era: 0, science: 0 }
           : {}),
+        ...(event.data.heldOnly ? { heldOnly: true as const } : {}),
         stock: { ...STARTING_STOCK },
-        levels: { ...STARTING_LEVELS },
+        // Le joueur pose lui-même ses premiers aménagements : aucun n'est bâti d'avance.
+        levels: event.data.heldOnly
+          ? { ...STARTING_LEVELS, ...NO_IMPROVEMENT_LEVELS }
+          : { ...STARTING_LEVELS },
         asOf: event.data.at,
         transfers: state.transfers,
         raids: state.raids,
@@ -2157,21 +2181,8 @@ export function decide(state: VillageState, command: VillageCommand, now: number
               ...(command.home && command.civ
                 ? {
                     civ: true as const,
-                    improvements: Object.fromEntries(
-                      Object.entries(
-                        autoPlace(
-                          BUILDINGS.filter((b) => STARTING_LEVELS[b] > 0 && isImprovement(b)),
-                          command.home,
-                          command.seed ?? 0,
-                        ),
-                      ).map(([building, tileId]) => [
-                        tileId as string,
-                        {
-                          building: building as Building,
-                          level: STARTING_LEVELS[building as Building],
-                        },
-                      ]),
-                    ),
+                    heldOnly: true as const,
+                    improvements: {},
                   }
                 : {}),
               // Les bâtiments de départ sont posés au mieux autour de la capitale.
@@ -2676,7 +2687,9 @@ export function decide(state: VillageState, command: VillageCommand, now: number
       )
       if (reason) return { ok: false, error: { code: 'PLACEMENT_INVALID', reason } }
       const current = accrue(state, now)
-      const cost = improvementCost(building, 1, copiesOf(state, building), traits(state).buildCost)
+      const cost = firstIsFree(state, building)
+        ? {}
+        : improvementCost(building, 1, copiesOf(state, building), traits(state).buildCost)
       const missing = missingFor(current.stock, cost)
       if (Object.keys(missing).length > 0) {
         return { ok: false, error: { code: 'INSUFFICIENT_RESOURCES', missing } }
@@ -3370,6 +3383,8 @@ export interface CivView {
   buildCosts: Partial<Record<Building, Partial<Stock> | null>>
   /** Cases où le joueur peut bâtir. */
   territory: string[]
+  /** On ne bâtit que sur ses cases contrôlées (unifiées, ou gardées par une troupe). */
+  heldOnly: boolean
   /** Ressources spéciales exploitées. */
   specials: Special[]
   /** Majoration de la production par les ressources de luxe. */
@@ -3408,10 +3423,13 @@ function civView(state: VillageState): CivView {
         building,
         BUILDING_ERA[building] > era
           ? null
-          : improvementCost(building, 1, copiesOf(state, building), discount),
+          : firstIsFree(state, building)
+            ? {}
+            : improvementCost(building, 1, copiesOf(state, building), discount),
       ]),
     ),
     territory: [...territoryOf(state)],
+    heldOnly: state.heldOnly === true,
     specials: [...exploitedSpecials(state)],
     luxuryBonus: luxuryFactor(state) - 1,
   }

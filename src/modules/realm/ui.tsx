@@ -1058,7 +1058,7 @@ function ColonyCard({
       {civ && (
         <p className="muted">
           {colony.borough
-            ? `Ses bâtiments se posent autour de lui, à ${BOROUGH_GROUNDS} cases au plus : choisissez « ${colony.name} » sur la carte du territoire de l’onglet Village, ou bâtissez depuis la Carte.`
+            ? `Ses bâtiments se posent sur les cases que vous contrôlez autour de lui : choisissez « ${colony.name} » sur la carte du territoire de l’onglet Village, ou bâtissez depuis la Carte.`
             : 'Unifiez son territoire : devenue bourg, elle bâtit autour d’elle.'}
         </p>
       )}

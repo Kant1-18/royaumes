@@ -22,17 +22,30 @@ function apply(state: VillageState, decision: ReturnType<typeof decide>) {
   return decision.events.reduce(evolve, state)
 }
 
-/** Capitale fondée aux règles Civ, riche. */
-function civ(): VillageState {
-  const founded = apply(
+/** Capitale fondée aux règles Civ, sans ses terres de départ. */
+function founded(home: Hex = HOME): VillageState {
+  return apply(
     initialState,
     decide(
       initialState,
-      { type: 'FoundVillage', name: 'Valombre', home: HOME, world: 1, seed: SEED, civ: true },
+      { type: 'FoundVillage', name: 'Valombre', home, world: 1, seed: SEED, civ: true },
       T0,
     ),
   )
-  return { ...founded, stock: { ...RICH } }
+}
+
+/** Les cases autour de la capitale, unifiées dès la fondation (le Territoire les annonce). */
+function withGrounds(state: VillageState, home: Hex = HOME): VillageState {
+  const territory = { ...state.territory }
+  for (const hex of hexesWithin(home, CAPITAL_GROUNDS)) {
+    territory[tileIdOf(hex)] = { seq: 1, held: true, unified: true, yield: {} }
+  }
+  return { ...state, territory }
+}
+
+/** Capitale fondée aux règles Civ, riche, avec ses terres de départ. */
+function civ(): VillageState {
+  return { ...withGrounds(founded()), stock: { ...RICH } }
 }
 
 /** Case libre du territoire, d'un terrain à terre. */
@@ -45,12 +58,47 @@ function freeLand(state: VillageState, skip: string[] = []) {
 }
 
 describe('Règles Civ', () => {
-  it('fonde la capitale avec ses aménagements de départ, à l’Antiquité', () => {
-    const state = civ()
+  it('fonde la capitale à l’Antiquité ; la première scierie et la première carrière sont offertes', () => {
+    let state = {
+      ...withGrounds(founded()),
+      stock: { wood: 0, stone: 0, gold: 0, food: 0, iron: 0 },
+    }
     const view = toView(state, T0)
-    expect(view.civ).toMatchObject({ era: 0, levelCap: ERA_LEVEL_CAP[0] })
-    expect(view.civ?.improvements.map((i) => i.building).sort()).toEqual(['quarry', 'sawmill'])
-    expect(view.ratesPerMinute.wood).toBeGreaterThan(0)
+    expect(view.civ).toMatchObject({ era: 0, levelCap: ERA_LEVEL_CAP[0], heldOnly: true })
+    expect(view.civ?.improvements).toEqual([])
+    expect(view.civ?.buildCosts.sawmill).toEqual({})
+    expect(view.civ?.buildCosts.quarry).toEqual({})
+    // Sans un sou, le joueur pose ses deux premiers bâtiments où il veut.
+    const first = freeLand(state)
+    state = apply(
+      state,
+      decide(state, { type: 'BuildImprovement', building: 'sawmill', tileId: first }, T0),
+    )
+    const second = freeLand(state)
+    state = apply(
+      state,
+      decide(state, { type: 'BuildImprovement', building: 'quarry', tileId: second }, T0),
+    )
+    expect(toView(state, T0).ratesPerMinute.wood).toBeGreaterThan(0)
+    // La seconde scierie, elle, se paie.
+    expect(toView(state, T0).civ?.buildCosts.sawmill).toEqual(improvementCost('sawmill', 1, 1))
+  })
+
+  it('ne bâtit que sur les cases contrôlées : unifiées, ou gardées par une troupe', () => {
+    const bare = { ...founded(), stock: { ...RICH } }
+    const tileId = freeLand(bare)
+    expect(decide(bare, { type: 'BuildImprovement', building: 'farm', tileId }, T0)).toMatchObject({
+      ok: false,
+      error: { code: 'PLACEMENT_INVALID' },
+    })
+    // Une case gardée par une troupe suffit.
+    const guarded = {
+      ...bare,
+      territory: { [tileId]: { seq: 1, held: true, yield: {} } },
+    }
+    expect(decide(guarded, { type: 'BuildImprovement', building: 'farm', tileId }, T0).ok).toBe(
+      true,
+    )
   })
 
   it('bâtit plusieurs aménagements d’une même sorte, chacun plus cher', () => {
@@ -153,15 +201,7 @@ describe('Ressources spéciales', () => {
       }
     }
     if (!home || !luxury) throw new Error('aucune capitale près d’un luxe')
-    const founded = apply(
-      initialState,
-      decide(
-        initialState,
-        { type: 'FoundVillage', name: 'Valombre', home, world: 1, seed: SEED, civ: true },
-        T0,
-      ),
-    )
-    let state: VillageState = { ...founded, stock: { ...RICH }, improvements: {} }
+    let state: VillageState = { ...withGrounds(founded(home), home), stock: { ...RICH } }
     const before = toView(state, T0).civ?.luxuryBonus
     expect(before).toBe(0)
     state = apply(
@@ -182,7 +222,7 @@ describe('Ressources spéciales', () => {
 })
 
 describe('Bourgs (règles des ères)', () => {
-  it('bâtit autour d’un bourg, dont la production vient des aménagements', () => {
+  it('bâtit sur les cases contrôlées autour d’un bourg, dont la production vient des aménagements', () => {
     const base = civ()
     // Un bourg à quelques cases de la capitale.
     const site = hexesWithin(HOME, 9).find(
@@ -206,9 +246,17 @@ describe('Bourgs (règles des ères)', () => {
       .filter((h) => hexDistance(h, site) > 0 && hexDistance(h, HOME) > CAPITAL_GROUNDS)
       .filter((h) => !['water', 'mountain'].includes(terrainOf(h, SEED)))
       .map(tileIdOf)[0] as string
-    const built = apply(
-      state,
+    // Une case du bourg qui n'est pas contrôlée ne se bâtit pas ; unifiée avec lui, si.
+    expect(
       decide(state, { type: 'BuildImprovement', building: 'farm', tileId: near }, T0),
+    ).toMatchObject({ ok: false, error: { code: 'PLACEMENT_INVALID' } })
+    const held: VillageState = {
+      ...state,
+      territory: { ...state.territory, [near]: { seq: 1, held: true, unified: true, yield: {} } },
+    }
+    const built = apply(
+      held,
+      decide(held, { type: 'BuildImprovement', building: 'farm', tileId: near }, T0),
     )
     expect(built.improvements?.[near]).toEqual({ building: 'farm', level: 1 })
     expect(toView(built, T0).civ?.territory).toContain(near)

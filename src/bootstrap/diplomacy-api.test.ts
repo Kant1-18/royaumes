@@ -49,6 +49,8 @@ const viewOf = async (res: Response) => ((await res.json()) as { view: Diplomacy
 describe('Diplomatie', () => {
   it('propose, accepte, et applique un traité de commerce', async () => {
     const { api, game, alice, bob } = await setup()
+    // Les terres de départ, revendiquées à la fondation, comptent avant la mesure.
+    await call(api, 'GET', '/api/territory', 'alice', game)
     const before = (
       (await (await call(api, 'GET', '/api/realm/village', 'alice', game)).json()) as {
         view: VillageView

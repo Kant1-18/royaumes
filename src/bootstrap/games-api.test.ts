@@ -192,12 +192,22 @@ describe('Parties', () => {
       undefined,
       seatInput('Brumeval'),
     )
-    // Alice bâtit un rempart : son score dépasse celui de Bob.
-    api.advance(30)
-    const wall = await call(api, 'POST', '/api/realm/village/upgrade', 'alice', seat.gameId, {
-      building: 'wall',
-    })
-    expect(wall.status).toBe(200)
+    // Alice bâtit sa scierie offerte, sur l'une de ses terres de départ : son score dépasse
+    // celui de Bob.
+    await call(api, 'GET', '/api/territory', 'alice', seat.gameId)
+    const village = await villageIn(api, 'alice', seat.gameId)
+    let built = 0
+    for (const tileId of village?.civ?.territory ?? []) {
+      const res = await call(api, 'POST', '/api/realm/village/improvements', 'alice', seat.gameId, {
+        building: 'sawmill',
+        tileId,
+      })
+      if (res.status === 201) {
+        built++
+        break
+      }
+    }
+    expect(built).toBe(1)
     const pulse = () =>
       api.api.request('/api/cron/pulse', {
         headers: { authorization: `Bearer ${TEST_CRON_SECRET}` },

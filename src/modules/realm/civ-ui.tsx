@@ -229,8 +229,9 @@ export function TileWorks({
         </div>
       ) : !territory.has(tileId) ? (
         <p className="muted">
-          Hors de votre territoire : bâtissez à {CAPITAL_GROUNDS} cases de la capitale, ou sur vos
-          terres unifiées.
+          {civ.heldOnly
+            ? 'Vous ne contrôlez pas cette case : on ne bâtit que sur ses terres unifiées, ou sur une case gardée par une de ses troupes.'
+            : `Hors de votre territoire : bâtissez à ${CAPITAL_GROUNDS} cases de la capitale, ou sur vos terres unifiées.`}
         </p>
       ) : options.length === 0 ? (
         <p className="muted">Rien ne se bâtit ici.</p>
@@ -247,7 +248,13 @@ export function TileWorks({
                 </span>
                 {cost ? (
                   <span className="row">
-                    <Cost cost={cost} stock={stock} />
+                    {Object.keys(cost).length === 0 ? (
+                      <span className="badge" data-tone="ok">
+                        Offert
+                      </span>
+                    ) : (
+                      <Cost cost={cost} stock={stock} />
+                    )}
                     <button
                       type="button"
                       disabled={busy || !canPay(stock, cost)}
@@ -321,6 +328,8 @@ export function CivTerritory({
       output: mine.reduce((sum, i) => sum + i.output, 0),
     }
   }).filter((t) => t.count > 0)
+  // Premiers pas : la première scierie et la première carrière sont offertes.
+  const firstFree = civ.heldOnly && civ.improvements.length === 0
   return (
     <section className="panel capital" aria-label="Territoire de la capitale">
       {boroughs.length > 0 && (
@@ -362,6 +371,11 @@ export function CivTerritory({
         onPick={(tileId) => placing && onPlace(placing, tileId)}
         onSelect={setFocus}
       />
+      {firstFree && !placing && (
+        <p className="badge" data-tone="ok">
+          Votre première scierie et votre première carrière sont offertes : choisissez leur case.
+        </p>
+      )}
       {placing ? (
         <p className="muted">
           Choisissez la case de votre {look(placing).label.toLowerCase()}.{' '}
@@ -373,11 +387,12 @@ export function CivTerritory({
         <TileWorks view={view} stock={stock} tileId={focus} onReply={onReply} />
       ) : (
         <p className="muted">
-          Choisissez une case de votre territoire ({CAPITAL_GROUNDS} cases autour de la capitale,{' '}
-          {BOROUGH_GROUNDS} autour de chaque bourg, et vos terres unifiées, que l’on bâtit aussi
-          depuis la Carte) pour y bâtir un aménagement : ferme, scierie, carrière, bibliothèque…
-          autant que vous voulez, chacun sur sa case. Le terrain favori, sous lui et autour, en
-          augmente la production ; une ressource spéciale sur la case est exploitée.
+          {civ.heldOnly
+            ? 'Choisissez une case que vous contrôlez (unifiée, ou gardée par une de vos troupes ; on bâtit aussi depuis la Carte)'
+            : `Choisissez une case de votre territoire (${CAPITAL_GROUNDS} cases autour de la capitale, ${BOROUGH_GROUNDS} autour de chaque bourg, et vos terres unifiées, que l’on bâtit aussi depuis la Carte)`}{' '}
+          pour y bâtir un aménagement : ferme, scierie, carrière, bibliothèque… autant que vous
+          voulez, chacun sur sa case. Le terrain favori, sous lui et autour, en augmente la
+          production ; une ressource spéciale sur la case est exploitée.
         </p>
       )}
       {totals.length > 0 && (

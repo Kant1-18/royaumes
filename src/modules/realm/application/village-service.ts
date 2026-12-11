@@ -4,6 +4,7 @@ import {
   type Conquest,
   type ExpeditionMarch,
   TERRITORY_TOPICS,
+  type UnifyTile,
 } from '@/modules/territory/contracts'
 import { withOptimisticRetry } from '@/platform/event-store/retry'
 import type { NewMessage } from '@/platform/outbox/outbox'
@@ -22,6 +23,7 @@ import {
   type UnitsReturnRequest,
 } from '../contracts'
 import type { Army, Lifestyle, Stock, Unit } from '../domain/catalog'
+import { CAPITAL_GROUNDS } from '../domain/civ'
 import {
   type DomainError,
   decide,
@@ -35,7 +37,14 @@ import {
   type VillageView,
 } from '../domain/village'
 import { addUnits, coordinatesOf, NO_ARMY, travelBetweenMs } from '../domain/war'
-import { CAPITAL_SPACINGS, chooseHome, hexOf, tileIdOf, VILLAGE_SPACINGS } from '../domain/world'
+import {
+  CAPITAL_SPACINGS,
+  chooseHome,
+  hexesWithin,
+  hexOf,
+  tileIdOf,
+  VILLAGE_SPACINGS,
+} from '../domain/world'
 
 /** Écarts entre capitales : larges dans une partie, ceux d'origine dans l'ancienne partie. */
 const spacingsOf = (game: string) => (game === ARCHIVE_GAME ? VILLAGE_SPACINGS : CAPITAL_SPACINGS)
@@ -520,7 +529,7 @@ export function createVillageService(
   async function foundVillage(userId: string, name: string, lifestyle?: Lifestyle, civ = false) {
     const { game, world, seed } = await worldOf(userId)
     const home = chooseHome(await repo.homes(game), userId, seed, spacingsOf(game)) ?? undefined
-    return execute(userId, {
+    const command: VillageCommand = {
       type: 'FoundVillage',
       name,
       home,
@@ -528,6 +537,27 @@ export function createVillageService(
       seed,
       ...(lifestyle ? { lifestyle } : {}),
       ...(civ ? { civ: true } : {}),
+    }
+    if (!civ || !home) return execute(userId, command)
+    // Règles des ères : les cases autour de la capitale sont unifiées dès la fondation ; le
+    // Territoire les revendique au nom du joueur, dans la même transaction.
+    return withOptimisticRetry(async (): Promise<CommandResult> => {
+      const { state, version } = await repo.load(userId)
+      const now = clock()
+      const decision = decide(state, command, now)
+      if (!decision.ok) return decision
+      const messages: NewMessage[] = hexesWithin(home, CAPITAL_GROUNDS).map((hex) => {
+        const payload: UnifyTile = {
+          tileId: tileIdOf(hex),
+          playerId: userId,
+          unificationId: `fondation-${userId}`,
+          claimAs: name,
+        }
+        return { topic: TERRITORY_TOPICS.unifyTile, payload }
+      })
+      await repo.save(userId, version, decision.events, messages)
+      const updated = await repo.load(userId)
+      return { ok: true, view: toView(updated.state, now) }
     })
   }
 
