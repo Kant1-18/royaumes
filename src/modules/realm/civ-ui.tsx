@@ -328,18 +328,32 @@ export function SiteWorks({
   onReply: (reply: Reply) => void
 }) {
   const [focus, setFocus] = useState<string | null>(null)
+  // Sortes d'aménagement dépliées ; repliées par défaut.
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set())
   const [busy, setBusy] = useState(false)
   const civ = view.civ
   if (!civ) return null
+  // Ordre stable (par case) : améliorer un aménagement ne le déplace pas dans la liste.
   const mine = civ.improvements
     .filter((i) => siteOfTile(view, i.tileId) === site)
-    .sort((a, b) => a.building.localeCompare(b.building) || b.level - a.level)
-  const totals = IMPROVEMENTS.map((building) => {
+    .sort((a, b) => a.tileId.localeCompare(b.tileId))
+  const groups = IMPROVEMENTS.map((building) => {
     const list = mine.filter((i) => i.building === building)
-    return { building, count: list.length, output: list.reduce((sum, i) => sum + i.output, 0) }
-  }).filter((t) => t.count > 0)
+    return {
+      building,
+      list,
+      levels: list.reduce((sum, i) => sum + i.level, 0),
+      output: list.reduce((sum, i) => sum + i.output, 0),
+    }
+  }).filter((g) => g.list.length > 0)
   const borough = view.colonies.find((c) => c.tileId === site && c.borough)
   const wall = borough?.wall
+  const toggle = (building: string) => {
+    const next = new Set(open)
+    if (next.has(building)) next.delete(building)
+    else next.add(building)
+    setOpen(next)
+  }
 
   async function upgradeWall(colonyId: string) {
     setBusy(true)
@@ -353,25 +367,7 @@ export function SiteWorks({
 
   return (
     <div className="site-works">
-      {totals.length > 0 ? (
-        <p className="improvement-totals">
-          {totals.map((t) => (
-            <span key={t.building} className="special-chip">
-              <Entity kind={t.building} /> {t.count} ×{' '}
-              {t.building === 'library'
-                ? 'Savoir'
-                : t.building === 'chapel'
-                  ? 'Piété'
-                  : look(t.building).label}{' '}
-              · +
-              {t.building === 'chapel'
-                ? (t.output * 60).toFixed(1).replace('.', ',')
-                : compact(t.output)}
-              {t.building === 'chapel' ? '/h' : '/min'}
-            </span>
-          ))}
-        </p>
-      ) : (
+      {groups.length === 0 && (
         <p className="muted">Aucun aménagement autour de ce lieu pour le moment.</p>
       )}
       {borough && wall && (
@@ -396,28 +392,55 @@ export function SiteWorks({
           )}
         </div>
       )}
-      {mine.length > 0 && (
-        <ul className="improvement-list">
-          {mine.map((i) => (
-            <li key={i.tileId} data-open={focus === i.tileId || undefined}>
-              <button
-                type="button"
-                className="improvement-row"
-                aria-expanded={focus === i.tileId}
-                onClick={() => setFocus(focus === i.tileId ? null : i.tileId)}
-              >
-                <Entity kind={i.building} showLabel />
-                <span className="muted">case {i.tileId}</span>
-                <span>niv. {i.level}</span>
-                {!i.active && <span className="badge">hors territoire</span>}
-              </button>
-              {focus === i.tileId && (
-                <TileWorks view={view} stock={stock} tileId={i.tileId} onReply={onReply} />
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
+      {groups.map((g) => {
+        const expanded = open.has(g.building)
+        return (
+          <section key={g.building} className="improvement-group" data-open={expanded || undefined}>
+            <button
+              type="button"
+              className="improvement-group-head"
+              aria-expanded={expanded}
+              onClick={() => toggle(g.building)}
+            >
+              <span aria-hidden="true" className="chevron">
+                {expanded ? '▾' : '▸'}
+              </span>
+              <Entity kind={g.building} showLabel />
+              <span className="muted">
+                × {g.list.length} · {g.levels} niveau{g.levels > 1 ? 'x' : ''}
+              </span>
+              <span className="improvement-output">
+                +
+                {g.building === 'chapel'
+                  ? `${(g.output * 60).toFixed(1).replace('.', ',')}/h`
+                  : `${compact(g.output)}/min`}
+                {g.building === 'library' ? ' Savoir' : g.building === 'chapel' ? ' piété' : ''}
+              </span>
+            </button>
+            {expanded && (
+              <ul className="improvement-list">
+                {g.list.map((i) => (
+                  <li key={i.tileId} data-open={focus === i.tileId || undefined}>
+                    <button
+                      type="button"
+                      className="improvement-row"
+                      aria-expanded={focus === i.tileId}
+                      onClick={() => setFocus(focus === i.tileId ? null : i.tileId)}
+                    >
+                      <span className="muted">Case {i.tileId}</span>
+                      <span>niv. {i.level}</span>
+                      {!i.active && <span className="badge">hors territoire</span>}
+                    </button>
+                    {focus === i.tileId && (
+                      <TileWorks view={view} stock={stock} tileId={i.tileId} onReply={onReply} />
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )
+      })}
     </div>
   )
 }

@@ -1165,3 +1165,10 @@ kbd { font-family: var(--font-body); }
 .game-frame .war-side { padding-top: 0; }
 .war-side-head { border-radius: var(--radius) var(--radius) 0 0; }
 .war-side-head .war-back { justify-self: start; margin: 0; }
+/* Aménagements d'un lieu, rangés par sorte, chaque sorte repliable. */
+.improvement-group { border: 1px solid var(--panel-border); border-radius: var(--radius-sm); background: rgb(255 255 255 / 0.03); }
+.improvement-group-head { width: 100%; display: flex; gap: 10px; align-items: center; justify-content: flex-start; background: none; border: 0; box-shadow: none; color: var(--ink); font-weight: 600; padding: 10px 12px; }
+.improvement-group-head:hover:not(:disabled) { background: rgb(255 255 255 / 0.05); filter: none; }
+.improvement-group-head .chevron { width: 1em; color: var(--accent-2); }
+.improvement-output { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--accent-2); font-weight: 500; font-size: 0.88rem; }
+.improvement-group .improvement-list { margin: 0; padding: 0 8px 8px; }
