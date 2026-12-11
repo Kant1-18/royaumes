@@ -148,7 +148,12 @@ describe('Parties', () => {
     const status = (await (
       await call(api, 'GET', `/api/territory/unification/${home}`, 'alice', seat.gameId)
     ).json()) as { unification: UnificationStatus }
-    expect(status.unification).toMatchObject({ kind: 'village', range: 4, stage: 0, unified: false })
+    expect(status.unification).toMatchObject({
+      kind: 'village',
+      range: 4,
+      stage: 0,
+      unified: false,
+    })
   })
 
   it('montre la composition des armées ennemies aux seuls espions (Intrigue)', async () => {
