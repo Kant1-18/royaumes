@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { GameView, SeatView } from '@/modules/games/contracts'
 import type { WorldMap } from '@/modules/map/contracts'
-import { hexDistance, type VillageView } from '@/modules/realm/contracts'
+import { hexDistance, hexOf, type VillageView } from '@/modules/realm/contracts'
 import type { TerritoryMap, UnificationStatus } from '@/modules/territory/contracts'
 import { createEventStore, type NewEvent } from '@/platform/event-store/event-store'
 import { createTestApi, TEST_CRON_SECRET } from './testing'
@@ -156,6 +156,39 @@ describe('Parties', () => {
     })
   })
 
+  it('rend ses deux cases unifiées au village replacé après sa chute', async () => {
+    const api = await createTestApi()
+    const seat = await createGame(api, 'alice', 'Relève')
+    const store = createEventStore(api.db)
+    const stream = `village-${seat.seatId}`
+    // La capitale tombe : le village quitte la carte.
+    await store.append(stream, (await store.read(stream)).length, [
+      {
+        type: 'VillageConquered',
+        data: {
+          raidId: 'r1',
+          site: '0-0',
+          to: 'x',
+          partial: true,
+          rank: 0,
+          at: Date.UTC(2026, 0, 1),
+        },
+      } as unknown as NewEvent,
+    ])
+    const join = await call(api, 'POST', '/api/realm/village/join', 'alice', seat.gameId, {})
+    expect(join.status).toBe(200)
+    const village = await villageIn(api, 'alice', seat.gameId)
+    const home = village?.home
+    if (!home) throw new Error('village non replacé')
+    const map = (await (
+      await call(api, 'GET', '/api/territory', 'alice', seat.gameId)
+    ).json()) as TerritoryMap
+    const around = map.tiles.filter(
+      (t) => t.ownerId === seat.seatId && t.unified && hexDistance(hexOfTile(t.tileId), home) <= 2,
+    )
+    expect(around.length).toBeGreaterThan(10)
+  })
+
   it('montre la composition des armées ennemies aux seuls espions (Intrigue)', async () => {
     const api = await createTestApi()
     const seat = await createGame(api, 'alice', 'Espions')
@@ -273,3 +306,5 @@ describe('Parties', () => {
     expect(join.status).toBe(409)
   })
 })
+
+const hexOfTile = (tileId: string) => hexOf(tileId) ?? { x: -99, y: -99 }

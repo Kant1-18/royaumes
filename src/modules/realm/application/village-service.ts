@@ -40,6 +40,7 @@ import { addUnits, coordinatesOf, NO_ARMY, travelBetweenMs } from '../domain/war
 import {
   CAPITAL_SPACINGS,
   chooseHome,
+  type Hex,
   hexesWithin,
   hexOf,
   tileIdOf,
@@ -539,20 +540,28 @@ export function createVillageService(
       ...(civ ? { civ: true } : {}),
     }
     if (!civ || !home) return execute(userId, command)
-    // Règles des ères : les cases autour de la capitale sont unifiées dès la fondation ; le
-    // Territoire les revendique au nom du joueur, dans la même transaction.
+    return withGrounds(userId, command, home, name)
+  }
+
+  /**
+   * Règles des ères : la commande installe une capitale (fondation, ou village replacé après
+   * sa chute), dont les cases à FOUNDING_GROUNDS sont unifiées aussitôt ; le Territoire les
+   * revendique au nom du joueur, dans la même transaction.
+   */
+  function withGrounds(userId: string, command: VillageCommand, home: Hex, name: string) {
     return withOptimisticRetry(async (): Promise<CommandResult> => {
       const { state, version } = await repo.load(userId)
       const now = clock()
       const decision = decide(state, command, now)
       if (!decision.ok) return decision
+      const site = tileIdOf(home)
       const messages: NewMessage[] = hexesWithin(home, FOUNDING_GROUNDS).map((hex) => {
         const payload: UnifyTile = {
           tileId: tileIdOf(hex),
           playerId: userId,
-          unificationId: `fondation-${userId}`,
+          unificationId: `fondation-${userId}-${site}`,
           claimAs: name,
-          site: tileIdOf(home),
+          site,
         }
         return { topic: TERRITORY_TOPICS.unifyTile, payload }
       })
@@ -576,6 +585,9 @@ export function createVillageService(
     const { game, seed } = await worldOf(userId)
     const home =
       chooseHome(await repo.homes(game), userId, seed, spacingsOf(game)) ?? coordinatesOf(userId)
+    // Règles des ères : la capitale replacée reçoit, comme à sa fondation, ses terres unifiées.
+    const { state } = await repo.load(userId)
+    if (state.heldOnly) return withGrounds(userId, { type: 'JoinWorld', home }, home, state.name)
     return execute(userId, { type: 'JoinWorld', home })
   }
 
