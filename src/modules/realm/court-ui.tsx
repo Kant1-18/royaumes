@@ -17,7 +17,6 @@ import {
   type FeudalView,
   type GovernorView,
   headcount,
-  stockAt,
   TRAIT_TEXTS,
   UNITS,
   type Unit,
@@ -146,7 +145,6 @@ export function CourtPanel({
   }
 
   const card = feudal.card
-  const stock = stockAt(view, now)
   const governed = feudal.governors.filter((g) => g.governor)
 
   return (
@@ -343,9 +341,6 @@ export function CourtPanel({
             </li>
           ))}
         </ul>
-        <p className="muted">
-          Stock actuel : {compact(stock.gold)} or, {compact(stock.food)} nourriture.
-        </p>
       </section>
     </>
   )
