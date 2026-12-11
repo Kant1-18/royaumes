@@ -96,3 +96,31 @@ describe('La capitale sur la carte', () => {
     )
   })
 })
+
+describe('Bonus de terrain spécialisés', () => {
+  // Première case de chaque terrain sur la carte, et de ses voisines.
+  const find = (terrain: string) => {
+    for (let y = 1; y < 60; y++) {
+      for (let x = 1; x < 60; x++) {
+        if (terrainOf({ x, y }, SEED) === terrain) return { x, y }
+      }
+    }
+    throw new Error(terrain)
+  }
+
+  it('ne donne un bonus qu’au bâtiment posé sur son terrain', () => {
+    expect(buildingBonus('farm', find('plains'), SEED)).toBe(0)
+    expect(buildingBonus('farm', find('ironvein'), SEED)).toBe(0)
+    expect(buildingBonus('library', find('plains'), SEED)).toBe(0)
+    expect(buildingBonus('library', find('ruins'), SEED)).toBeGreaterThanOrEqual(0.3)
+    expect(buildingBonus('farm', find('fields'), SEED)).toBeGreaterThanOrEqual(0.25)
+  })
+
+  it('plafonne le bonus, et préfère le filon de fer aux collines pour la fonderie', () => {
+    expect(buildingBonus('farm', find('fields'), SEED)).toBeLessThanOrEqual(0.4)
+    const onIron = buildingBonus('smelter', find('ironvein'), SEED)
+    const onHills = buildingBonus('smelter', find('hills'), SEED)
+    expect(onIron).toBeGreaterThan(onHills)
+    expect(onHills).toBeGreaterThan(0)
+  })
+})

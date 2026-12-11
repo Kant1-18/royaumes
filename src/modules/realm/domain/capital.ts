@@ -32,35 +32,48 @@ export const PLACED_BUILDINGS: readonly Building[] = [
   'harbor',
 ]
 
-/** Terrains favoris de chaque bâtiment de production : sur sa case, ou autour. */
-export const FAVOURITE_TERRAINS: Partial<Record<Building, readonly Terrain[]>> = {
-  sawmill: ['forest'],
-  quarry: ['hills', 'mountain'],
-  mine: ['goldvein', 'hills'],
-  farm: ['fields', 'plains'],
-  smelter: ['ironvein', 'hills'],
-  harbor: ['water'],
-  // La bibliothèque, comme un campus : près de la montagne et des ruines.
-  library: ['mountain', 'ruins'],
+/**
+ * Terrains de chaque bâtiment de production, spécialisés : le bonus de sa case (on), selon
+ * son terrain, puis un petit bonus par voisine d'un terrain qui le sert (near), compté
+ * seulement si sa case lui donne déjà un bonus. Hors de ses terrains, un bâtiment produit
+ * sans bonus.
+ */
+export const TERRAIN_BONUSES: Partial<
+  Record<Building, { on: Partial<Record<Terrain, number>>; near: readonly Terrain[] }>
+> = {
+  sawmill: { on: { forest: 0.25 }, near: ['forest'] },
+  quarry: { on: { hills: 0.25 }, near: ['hills', 'mountain'] },
+  mine: { on: { goldvein: 0.3, hills: 0.1 }, near: ['goldvein'] },
+  farm: { on: { fields: 0.25 }, near: ['fields'] },
+  smelter: { on: { ironvein: 0.3, hills: 0.1 }, near: ['ironvein'] },
+  harbor: { on: { water: 0.1 }, near: ['water'] },
+  // La bibliothèque, comme un campus : sur des ruines.
+  library: { on: { ruins: 0.3 }, near: ['ruins'] },
 }
 
-/** Bonus d'une case favorite sous le bâtiment, puis par case favorite voisine (trois au plus). */
-export const ON_FAVOURITE_BONUS = 0.25
-export const NEIGHBOUR_BONUS = 0.1
+/** Terrains favoris de chaque bâtiment : ceux qui lui donnent un bonus sur sa case. */
+export const FAVOURITE_TERRAINS: Partial<Record<Building, readonly Terrain[]>> = Object.fromEntries(
+  Object.entries(TERRAIN_BONUSES).map(([b, t]) => [b, Object.keys(t?.on ?? {}) as Terrain[]]),
+)
+
+/** Bonus par voisine d'un terrain qui sert le bâtiment, et nombre de voisines comptées. */
+export const NEIGHBOUR_BONUS = 0.05
 export const MAX_NEIGHBOURS = 3
 
 /** Vrai si les bâtiments d'un village se posent sur la carte : dans une partie seulement. */
 export const placesBuildings = (seed: MapSeed) => isContinental(seed)
 
 /**
- * Bonus de production d'un bâtiment posé sur une case : une part, ajoutée à 1. Une case de son
- * terrain favori ajoute ON_FAVOURITE_BONUS, chaque voisine favorite NEIGHBOUR_BONUS.
+ * Bonus de production d'un bâtiment posé sur une case : une part, ajoutée à 1. Le terrain de
+ * sa case donne le bonus principal ; chaque voisine utile (trois au plus) ajoute
+ * NEIGHBOUR_BONUS, si la case lui donne déjà un bonus.
  */
 export function buildingBonus(building: Building, hex: Hex, seed: MapSeed) {
-  const favourite = FAVOURITE_TERRAINS[building]
-  if (!favourite) return 0
-  const on = favourite.includes(terrainOf(hex, seed)) ? ON_FAVOURITE_BONUS : 0
-  const around = neighbours(hex).filter((n) => favourite.includes(terrainOf(n, seed))).length
+  const bonuses = TERRAIN_BONUSES[building]
+  if (!bonuses) return 0
+  const on = bonuses.on[terrainOf(hex, seed)] ?? 0
+  if (on === 0) return 0
+  const around = neighbours(hex).filter((n) => bonuses.near.includes(terrainOf(n, seed))).length
   return on + Math.min(MAX_NEIGHBOURS, around) * NEIGHBOUR_BONUS
 }
 
