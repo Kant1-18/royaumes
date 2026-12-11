@@ -23,6 +23,7 @@ export const BUILDINGS = [
   'wall',
   'harbor',
   'library',
+  'chapel',
 ] as const
 export type Building = (typeof BUILDINGS)[number]
 
@@ -56,6 +57,8 @@ export const CATALOG: Record<
   harbor: { produces: 'food', perMinute: 8, baseCost: { wood: 150, stone: 60 } },
   // La bibliothèque produit du Savoir (règles Civ) : il fait passer les ères.
   library: { produces: null, perMinute: 0, baseCost: { wood: 120, stone: 100 } },
+  // La chapelle produit de la piété (règles féodales des nouvelles parties).
+  chapel: { produces: null, perMinute: 0, baseCost: { wood: 100, stone: 140, gold: 20 } },
 }
 
 /**
@@ -85,6 +88,7 @@ export const STARTING_LEVELS: Levels = {
   wall: 0,
   harbor: 0,
   library: 0,
+  chapel: 0,
 }
 
 // ---------------------------------------------------------------------------
@@ -465,20 +469,59 @@ export const COLONY_LEVEL_RATIO = 0.5
 // ---------------------------------------------------------------------------
 
 /** Décisions que le Village prend lui-même (les autres appartiennent au Territoire). */
-export const VILLAGE_DECISIONS = ['tax', 'levy', 'feast'] as const
+export const VILLAGE_DECISIONS = [
+  'tax',
+  'levy',
+  'feast',
+  'alms',
+  'pilgrimage',
+  'castle',
+  'ducal_levy',
+  'coronation',
+  'imperial_reform',
+] as const
 export type VillageDecision = (typeof VILLAGE_DECISIONS)[number]
 
 /**
  * Rang de noblesse (nombre d'unifications) qu'ouvre chaque décision, en plus de l'unification
  * du village : lever l'impôt demande le titre de comte (rang 3).
  */
-export const DECISION_RANKS: Partial<Record<VillageDecision, number>> = { tax: 3 }
+export const DECISION_RANKS: Partial<Record<VillageDecision, number>> = {
+  tax: 3,
+  castle: 1,
+  ducal_levy: 5,
+  coronation: 6,
+  imperial_reform: 11,
+}
+
+/** Décisions des règles féodales (nouvelles parties). */
+export const FEUDAL_DECISIONS: readonly VillageDecision[] = [
+  'alms',
+  'pilgrimage',
+  'castle',
+  'ducal_levy',
+  'coronation',
+  'imperial_reform',
+]
+
+/** Décisions qui ne se prennent qu'une fois. */
+export const ONCE_DECISIONS: readonly VillageDecision[] = [
+  'castle',
+  'coronation',
+  'imperial_reform',
+]
 
 /** Délai avant de pouvoir reprendre chaque décision. */
 export const DECISION_COOLDOWN_MS: Record<VillageDecision, number> = {
   tax: 12 * 3_600_000,
   levy: 24 * 3_600_000,
   feast: 24 * 3_600_000,
+  alms: 12 * 3_600_000,
+  pilgrimage: 48 * 3_600_000,
+  castle: 0,
+  ducal_levy: 48 * 3_600_000,
+  coronation: 0,
+  imperial_reform: 0,
 }
 
 /** Lever l'impôt : or levé par terre unifiée. */

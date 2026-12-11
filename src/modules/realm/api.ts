@@ -3,6 +3,7 @@ import type { AppEnv } from '@/platform/http/types'
 import { validateJson } from '@/platform/http/validate'
 import type { VillageService } from './application/village-service'
 import {
+  AppointCouncillorInput,
   BuildImprovementInput,
   CustomizeVillageInput,
   type DomainError,
@@ -10,6 +11,8 @@ import {
   FoundVillageInput,
   HastenTrainingInput,
   LaunchRaidInput,
+  QuellRevoltInput,
+  ResolveCardInput,
   SendExpeditionInput,
   SendGarrisonInput,
   SendSettlerInput,
@@ -48,6 +51,7 @@ const STATUS: Record<DomainError['code'], 404 | 409 | 422> = {
   SETTLER_RESERVED: 422,
   FLEET_REQUIRED: 422,
   TREATY: 409,
+  WAR_REQUIRED: 409,
   ERA_REQUIRED: 409,
   ERA_CAP: 409,
   LAST_ERA: 409,
@@ -65,6 +69,14 @@ const STATUS: Record<DomainError['code'], 404 | 409 | 422> = {
   HARBOR_REQUIRED: 409,
   DECISION_LOCKED: 409,
   DECISION_COOLDOWN: 409,
+  DECISION_DONE: 409,
+  NOT_ENOUGH_PRESTIGE: 422,
+  NOT_ENOUGH_PIETY: 422,
+  GOVERNOR_NOT_FOUND: 404,
+  IN_REVOLT: 409,
+  NO_REVOLT: 409,
+  CARD_NOT_FOUND: 404,
+  INVALID_CHOICE: 422,
 }
 
 /**
@@ -111,6 +123,48 @@ export function createRealmApi(
         const result = await service.execute(c.var.userId, {
           type: 'TakeDecision',
           decision: decision as VillageDecision,
+        })
+        return result.ok
+          ? c.json({ view: result.view })
+          : c.json({ error: result.error }, STATUS[result.error.code])
+      })
+
+      // Règles féodales : gouverneurs, conseil, révoltes et événements.
+      .post('/village/governors/:colonyId/dismiss', async (c) => {
+        const result = await service.execute(c.var.userId, {
+          type: 'DismissGovernor',
+          colonyId: c.req.param('colonyId'),
+        })
+        return result.ok
+          ? c.json({ view: result.view })
+          : c.json({ error: result.error }, STATUS[result.error.code])
+      })
+      .post('/village/council', validateJson(AppointCouncillorInput), async (c) => {
+        const { seat, colonyId } = c.req.valid('json')
+        const result = await service.execute(c.var.userId, {
+          type: 'AppointCouncillor',
+          seat,
+          colonyId,
+        })
+        return result.ok
+          ? c.json({ view: result.view })
+          : c.json({ error: result.error }, STATUS[result.error.code])
+      })
+      .post('/village/colonies/:colonyId/quell', validateJson(QuellRevoltInput), async (c) => {
+        const result = await service.execute(c.var.userId, {
+          type: 'QuellRevolt',
+          colonyId: c.req.param('colonyId'),
+          units: c.req.valid('json').units,
+        })
+        return result.ok
+          ? c.json({ view: result.view })
+          : c.json({ error: result.error }, STATUS[result.error.code])
+      })
+      .post('/village/cards/:cardId', validateJson(ResolveCardInput), async (c) => {
+        const result = await service.execute(c.var.userId, {
+          type: 'ResolveCard',
+          cardId: c.req.param('cardId'),
+          choice: c.req.valid('json').choice,
         })
         return result.ok
           ? c.json({ view: result.view })

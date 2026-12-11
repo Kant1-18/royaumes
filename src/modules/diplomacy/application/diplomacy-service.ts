@@ -2,6 +2,7 @@ import { gameOf } from '@/modules/games/contracts'
 import { effectsOf, type Lifestyle } from '@/modules/realm/contracts'
 import {
   BASE_TREATIES,
+  DEFAULT_TERMS,
   DEFENSE_TREATIES,
   type DiplomacyView,
   type LordView,
@@ -11,35 +12,12 @@ import {
   type ProposeTreatyInput,
   TREATY_MIN_MS,
   TRIBUTE_EVERY_MS,
-  TRIBUTE_SHARE,
-  type TreatyKind,
-  type TreatyStatus,
   type TreatyView,
 } from '../contracts'
+import { type CourtRepository, createCourt, type FeudalPort, vassalTerms } from './court-service'
+import type { TreatyRecord, TreatyRepository } from './treaty-repository'
 
-export interface TreatyRecord {
-  id: string
-  gameId: string
-  kind: TreatyKind
-  fromSeat: string
-  toSeat: string
-  status: TreatyStatus
-  proposedAt: number
-  startedAt: number | null
-  endedAt: number | null
-  brokenBy: string | null
-  perjury: boolean
-  lastTributeAt: number | null
-}
-
-/** Port de persistance des traités. */
-export interface TreatyRepository {
-  insert(treaty: TreatyRecord): Promise<void>
-  get(id: string): Promise<TreatyRecord | null>
-  update(id: string, patch: Partial<TreatyRecord>): Promise<void>
-  /** Traités dont le siège est l'une des deux parties. */
-  involving(seat: string): Promise<TreatyRecord[]>
-}
+export type { TreatyRecord, TreatyRepository } from './treaty-repository'
 
 export interface DiplomacyDeps {
   clock?: () => number
@@ -53,6 +31,8 @@ export interface DiplomacyDeps {
     suzerain: string,
     share: number,
   ) => Promise<Partial<Record<string, number>>>
+  /** Règles féodales : ce que la Diplomatie demande au Village et aux Parties. */
+  feudal?: Omit<FeudalPort, 'tribute'>
 }
 
 export type DiplomacyError =
@@ -79,11 +59,32 @@ const binds = (t: TreatyRecord, a: string, b: string) =>
  * Service de la Diplomatie : propositions, acceptations, refus, ruptures et tributs ; et les
  * questions que le Village et le Territoire lui posent (attaque interdite, passage, alliés).
  */
-export function createDiplomacyService(repo: TreatyRepository, deps: DiplomacyDeps) {
+export function createDiplomacyService(
+  repo: TreatyRepository,
+  deps: DiplomacyDeps,
+  courtRepo?: CourtRepository,
+) {
   const clock = deps.clock ?? (() => Date.now())
 
   const active = async (seat: string) =>
     (await repo.involving(seat)).filter((t) => t.status === 'active')
+
+  // Règles féodales : revendications, guerres, tributs exigés. Hors d'elles, rien ne change.
+  const court =
+    courtRepo && deps.feudal
+      ? createCourt({
+          treaties: repo,
+          court: courtRepo,
+          port: {
+            ...deps.feudal,
+            tribute: async (from, to, share) => (deps.tribute ? deps.tribute(from, to, share) : {}),
+          },
+          clock,
+          lords: deps.lords,
+          announce: (...seats) => announce(...seats),
+          active,
+        })
+      : null
 
   async function lifestyleOf(seat: string): Promise<Lifestyle | null> {
     const lords = await deps.lords(gameOf(seat))
@@ -139,10 +140,20 @@ export function createDiplomacyService(repo: TreatyRepository, deps: DiplomacyDe
       perjury: t.perjury,
       bindingUntil: t.startedAt === null ? null : t.startedAt + TREATY_MIN_MS,
       nextTributeAt:
-        t.kind === 'vassalage' && t.status === 'active'
+        t.kind === 'vassalage' && t.status === 'active' && vassalTerms(t).tribute > 0
           ? Math.max(now, (t.lastTributeAt ?? 0) + TRIBUTE_EVERY_MS)
           : null,
+      terms: t.kind === 'vassalage' ? vassalTerms(t) : null,
+      canRevolt: false,
     }))
+    if (court && (await court.feudalGame(gameOf(seat)))) {
+      for (const t of treaties) {
+        const record = records.find((r) => r.id === t.id)
+        if (record && t.kind === 'vassalage' && t.status === 'active' && t.to === seat) {
+          t.canRevolt = await court.canRevolt(record)
+        }
+      }
+    }
     return {
       me: seat,
       lords,
@@ -150,6 +161,7 @@ export function createDiplomacyService(repo: TreatyRepository, deps: DiplomacyDe
       used: await usedBy(seat),
       limit: await limitOf(seat),
       perjuredUntil: await perjuredUntil(seat, now),
+      court: court ? await court.view(seat) : null,
     }
   }
 
@@ -182,6 +194,7 @@ export function createDiplomacyService(repo: TreatyRepository, deps: DiplomacyDe
       brokenBy: null,
       perjury: false,
       lastTributeAt: null,
+      ...(input.kind === 'vassalage' ? { terms: input.terms ?? DEFAULT_TERMS } : {}),
     }
     await repo.insert(treaty)
     const shown = (await view(seat)).treaties.find((t) => t.id === treaty.id)
@@ -233,17 +246,28 @@ export function createDiplomacyService(repo: TreatyRepository, deps: DiplomacyDe
     if (treaty.fromSeat !== seat) return fail('NOT_ALLOWED')
     const now = clock()
     if (now < (treaty.lastTributeAt ?? 0) + TRIBUTE_EVERY_MS) return fail('TRIBUTE_NOT_READY')
+    const share = vassalTerms(treaty).tribute
+    if (share <= 0) return fail('NOT_ALLOWED')
     await repo.update(id, { lastTributeAt: now })
-    const paid = deps.tribute ? await deps.tribute(treaty.toSeat, seat, TRIBUTE_SHARE) : {}
+    const paid = deps.tribute ? await deps.tribute(treaty.toSeat, seat, share) : {}
     return { ok: true as const, value: paid }
   }
 
   /** Ce que le Village et le Territoire demandent aux traités. */
   const relations = {
     async forbidsAttack(attacker: string, defender: string) {
-      return (await active(attacker)).some(
+      const peace = (await active(attacker)).some(
         (t) => binds(t, attacker, defender) && PEACE_TREATIES.includes(t.kind),
       )
+      return peace || (court ? await court.relations.truce(attacker, defender) : false)
+    },
+    /** Règles féodales : prendre une ville demande une guerre déclarée. */
+    async conquestAllowed(attacker: string, defender: string) {
+      return court ? court.relations.conquestAllowed(attacker, defender) : true
+    },
+    /** Bataille livrée : elle compte au score des guerres. */
+    async battle(battle: Parameters<NonNullable<typeof court>['relations']['battle']>[0]) {
+      if (court) await court.relations.battle(battle)
     },
     async grantsPassage(walker: string, holder: string) {
       return (await active(walker)).some(
@@ -264,7 +288,7 @@ export function createDiplomacyService(repo: TreatyRepository, deps: DiplomacyDe
     },
   }
 
-  return { view, propose, answer, breakTreaty, collect, relations, perjuredUntil }
+  return { view, propose, answer, breakTreaty, collect, relations, perjuredUntil, court }
 }
 
 export type DiplomacyService = ReturnType<typeof createDiplomacyService>

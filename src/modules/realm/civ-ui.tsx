@@ -400,8 +400,16 @@ export function CivTerritory({
           {totals.map((t) => (
             <span key={t.building} className="special-chip">
               <Entity kind={t.building} /> {t.count} ×{' '}
-              {t.building === 'library' ? 'Savoir' : look(t.building).label} · +{compact(t.output)}
-              /min
+              {t.building === 'library'
+                ? 'Savoir'
+                : t.building === 'chapel'
+                  ? 'Piété'
+                  : look(t.building).label}{' '}
+              · +
+              {t.building === 'chapel'
+                ? (t.output * 60).toFixed(1).replace('.', ',')
+                : compact(t.output)}
+              {t.building === 'chapel' ? '/h' : '/min'}
             </span>
           ))}
         </p>

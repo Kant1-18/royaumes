@@ -924,3 +924,51 @@ details.fold[open] > summary::after { transform: rotate(-135deg); }
 .capital-level { font-size: 0.5px; font-weight: 700; fill: #fff3c4; paint-order: stroke; stroke: #2b1d10; stroke-width: 0.12px; }
 .improvement-totals { margin-top: 8px; }
 .centre-picker { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 10px; padding: 0; border: 0; }
+
+/* --- Règles féodales : la Cour, les gouverneurs, le conseil, les guerres -------------- */
+.feudal-chip { text-decoration: none; color: var(--ink); --tone: var(--accent-2); }
+.feudal-chip .icon-svg { color: var(--accent-2); }
+.court-standing { display: flex; gap: 8px; flex-wrap: wrap; }
+.court-intro { max-width: 70ch; }
+.court-marks { display: flex; flex-wrap: wrap; gap: 4px; }
+.court-card, .court-section, .war, .lord, .governor, .council-seat {
+  background: linear-gradient(180deg, rgb(255 255 255 / 0.035), transparent 40%), var(--panel);
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius);
+  padding: 16px 18px;
+  margin-top: 14px;
+  box-shadow: var(--shadow);
+}
+.court-card { border-color: rgb(226 169 79 / 0.55); background: linear-gradient(160deg, rgb(226 169 79 / 0.12), transparent 60%), var(--panel); }
+.court-card h2 { font-family: var(--font-display); }
+.court-choices { display: grid; gap: 10px; }
+.court-choice { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.court-choice .costs { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.governors, .council { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.governor, .council-seat { margin-top: 0; }
+.governor h3, .council-seat h3, .war h3 { margin: 0 0 6px; font-size: 1rem; }
+.governor[data-revolt] { border-color: rgb(224 86 91 / 0.55); }
+.council-seat[data-strong] { border-color: rgb(108 194 138 / 0.55); }
+.traits { display: flex; flex-wrap: wrap; gap: 2px; margin: 4px 0; }
+.loyalty { margin: 8px 0; }
+.loyalty-track { position: relative; height: 8px; border-radius: 999px; background: rgb(255 255 255 / 0.08); overflow: visible; }
+.loyalty-track span { display: block; height: 100%; border-radius: 999px; background: var(--ok); }
+.loyalty[data-tone='warn'] .loyalty-track span { background: var(--warn); }
+.loyalty[data-tone='danger'] .loyalty-track span { background: var(--danger); }
+.loyalty-track i { position: absolute; top: -3px; width: 2px; height: 14px; background: var(--accent-2); }
+.loyalty small { color: var(--muted); }
+.quell { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.quell label { display: inline-flex; gap: 4px; align-items: center; }
+.quell input { width: 72px; }
+.ledger { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
+.ledger li { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.war-score { position: relative; height: 10px; border-radius: 999px; background: rgb(255 255 255 / 0.08); margin: 8px 0; }
+.war-score span { position: absolute; top: 0; height: 100%; border-radius: 999px; }
+.war-score span[data-side='attack'] { background: var(--warn); }
+.war-score span[data-side='defense'] { background: var(--mana); }
+.war-score i { position: absolute; left: 50%; top: -3px; width: 2px; height: 16px; background: var(--accent-2); }
+.lords { list-style: none; padding: 0; margin: 0; }
+.lord-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin-top: 8px; }
+.lord-actions label { display: grid; gap: 2px; }
+.terms { display: grid; gap: 6px; border: 1px solid var(--panel-border); border-radius: var(--radius-sm); padding: 10px 12px; }
+.cost[data-missing] { color: var(--danger); }

@@ -249,6 +249,13 @@ const ICONS = {
       <path d="M3 8l4 4 5-7 5 7 4-4-2 11H5zM5 16h14" />
     </>
   ),
+  chapel: (
+    <>
+      <path d="M5 21v-9l7-5 7 5v9z" {...tint} />
+      <path d="M5 21v-9l7-5 7 5v9M2 21h20M12 2v5M10 4h4M10 21v-4a2 2 0 0 1 4 0v4" />
+    </>
+  ),
+  cross: <path d="M12 3v18M7 8h10" />,
   'crowned-helm': (
     <>
       <path d="M5 16a7 7 0 0 1 14 0v5H5z" {...tint} />

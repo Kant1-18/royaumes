@@ -6,6 +6,7 @@
 import type { Db } from '@/platform/db/client'
 import { createDiplomacyApi } from './api'
 import { createDiplomacyService, type DiplomacyDeps } from './application/diplomacy-service'
+import { createDrizzleCourtRepository } from './infrastructure/drizzle-court-repository'
 import { createDrizzleTreatyRepository } from './infrastructure/drizzle-treaty-repository'
 import { createDiplomacyPersonalData } from './personal-data'
 
@@ -15,7 +16,11 @@ export interface DiplomacyModuleDeps extends DiplomacyDeps {
 
 /** Fabrique du module : le service des traités, son API, et les relations qu'il expose. */
 export function createDiplomacyModule({ db, ...deps }: DiplomacyModuleDeps) {
-  const service = createDiplomacyService(createDrizzleTreatyRepository(db), deps)
+  const service = createDiplomacyService(
+    createDrizzleTreatyRepository(db),
+    deps,
+    createDrizzleCourtRepository(db),
+  )
   return {
     api: createDiplomacyApi(service),
     service,

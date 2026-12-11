@@ -41,6 +41,7 @@ describe('Village - fondation', () => {
       wall: 0,
       harbor: 0,
       library: 0,
+      chapel: 0,
     })
   })
 

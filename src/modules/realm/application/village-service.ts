@@ -64,6 +64,20 @@ export interface Relations {
   forbidsAttack(attacker: string, defender: string): Promise<boolean>
   /** Alliés qui défendent un seigneur : chacun majore la défense de son village. */
   defenders(seat: string): Promise<number>
+  /**
+   * Règles féodales : faux si la conquête d'une ville de defender demande une guerre déclarée
+   * que attacker ne mène pas.
+   */
+  conquestAllowed?(attacker: string, defender: string): Promise<boolean>
+  /** Bataille livrée entre deux seigneurs : elle compte au score de leur guerre. */
+  battle?(battle: {
+    raidId: string
+    attacker: string
+    defender: string
+    attackerWon: boolean
+    conquest: boolean
+    site: string | null
+  }): Promise<void>
 }
 
 const NO_RELATIONS: Relations = {
@@ -172,6 +186,11 @@ export function createVillageService(
       if (await relations.forbidsAttack(userId, targetId)) {
         return { ok: false as const, error: { code: 'TREATY' as const } }
       }
+      if (conquest && relations.conquestAllowed) {
+        if (!(await relations.conquestAllowed(userId, targetId))) {
+          return { ok: false as const, error: { code: 'WAR_REQUIRED' as const } }
+        }
+      }
       const target = await repo.load(targetId)
       const { state, version } = await repo.load(userId)
       const now = clock()
@@ -257,6 +276,8 @@ export function createVillageService(
           attackerName: request.attackerName,
           units: request.units,
           ...(attacker.state.lifestyle ? { attackerLifestyle: attacker.state.lifestyle } : {}),
+          attackerMight: traits(attacker.state).attack,
+          attackerLoot: traits(attacker.state).loot,
           allies: await relations.defenders(request.defenderId),
           ...(request.site ? { site: request.site } : {}),
           ...(request.conquest ? { conquest: true } : {}),
@@ -333,6 +354,20 @@ export function createVillageService(
         messages.push({ topic: REALM_TOPICS.raidReturn, payload, delayMs: back })
       }
       await repo.save(request.defenderId, version, decision.events, messages)
+      // Règles féodales : la bataille compte au score de la guerre des deux seigneurs.
+      const fought = decision.events.find((event) => event.type === 'RaidDefended')
+      if (fought?.type === 'RaidDefended' && relations.battle) {
+        await relations.battle({
+          raidId: request.raidId,
+          attacker: request.attackerId,
+          defender: request.defenderId,
+          attackerWon: fought.data.victory,
+          conquest: fought.data.conquest === true,
+          site:
+            fought.data.site ??
+            (fought.data.conquest ? tileIdOf(homeOf(state, request.defenderId)) : null),
+        })
+      }
     })
   }
 
@@ -744,9 +779,88 @@ export function createVillageService(
     return resources
   }
 
+  /** Battement féodal d'un seigneur : sécessions, événements aléatoires. */
+  async function feudalTick(userId: string) {
+    const rolls = Array.from({ length: 16 }, () => Math.random())
+    return execute(userId, { type: 'FeudalTick', rolls, cardId: crypto.randomUUID() })
+  }
+
+  /**
+   * Prestige ou piété accordés (positifs) ou dépensés (négatifs) par un autre module. Faux si
+   * strict et que le seigneur n'en a pas assez.
+   */
+  async function adjustStanding(
+    userId: string,
+    change: { prestige?: number; piety?: number },
+    reason: string,
+    strict = false,
+  ) {
+    const result = await execute(userId, {
+      type: 'AdjustStanding',
+      ...change,
+      reason,
+      strict,
+    })
+    return result.ok
+  }
+
+  /** Ce que la Diplomatie sait d'un seigneur : titre, prestige, capitale et bourgs. */
+  async function profile(userId: string) {
+    const { state } = await repo.load(userId)
+    if (!state.founded) return null
+    const view = toView(state, clock())
+    return {
+      name: state.name,
+      rank: state.rank ?? 0,
+      prestige: view.feudal?.prestige ?? 0,
+      piety: view.feudal?.piety ?? 0,
+      lifestyle: state.lifestyle ?? null,
+      capital:
+        state.unplaced || !state.home ? null : { site: tileIdOf(state.home), name: state.name },
+      boroughs: Object.values(state.colonies)
+        .filter((c) => c.borough)
+        .map((c) => ({ site: c.tileId, name: c.name })),
+    }
+  }
+
+  /**
+   * Paix imposée : le bourg d'un seigneur passe au vainqueur, avec ses terres. Faux si le
+   * vaincu ne tient plus ce bourg.
+   */
+  async function cede(fromId: string, toId: string, site: string) {
+    const cessionId = `cession-${crypto.randomUUID()}`
+    const winner = await repo.load(toId)
+    let name: string | null = null
+    const ceded = await withOptimisticRetry(async () => {
+      const { state, version } = await repo.load(fromId)
+      const decision = decide(state, { type: 'CedeBorough', site, to: toId }, clock())
+      if (!decision.ok) return false
+      const lost = decision.events.find((event) => event.type === 'ColonyLost')
+      name = lost?.type === 'ColonyLost' ? (state.colonies[lost.data.colonyId]?.name ?? null) : null
+      const payload: Conquest = {
+        conquestId: cessionId,
+        site,
+        from: fromId,
+        to: toId,
+        toName: winner.state.name,
+      }
+      await repo.save(fromId, version, decision.events, [
+        { topic: TERRITORY_TOPICS.conquest, payload },
+      ])
+      return true
+    })
+    if (!ceded) return false
+    await execute(toId, { type: 'ReceiveBorough', cessionId, site, name: name ?? 'Bourg cédé' })
+    return true
+  }
+
   return {
     scout,
     tribute,
+    feudalTick,
+    adjustStanding,
+    profile,
+    cede,
     /** Oublie les états de village gardés en mémoire (après une réécriture du journal). */
     forget: () => repo.forget?.(),
     execute,

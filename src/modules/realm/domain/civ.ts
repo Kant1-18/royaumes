@@ -5,6 +5,7 @@
  */
 import { buildingBonus } from './capital'
 import { type Building, CATALOG, type Stock, type Unit } from './catalog'
+import { CHAPEL_PIETY } from './feudal'
 import {
   type Hex,
   hexDistance,
@@ -67,6 +68,7 @@ export const BUILDING_ERA: Record<Building, number> = {
   barracks: 0,
   wall: 0,
   library: 0,
+  chapel: 0,
   mine: 1,
   harbor: 1,
   forge: 1,
@@ -104,6 +106,7 @@ export const IMPROVEMENTS: readonly Building[] = [
   'smelter',
   'harbor',
   'library',
+  'chapel',
 ]
 export const isImprovement = (building: Building) => IMPROVEMENTS.includes(building)
 
@@ -215,12 +218,15 @@ export function improvementOutput(
   improvement: Improvement,
   tileId: string,
   seed: MapSeed,
-): { resource: keyof Stock | 'science'; amount: number } | null {
+): { resource: keyof Stock | 'science' | 'piety'; amount: number } | null {
   const hex = hexOf(tileId)
   if (!hex) return null
   const bonus = 1 + buildingBonus(improvement.building, hex, seed)
   if (improvement.building === 'library') {
     return { resource: 'science', amount: LIBRARY_SCIENCE * improvement.level * bonus }
+  }
+  if (improvement.building === 'chapel') {
+    return { resource: 'piety', amount: CHAPEL_PIETY * improvement.level * bonus }
   }
   const { produces, perMinute } = CATALOG[improvement.building]
   return produces ? { resource: produces, amount: perMinute * improvement.level * bonus } : null

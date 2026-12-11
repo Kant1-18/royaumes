@@ -18,6 +18,7 @@ import {
   UNITS,
   type Unit,
 } from './domain/catalog'
+import { COUNCIL_SEATS } from './domain/feudal'
 import { MAX_MARCH, MAX_RAID_MARCH } from './domain/world'
 
 export type {
@@ -72,6 +73,7 @@ export {
   WONDER_LEVEL,
 } from './domain/catalog'
 export * from './domain/civ'
+export * from './domain/feudal'
 export { effectsOf, LIFESTYLE_TEXTS, type LifestyleEffects } from './domain/lifestyle'
 export * from './domain/resources'
 export type {
@@ -82,6 +84,8 @@ export type {
   EquipmentOrder,
   EquipmentRefusal,
   Expedition,
+  FeudalView,
+  GovernorView,
   RaidOutcome,
   RaidReport,
   TrainingBatch,
@@ -292,6 +296,18 @@ export const UpgradeColonyInput = z.object({
   // Le rempart ne se bâtit qu'au bourg : le domaine le refuse à une simple colonie.
   building: z.enum([...COLONY_BUILDINGS, 'wall']),
 })
+
+/** Règles féodales : un siège du conseil confié au gouverneur d'un bourg (null : vacant). */
+export const AppointCouncillorInput = z.object({
+  seat: z.enum(COUNCIL_SEATS),
+  colonyId: z.string().min(1).max(200).nullable(),
+})
+
+/** Troupes envoyées mater la révolte d'un bourg. */
+export const QuellRevoltInput = z.object({ units: ArmyInput })
+
+/** Réponse à un événement : le rang du choix. */
+export const ResolveCardInput = z.object({ choice: z.number().int().min(0).max(5) })
 
 /** Préfixe commun aux noms des flux, et des canaux, de tous les villages. */
 export const VILLAGE_CHANNEL_PREFIX = 'village-'

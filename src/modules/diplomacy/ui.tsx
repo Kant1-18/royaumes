@@ -5,12 +5,15 @@ import { LIFESTYLE_TEXTS } from '@/modules/realm/contracts'
 import { Icon } from '@/ui/icons'
 import type { DiplomacyApi } from './api'
 import {
+  DEFAULT_TERMS,
   type DiplomacyView,
   TREATY_KINDS,
   TREATY_TEXTS,
   type TreatyKind,
   type TreatyView,
+  type VassalTerms,
 } from './contracts'
+import { CourtSection } from './court-ui'
 
 /** Client HTTP typé, déduit de la sous-application Hono du module. */
 const client = hc<DiplomacyApi>('/api/diplomacy')
@@ -25,6 +28,19 @@ const ERRORS: Record<string, string> = {
   NOT_ALLOWED: 'Seule l’autre partie peut faire cela.',
   TRIBUTE_NOT_READY: 'Le tribut a déjà été perçu aujourd’hui.',
   GAME_ENDED: 'La partie est terminée : elle se consulte, sans plus se jouer.',
+  NOT_FEUDAL: 'Réservé aux nouvelles parties.',
+  SITE_NOT_FOUND: 'Cette ville n’appartient plus à ce seigneur.',
+  NOT_ENOUGH_PRESTIGE: 'Votre prestige ne suffit pas.',
+  CLAIM_REQUIRED: 'Il faut une revendication prête sur cette ville.',
+  PEACE_TREATY: 'Un traité de paix vous lie à ce seigneur : rompez-le d’abord.',
+  TRUCE: 'Une trêve vous lie encore à ce seigneur.',
+  WAR_NOT_FOUND: 'Cette guerre est terminée.',
+  SCORE_TOO_LOW: 'Votre score de guerre ne suffit pas pour imposer la paix.',
+  TITLE_REQUIRED: 'Il faut être au moins comte.',
+  NOT_WEAKER: 'On n’exige un tribut que d’un seigneur de rang inférieur.',
+  DEMAND_NOT_READY: 'Vous avez déjà exigé un tribut aujourd’hui.',
+  DEMAND_NOT_FOUND: 'Cette exigence n’attend plus de réponse.',
+  TOO_WEAK: 'Il vous faut au moins autant de bourgs que votre suzerain pour vous révolter.',
 }
 
 const date = (at: number) =>
@@ -37,6 +53,7 @@ export function DiplomacyScreen() {
   const [notice, setNotice] = useState<string | null>(null)
   const [to, setTo] = useState('')
   const [kind, setKind] = useState<TreatyKind>('non_aggression')
+  const [terms, setTerms] = useState<VassalTerms>(DEFAULT_TERMS)
 
   const load = useCallback(async () => {
     const res = await client.index.$get()
@@ -65,12 +82,19 @@ export function DiplomacyScreen() {
   async function propose(event: FormEvent) {
     event.preventDefault()
     if (!to) return
-    await handle(await client.index.$post({ json: { to, kind } }), () =>
+    const json = kind === 'vassalage' && view?.court ? { to, kind, terms } : { to, kind }
+    await handle(await client.index.$post({ json }), () =>
       setNotice(`Proposition envoyée : ${TREATY_TEXTS[kind].name}.`),
     )
   }
 
-  const act = async (id: string, action: 'accept' | 'refuse' | 'break' | 'tribute') => {
+  const act = async (id: string, action: 'accept' | 'refuse' | 'break' | 'tribute' | 'revolt') => {
+    if (action === 'revolt') {
+      const sure = window.confirm(
+        'Se révolter ? Votre vassalité est suspendue, et une guerre d’indépendance commence : victorieux, vous êtes libre sans parjure ; vaincu, vous restez vassal.',
+      )
+      if (!sure) return
+    }
     if (action === 'break') {
       const treaty = view?.treaties.find((t) => t.id === id)
       const early = treaty?.bindingUntil && treaty.bindingUntil > Date.now()
@@ -87,6 +111,8 @@ export function DiplomacyScreen() {
         const paid = (body.paid ?? {}) as Record<string, number>
         const total = Object.values(paid).reduce((sum, n) => sum + n, 0)
         setNotice(`Tribut perçu : ${total} ressources.`)
+      } else if (action === 'revolt') {
+        setNotice('La révolte est déclarée.')
       } else if (action === 'break') {
         setNotice(body.perjury ? 'Traité rompu : vous voilà parjure.' : 'Traité rompu.')
       } else setNotice(null)
@@ -129,6 +155,15 @@ export function DiplomacyScreen() {
         </p>
       )}
 
+      {view.court && (
+        <CourtSection
+          view={view}
+          court={view.court}
+          handle={async (res, success) => handle(await res, success ? () => success() : undefined)}
+          onNotice={setNotice}
+        />
+      )}
+
       {incoming.length > 0 && (
         <section className="panel" aria-label="Propositions reçues">
           <h2>Propositions reçues</h2>
@@ -168,6 +203,13 @@ export function DiplomacyScreen() {
                     · {t.from === view.me ? 'votre vassal' : 'votre suzerain'}
                   </span>
                 )}
+                {t.terms && (
+                  <span className="muted">
+                    {' '}
+                    · tribut {Math.round(t.terms.tribute * 100)} %{t.terms.ost ? ' · ost' : ''}
+                    {t.terms.protection ? ' · protection' : ''}
+                  </span>
+                )}
                 <br />
                 <span className="muted">
                   {t.bindingUntil && t.bindingUntil > Date.now()
@@ -176,7 +218,12 @@ export function DiplomacyScreen() {
                 </span>
               </span>
               <span className="actions">
-                {t.kind === 'vassalage' && t.from === view.me && (
+                {t.canRevolt && (
+                  <button type="button" onClick={() => act(t.id, 'revolt')}>
+                    <Icon name="swords" /> Se révolter
+                  </button>
+                )}
+                {t.kind === 'vassalage' && t.from === view.me && (t.terms?.tribute ?? 0.1) > 0 && (
                   <button
                     type="button"
                     disabled={(t.nextTributeAt ?? 0) > Date.now()}
@@ -230,6 +277,43 @@ export function DiplomacyScreen() {
                 </label>
               ))}
             </fieldset>
+            {kind === 'vassalage' && view.court && (
+              <fieldset className="terms">
+                <legend>Contrat de vassalité</legend>
+                <label>
+                  Tribut
+                  <select
+                    value={terms.tribute}
+                    onChange={(e) =>
+                      setTerms({
+                        ...terms,
+                        tribute: Number(e.target.value) as VassalTerms['tribute'],
+                      })
+                    }
+                  >
+                    <option value={0}>Aucun</option>
+                    <option value={0.1}>10 % par jour</option>
+                    <option value={0.2}>20 % par jour</option>
+                  </select>
+                </label>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={terms.ost}
+                    onChange={(e) => setTerms({ ...terms, ost: e.target.checked })}
+                  />{' '}
+                  Ost : le vassal rejoint les guerres du suzerain
+                </label>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={terms.protection}
+                    onChange={(e) => setTerms({ ...terms, protection: e.target.checked })}
+                  />{' '}
+                  Protection : le suzerain défend son vassal
+                </label>
+              </fieldset>
+            )}
             <button type="submit" disabled={!to || view.perjuredUntil !== null}>
               Envoyer la proposition
             </button>

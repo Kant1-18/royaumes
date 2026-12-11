@@ -7,6 +7,7 @@ const toRecord = (row: typeof treaties.$inferSelect): TreatyRecord => ({
   ...row,
   kind: row.kind as TreatyRecord['kind'],
   status: row.status as TreatyRecord['status'],
+  terms: (row.terms as TreatyRecord['terms']) ?? null,
 })
 
 /** Adaptateur du port TreatyRepository, fondé sur la table des traités. */

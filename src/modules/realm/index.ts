@@ -74,12 +74,26 @@ export function createRealmModule({
     /** Vrai si le seigneur voit le détail des troupes ennemies : le mode de vie Intrigue. */
     async spies(seatId: string) {
       const view = await service.getView(seatId)
-      return effectsOf(view?.lifestyle ?? null).seesArmies
+      return (
+        effectsOf(view?.lifestyle ?? null).seesArmies || view?.feudal?.effects.seesArmies === true
+      )
     },
+    /** Règles féodales : battement d'un seigneur (sécessions, événements aléatoires). */
+    feudalTick: service.feudalTick,
+    /** Prestige ou piété accordés, ou dépensés (faux si strict et insuffisants). */
+    adjustStanding: service.adjustStanding,
+    /** Titre, prestige, capitale et bourgs d'un seigneur ; null sans village. */
+    profile: service.profile,
+    /** Paix imposée : un bourg passe d'un seigneur à l'autre. */
+    cede: service.cede,
     /** Ce que le juge des victoires sait d'un village : capitale debout, Merveille achevée. */
     async standing(seatId: string) {
       const view = await service.getView(seatId)
-      return { placed: view !== null && !view.unplaced, wonder: view?.wonder.builtAt != null }
+      return {
+        placed: view !== null && !view.unplaced,
+        wonder: view?.wonder.builtAt != null,
+        prestige: view?.feudal?.prestige ?? 0,
+      }
     },
     /** Vrai si le compte a un village dans l'ancienne partie. */
     async hasVillage(playerId: string) {

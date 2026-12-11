@@ -71,6 +71,8 @@ export interface ApiDeps {
  */
 /** Rythme du jugement des victoires. */
 const JUDGE_EVERY_MS = 5 * 60_000
+/** Rythme du battement féodal (sécessions, événements aléatoires). */
+const FEUDAL_EVERY_MS = 10 * 60_000
 
 /** Terres d'une carte de continents (toute case hors de l'eau), mémorisées par graine. */
 const lands = new Map<number, number>()
@@ -117,6 +119,8 @@ export function createApi({
   // Parties : le salon, les sièges, et la carte de chaque partie. Le Village et le Territoire
   // lui demandent la graine de la carte ; il demande au Village de fonder le village d'un siège.
   const seedOf = (game: string) => games.service.seedOf(game)
+  // Règles Civ et féodales : celles des nouvelles parties.
+  const civOf = async (game: string) => (await games.service.record(game))?.civ === true
   const realm =
     remoteRealm ??
     createRealmModule({
@@ -128,6 +132,8 @@ export function createApi({
       relations: {
         forbidsAttack: (a, b) => diplomacy.relations.forbidsAttack(a, b),
         defenders: (seat) => diplomacy.relations.defenders(seat),
+        conquestAllowed: (a, b) => diplomacy.relations.conquestAllowed(a, b),
+        battle: (battle) => diplomacy.relations.battle(battle),
       },
     })
   const games = createGamesModule({
@@ -141,12 +147,15 @@ export function createApi({
       const lords: Standing[] = []
       for (const seat of seats) {
         const entry = entries.find((e) => e.playerId === seat.seatId)
-        const village =
-          'standing' in realm ? await realm.standing(seat.seatId) : { placed: true, wonder: false }
+        const { prestige = 0, ...village } =
+          'standing' in realm
+            ? await realm.standing(seat.seatId)
+            : { placed: true, wonder: false, prestige: 0 }
         lords.push({
           seatId: seat.seatId,
           name: seat.villageName,
-          score: entry?.score ?? 0,
+          // Règles féodales : le prestige compte au score de la victoire de Prestige.
+          score: (entry?.score ?? 0) + Math.max(0, prestige),
           nobility: entry?.nobility ?? 0,
           tiles: entry?.tiles ?? 0,
           ...village,
@@ -171,9 +180,35 @@ export function createApi({
       })),
     ...('setRelations' in realm ? { setRelations: realm.setRelations } : {}),
     ...('tribute' in realm ? { tribute: realm.tribute } : {}),
+    // Règles féodales : prestige, villes et cessions, demandés au Village.
+    ...('profile' in realm
+      ? {
+          feudal: {
+            feudalGame: civOf,
+            profile: realm.profile,
+            adjust: realm.adjustStanding,
+            cede: realm.cede,
+          },
+        }
+      : {}),
   })
   const ranking = createRankingModule({ db, projections })
   let lastJudged = 0
+  let lastFeudal = 0
+  /** Battement féodal de chaque seigneur des parties féodales en cours. */
+  async function feudalPulse() {
+    if (!('feudalTick' in realm)) return
+    for (const game of await games.service.running()) {
+      if (!game.civ) continue
+      for (const seat of await games.service.seats(game.id)) {
+        try {
+          await realm.feudalTick(seat.seatId)
+        } catch (error) {
+          console.error(error)
+        }
+      }
+    }
+  }
   // Le Marché déclenche la distribution après ses commandes et ses consultations.
   const market = createMarketModule({
     store,
@@ -200,7 +235,7 @@ export function createApi({
     seedOf,
     pacts: diplomacy.relations,
     ...('spies' in realm ? { spies: realm.spies } : {}),
-    civOf: async (game) => (await games.service.record(game))?.civ === true,
+    civOf,
   })
 
   // La Forge déclenche elle aussi la distribution après ses commandes et ses consultations.
@@ -326,6 +361,11 @@ export function createApi({
         if (now - lastJudged >= JUDGE_EVERY_MS) {
           lastJudged = now
           await games.service.checkVictories()
+        }
+        // Règles féodales : sécessions et événements aléatoires, pour chaque seigneur.
+        if (now - lastFeudal >= FEUDAL_EVERY_MS && 'feudalTick' in realm) {
+          lastFeudal = now
+          await feudalPulse()
         }
       },
     ),

@@ -37,6 +37,7 @@ import {
   FEAST_BONUS,
   FEAST_COST,
   FEAST_MS,
+  FEUDAL_DECISIONS,
   GOLD_EXCHANGE,
   GOLD_PER_TRAINING_MINUTE,
   INSTANT_PRICE_GROWTH,
@@ -47,6 +48,7 @@ import {
   MAX_BATCH,
   MAX_LEVEL,
   MOTTO_MAX,
+  ONCE_DECISIONS,
   PERJURY_SURCHARGE,
   REPORTS_KEPT,
   RESOURCES,
@@ -86,6 +88,53 @@ import {
   UNIT_ERA,
   WONDER_ERA,
 } from './civ'
+import {
+  ALMS_GOLD,
+  ALMS_PIETY,
+  BASE_PIETY,
+  CARD_CHANCE,
+  CARD_GAP_MS,
+  CARD_KINDS,
+  CARD_MS,
+  CARDS,
+  CASTLE_COST,
+  CASTLE_DEFENSE,
+  CASTLE_PRESTIGE,
+  type CardContext,
+  type CardEffect,
+  type CardKind,
+  CORONATION_BONUS,
+  CORONATION_COST,
+  CORONATION_PIETY,
+  CORONATION_PRESTIGE,
+  COUNCIL_LOYALTY,
+  COUNCIL_SEATS,
+  type CouncilEffects,
+  type CouncilSeat,
+  councilEffects,
+  DISMISS_PRESTIGE,
+  DUCAL_LEVY_PER_BOROUGH,
+  DUCAL_LEVY_PRESTIGE,
+  driftLoyalty,
+  type Governor,
+  type GovernorTrait,
+  governorFor,
+  LEDGER_KEPT,
+  type LedgerEntry,
+  type Modifier,
+  type PendingCard,
+  PILGRIMAGE_COST,
+  PILGRIMAGE_MALUS,
+  PILGRIMAGE_MS,
+  PILGRIMAGE_PIETY,
+  PILGRIMAGE_PRESTIGE,
+  PRESTIGE,
+  REBEL_LEVY,
+  REFORM_LOYALTY,
+  REFORM_PRESTIGE,
+  SECESSION_CHANCE,
+  SECESSION_LOYALTY,
+} from './feudal'
 import { effectsOf } from './lifestyle'
 import { LUXURY_BONUS, SPECIAL_TEXTS, type Special, specialOf, UNIT_SPECIALS } from './resources'
 import {
@@ -229,6 +278,22 @@ export interface VillageState {
   era?: number
   /** Savoir accumulé. */
   science?: number
+  /** Règles féodales (nouvelles parties) : prestige et piété du seigneur, et leur journal. */
+  prestige?: number
+  piety?: number
+  ledger?: LedgerEntry[]
+  /** Château bâti (baron), couronnement (roi), réforme impériale (empereur). */
+  castle?: true
+  crowned?: true
+  reformed?: true
+  /** Productions passagères : pèlerinage, quarantaine… */
+  modifiers?: Modifier[]
+  /** Conseil du royaume : le bourg du gouverneur qui tient chaque siège. */
+  council?: Partial<Record<CouncilSeat, string>>
+  /** Événement en attente d'une réponse, et instant et sorte du dernier tiré. */
+  card?: PendingCard
+  lastCardAt?: number
+  lastCardKind?: CardKind
 }
 
 /** Village secondaire, aux bâtiments de production plafonnés par ceux du village principal. */
@@ -244,6 +309,9 @@ export interface Colony {
   garrison?: Partial<Army>
   /** Bourg pris à un autre joueur : il ne compte pas dans le coût des colonies suivantes. */
   conquered?: true
+  /** Règles féodales : gouverneur du bourg, et sécession en cours (ses rebelles). */
+  governor?: Governor
+  revolt?: { at: number; rebels: Partial<Army> }
 }
 
 /** Expédition vers une case de la carte. */
@@ -415,6 +483,7 @@ export const initialState: VillageState = {
     wall: 0,
     harbor: 0,
     library: 0,
+    chapel: 0,
   },
   asOf: 0,
   transfers: {},
@@ -473,6 +542,48 @@ export type VillageEvent =
     }
   /** Le joueur rejoint la partie en cours : son village reçoit une case de la carte. */
   | { type: 'VillageJoined'; data: { home: Hex; at: number } }
+  // Règles féodales : prestige et piété, gouverneurs, conseil, sécessions et événements.
+  /** Prestige ou piété accordés ou dépensés par un autre module (guerres, revendications…). */
+  | {
+      type: 'StandingAdjusted'
+      data: { adjustmentId?: string; prestige: number; piety: number; reason: string; at: number }
+    }
+  /** Gouverneur renvoyé : un autre le remplace. */
+  | { type: 'GovernorDismissed'; data: { colonyId: string; governor: Governor; at: number } }
+  | {
+      type: 'CouncillorAppointed'
+      data: { seat: CouncilSeat; colonyId: string | null; at: number }
+    }
+  /** Un gouverneur déloyal fait sécession : le bourg se soulève. */
+  | {
+      type: 'BoroughRevolted'
+      data: { colonyId: string; rebels: Partial<Army>; at: number }
+    }
+  /** Bataille contre les rebelles d'un bourg ; victorieuse, un nouveau gouverneur y est nommé. */
+  | {
+      type: 'RevoltFought'
+      data: {
+        colonyId: string
+        units: Partial<Army>
+        victory: boolean
+        losses: Army
+        rebelLosses: Army
+        governor?: Governor
+        at: number
+      }
+    }
+  | { type: 'CardDrawn'; data: PendingCard }
+  | {
+      type: 'CardResolved'
+      data: {
+        cardId: string
+        kind: CardKind
+        choice: number
+        effect: CardEffect
+        colonyId?: string
+        at: number
+      }
+    }
   /** Merveille achevée. */
   | { type: 'WonderBuilt'; data: { cost: Partial<Stock>; at: number } }
   /** Relations du seigneur, tenues par la Diplomatie : commerce et parjure. */
@@ -485,6 +596,9 @@ export type VillageEvent =
         cost: Partial<Stock>
         gain: Partial<Stock>
         units: Partial<Army>
+        /** Règles féodales : prestige et piété gagnés (positifs) ou dépensés (négatifs). */
+        prestige?: number
+        piety?: number
         /** Grand festin : fin de la production majorée. */
         until?: number
         at: number
@@ -830,6 +944,27 @@ export type VillageCommand =
   | { type: 'TakeDecision'; decision: VillageDecision }
   /** Relations du seigneur, annoncées par la Diplomatie. */
   | { type: 'SetRelations'; trade: number; perjuredUntil: number | null }
+  /**
+   * Règles féodales : prestige ou piété accordés (positifs) ou dépensés (négatifs) par un autre
+   * module. strict : refusé si le seigneur n'en a pas assez.
+   */
+  | {
+      type: 'AdjustStanding'
+      adjustmentId?: string
+      prestige?: number
+      piety?: number
+      reason: string
+      strict?: boolean
+    }
+  | { type: 'DismissGovernor'; colonyId: string }
+  | { type: 'AppointCouncillor'; seat: CouncilSeat; colonyId: string | null }
+  | { type: 'QuellRevolt'; colonyId: string; units: Partial<Army> }
+  /** Battement féodal : sécessions, événements. rolls : tirages au sort, entre 0 et 1. */
+  | { type: 'FeudalTick'; rolls: number[]; cardId: string }
+  | { type: 'ResolveCard'; cardId: string; choice: number }
+  /** Paix imposée : le bourg passe au vainqueur (le vaincu le cède, le vainqueur le reçoit). */
+  | { type: 'CedeBorough'; site: string; to: string }
+  | { type: 'ReceiveBorough'; cessionId: string; site: string; name: string }
   /** Envoie des troupes renforcer la garnison d'un bourg du joueur. */
   | {
       type: 'SendGarrison'
@@ -939,6 +1074,9 @@ export type RaidCommand =
       units: Partial<Army>
       /** Mode de vie de l'attaquant : il peut majorer son attaque et son butin. */
       attackerLifestyle?: Lifestyle
+      /** Attaque et butin de l'attaquant, mode de vie et conseil compris (s'ils sont connus). */
+      attackerMight?: number
+      attackerLoot?: number
       /** Alliés défensifs du village attaqué : chacun majore sa défense. */
       allies?: number
       /** Bourg attaqué, par sa case ; absent pour le village principal. */
@@ -1014,6 +1152,8 @@ export type DomainError =
   | { code: 'HARBOR_REQUIRED'; unit: Unit; level: number }
   /** Un traité interdit d'attaquer ce seigneur. */
   | { code: 'TREATY' }
+  /** Règles féodales : prendre une ville demande une guerre déclarée. */
+  | { code: 'WAR_REQUIRED' }
   /** Règles Civ : réservé à une ère plus avancée, plafond de l'ère, aménagement inconnu… */
   | { code: 'ERA_REQUIRED'; era: number }
   | { code: 'ERA_CAP'; max: number }
@@ -1033,6 +1173,15 @@ export type DomainError =
   | { code: 'DECISION_LOCKED' }
   /** Décision déjà prise récemment : elle se reprend à readyAt. */
   | { code: 'DECISION_COOLDOWN'; readyAt: number }
+  /** Règles féodales. */
+  | { code: 'DECISION_DONE' }
+  | { code: 'NOT_ENOUGH_PRESTIGE'; missing: number }
+  | { code: 'NOT_ENOUGH_PIETY'; missing: number }
+  | { code: 'GOVERNOR_NOT_FOUND' }
+  | { code: 'IN_REVOLT' }
+  | { code: 'NO_REVOLT' }
+  | { code: 'CARD_NOT_FOUND' }
+  | { code: 'INVALID_CHOICE' }
 
 export type Decision = { ok: true; events: VillageEvent[] } | { ok: false; error: DomainError }
 
@@ -1064,7 +1213,9 @@ export function capitalProduction(state: VillageState): Stock {
   if (state.civ) {
     const rates = productionPerMinute({ ...state.levels, ...NO_IMPROVEMENT_LEVELS })
     for (const { output } of activeImprovements(state)) {
-      if (output.resource !== 'science') rates[output.resource] += output.amount
+      if (output.resource !== 'science' && output.resource !== 'piety') {
+        rates[output.resource] += output.amount
+      }
     }
     return rates
   }
@@ -1166,6 +1317,7 @@ export function scienceRate(state: VillageState): number {
   for (const { output } of activeImprovements(state)) {
     if (output.resource === 'science') rate += output.amount
   }
+  rate += SCHOLAR_SCIENCE * withTrait(state, 'scholar')
   return rate * traits(state).science
 }
 
@@ -1173,7 +1325,10 @@ export function scienceRate(state: VillageState): number {
 export function ratesOf(state: VillageState): Stock {
   const rates = baseRatesOf(state)
   const factor =
-    traits(state).production * (1 + TRADE_BONUS * (state.trade ?? 0)) * luxuryFactor(state)
+    traits(state).production *
+    (1 + TRADE_BONUS * (state.trade ?? 0)) *
+    luxuryFactor(state) *
+    feudalFactor(state)
   if (factor !== 1) for (const resource of RESOURCES) rates[resource] *= factor
   return rates
 }
@@ -1211,11 +1366,20 @@ export function accrue(state: VillageState, at: number): VillageState {
       ? Math.max(0, Math.min(at, feast.until) - Math.max(state.asOf, feast.from)) / 60_000
       : 0
     const stock = { ...state.stock }
+    const passing = modifierMinutes(state.modifiers, state.asOf, at)
     for (const resource of RESOURCES) {
-      stock[resource] += rates[resource] * (minutes + feasting * FEAST_BONUS)
+      stock[resource] += rates[resource] * (minutes + feasting * FEAST_BONUS + passing)
     }
     current = { ...state, stock, asOf: at }
-    if (state.civ) current.science = (state.science ?? 0) + scienceRate(state) * minutes
+    if (state.civ) {
+      current.science = (state.science ?? 0) + scienceRate(state) * minutes
+      current.piety = (state.piety ?? 0) + pietyRate(state) * minutes
+      const modifiers = state.modifiers?.filter((m) => m.until > at)
+      if (state.modifiers && modifiers?.length !== state.modifiers.length) {
+        if (modifiers && modifiers.length > 0) current.modifiers = modifiers
+        else delete current.modifiers
+      }
+    }
   }
   // Les lots dont l'entraînement est terminé rejoignent l'armée, comme la production
   // rejoint le stock : sans événement, au moment où l'état est calculé.
@@ -1255,6 +1419,14 @@ const withReport = (reports: RaidReport[], report: RaidReport) =>
 // ---------------------------------------------------------------------------
 
 export function evolve(state: VillageState, event: VillageEvent): VillageState {
+  if (!state.civ && event.type !== 'VillageFounded') return evolveCore(state, event)
+  const at = (event.data as { at?: number }).at ?? state.asOf
+  const settled = settleGovernors(state, at)
+  const next = settleGovernors(evolveCore(settled, event), at)
+  return next.civ ? withStanding(settled, next, event) : next
+}
+
+function evolveCore(state: VillageState, event: VillageEvent): VillageState {
   switch (event.type) {
     case 'VillageFounded':
       // La fondation repart de l'état initial, complété par le contenu de départ.
@@ -1642,13 +1814,163 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
     case 'DecisionTaken': {
       const current = accrue(state, event.data.at)
       const { decision, cost, gain, units, until, at } = event.data
-      return {
+      const taken: VillageState = {
         ...current,
         stock: addTo(addTo(current.stock, cost, -1), gain, 1),
         army: addUnits(current.army, units),
         decisions: { ...(current.decisions ?? {}), [decision]: at },
         ...(until ? { feast: { from: at, until } } : {}),
       }
+      switch (decision) {
+        case 'feast':
+          return shiftLoyalty(taken, FEAST_LOYALTY)
+        case 'tax':
+          return shiftLoyalty(taken, TAX_LOYALTY)
+        case 'pilgrimage':
+          return {
+            ...taken,
+            modifiers: [
+              ...(taken.modifiers ?? []),
+              {
+                factor: PILGRIMAGE_MALUS,
+                from: at,
+                until: at + PILGRIMAGE_MS,
+                label: 'Pèlerinage',
+              },
+            ],
+          }
+        case 'castle':
+          return {
+            ...taken,
+            castle: true,
+            levels: { ...taken.levels, wall: Math.min(MAX_LEVEL, taken.levels.wall + 1) },
+          }
+        case 'coronation':
+          return { ...taken, crowned: true }
+        case 'imperial_reform':
+          return { ...taken, reformed: true }
+        default:
+          return taken
+      }
+    }
+
+    case 'StandingAdjusted': {
+      const current = accrue(state, event.data.at)
+      const id = event.data.adjustmentId
+      return id ? { ...current, settled: { ...current.settled, [id]: true } } : current
+    }
+
+    case 'GovernorDismissed': {
+      const colony = state.colonies[event.data.colonyId]
+      if (!colony) return state
+      return {
+        ...state,
+        colonies: {
+          ...state.colonies,
+          [colony.colonyId]: { ...colony, governor: event.data.governor },
+        },
+      }
+    }
+
+    case 'CouncillorAppointed': {
+      const { seat, colonyId } = event.data
+      const council = Object.fromEntries(
+        Object.entries(state.council ?? {}).filter(([s, id]) => s !== seat && id !== colonyId),
+      ) as Partial<Record<CouncilSeat, string>>
+      if (colonyId) council[seat] = colonyId
+      const { council: _old, ...rest } = state
+      return Object.keys(council).length > 0 ? { ...rest, council } : rest
+    }
+
+    case 'BoroughRevolted': {
+      const current = accrue(state, event.data.at)
+      const colony = current.colonies[event.data.colonyId]
+      if (!colony) return current
+      const { governor: _gone, garrison: _turned, ...rest } = colony
+      return {
+        ...current,
+        colonies: {
+          ...current.colonies,
+          [colony.colonyId]: {
+            ...rest,
+            revolt: { at: event.data.at, rebels: positiveUnits(event.data.rebels) },
+          },
+        },
+      }
+    }
+
+    case 'RevoltFought': {
+      const current = accrue(state, event.data.at)
+      const colony = current.colonies[event.data.colonyId]
+      if (!colony?.revolt) return current
+      const { units, losses, rebelLosses, victory, governor } = event.data
+      const survivors = addUnits({ ...NO_ARMY, ...units } as Army, losses, -1)
+      const army = addUnits(current.army, units, -1)
+      if (!victory) {
+        const rebels = addUnits({ ...NO_ARMY, ...colony.revolt.rebels } as Army, rebelLosses, -1)
+        return {
+          ...current,
+          army: addUnits(army, survivors),
+          colonies: {
+            ...current.colonies,
+            [colony.colonyId]: {
+              ...colony,
+              revolt: { ...colony.revolt, rebels: positiveUnits(rebels) },
+            },
+          },
+        }
+      }
+      const { revolt: _quelled, ...rest } = colony
+      return {
+        ...current,
+        army,
+        colonies: {
+          ...current.colonies,
+          [colony.colonyId]: {
+            ...rest,
+            garrison: positiveUnits(survivors),
+            ...(governor ? { governor } : {}),
+          },
+        },
+      }
+    }
+
+    case 'CardDrawn':
+      return {
+        ...state,
+        card: event.data,
+        lastCardAt: event.data.at,
+        lastCardKind: event.data.kind,
+      }
+
+    case 'CardResolved': {
+      const current = accrue(state, event.data.at)
+      const { effect, colonyId, at } = event.data
+      const { card: _done, ...rest } = current
+      const stock = addTo(current.stock, effect.stock ?? {}, 1)
+      for (const resource of RESOURCES) stock[resource] = Math.max(0, stock[resource])
+      let next: VillageState = {
+        ...rest,
+        stock,
+        army: addUnits(current.army, effect.units ?? {}),
+        ...(effect.science ? { science: (current.science ?? 0) + effect.science } : {}),
+        ...(effect.modifier
+          ? {
+              modifiers: [
+                ...(current.modifiers ?? []),
+                {
+                  factor: effect.modifier.factor,
+                  from: at,
+                  until: at + effect.modifier.hours * 3_600_000,
+                  label: effect.modifier.label,
+                },
+              ],
+            }
+          : {}),
+      }
+      next = shiftLoyalty(next, effect.loyalty ?? 0)
+      if (colonyId) next = shiftLoyalty(next, effect.governorLoyalty ?? 0, colonyId)
+      return next
     }
 
     case 'VillageJoined': {
@@ -1909,7 +2231,293 @@ function wonderCost(state: VillageState): Partial<Stock> {
 }
 
 /** Effets du mode de vie du village. */
-export const traits = (state: Pick<VillageState, 'lifestyle'>) => effectsOf(state.lifestyle)
+export function traits(state: Pick<VillageState, 'lifestyle'> & Partial<VillageState>) {
+  const base = effectsOf(state.lifestyle)
+  if (!state.civ || !state.council || !state.colonies) return base
+  const council = councilEffects(councilMembers(state as VillageState))
+  return {
+    ...base,
+    attack: base.attack * council.attack,
+    production: base.production * council.production,
+    loot: base.loot * council.loot,
+    science: base.science * council.science,
+    seesArmies: base.seesArmies || council.seesArmies,
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Règles féodales : prestige, piété, gouverneurs, conseil, événements
+// ---------------------------------------------------------------------------
+
+/** Savoir d'un gouverneur érudit, et piété d'un gouverneur pieux, par minute. */
+const SCHOLAR_SCIENCE = 0.5
+const PIOUS_PIETY = 0.05
+/** Chaque bourg en sécession réduit la production de cette part. */
+const REVOLT_MALUS = 0.1
+/** Chaque gouverneur avide majore l'impôt de cette part. */
+const GREEDY_TAX = 0.2
+/** Bon soldat : défense du bourg ; bâtisseur : remise sur son rempart. */
+const SOLDIER_DEFENSE = 1.25
+const BUILDER_DISCOUNT = 0.8
+/** Festin, impôt : loyauté gagnée ou perdue par chaque gouverneur. */
+const FEAST_LOYALTY = 8
+const TAX_LOYALTY = -6
+
+/** Bourgs gouvernés, hors sécession. */
+const governed = (state: VillageState) =>
+  Object.values(state.colonies).filter((c) => c.borough && c.governor && !c.revolt)
+
+/** Nombre de gouverneurs (hors sécession) qui ont ce trait. */
+const withTrait = (state: VillageState, trait: GovernorTrait) =>
+  state.civ ? governed(state).filter((c) => c.governor?.traits.includes(trait)).length : 0
+
+/** Traits des titulaires du conseil, par siège. */
+function councilMembers(state: VillageState) {
+  const members: Partial<Record<CouncilSeat, readonly GovernorTrait[]>> = {}
+  for (const seat of COUNCIL_SEATS) {
+    const id = state.council?.[seat]
+    const colony = id ? state.colonies[id] : undefined
+    if (colony?.governor && colony.borough && !colony.revolt) {
+      members[seat] = colony.governor.traits
+    }
+  }
+  return members
+}
+
+/** Effets du conseil du royaume. */
+export const councilOf = (state: VillageState): CouncilEffects =>
+  councilEffects(state.civ ? councilMembers(state) : {})
+
+/** Siège du conseil que tient le gouverneur d'un bourg. */
+const seatOf = (state: VillageState, colonyId: string) =>
+  COUNCIL_SEATS.find((seat) => state.council?.[seat] === colonyId) ?? null
+
+/** Majoration féodale de la production : couronnement, bourgs en sécession. */
+function feudalFactor(state: VillageState) {
+  if (!state.civ) return 1
+  const revolts = Object.values(state.colonies).filter((c) => c.revolt).length
+  return (state.crowned ? CORONATION_BONUS : 1) * Math.max(0, 1 - REVOLT_MALUS * revolts)
+}
+
+/** Minutes de production gagnées (ou perdues) par les productions passagères. */
+function modifierMinutes(modifiers: Modifier[] | undefined, from: number, to: number) {
+  let minutes = 0
+  for (const m of modifiers ?? []) {
+    const overlap = Math.max(0, Math.min(to, m.until) - Math.max(from, m.from)) / 60_000
+    minutes += overlap * (m.factor - 1)
+  }
+  return minutes
+}
+
+/** Piété produite par minute : la capitale, les chapelles, et les gouverneurs pieux. */
+export function pietyRate(state: VillageState): number {
+  if (!state.civ) return 0
+  let rate = BASE_PIETY + PIOUS_PIETY * withTrait(state, 'pious')
+  for (const { output } of activeImprovements(state)) {
+    if (output.resource === 'piety') rate += output.amount
+  }
+  return rate
+}
+
+/** Équilibre vers lequel tend la loyauté du gouverneur d'un bourg. */
+export function loyaltyTarget(state: VillageState, colony: Colony, at: number): number {
+  const governor = colony.governor
+  if (!governor) return 50
+  let target = 50 + (governor.mood ?? 0)
+  if (governor.traits.includes('loyal')) target += 20
+  if (governor.traits.includes('greedy')) target -= 15
+  if (governor.traits.includes('ambitious')) target -= 10
+  if (governor.traits.includes('pious') && (state.piety ?? 0) >= 200) target += 5
+  target += Math.max(-20, Math.min(20, (state.prestige ?? 0) / 50))
+  if (seatOf(state, colony.colonyId)) target += COUNCIL_LOYALTY
+  if (state.reformed) target += REFORM_LOYALTY
+  if (state.perjuredUntil && at < state.perjuredUntil) target -= 20
+  return Math.max(0, Math.min(100, Math.round(target)))
+}
+
+/** Loyauté du gouverneur d'un bourg à l'instant at. */
+export function loyaltyOf(state: VillageState, colony: Colony, at: number): number {
+  const governor = colony.governor
+  if (!governor) return 0
+  return driftLoyalty(governor.loyalty, loyaltyTarget(state, colony, governor.at), governor.at, at)
+}
+
+/**
+ * Porte la loyauté de chaque gouverneur à l'instant at, nomme un gouverneur dans chaque bourg
+ * qui n'en a pas, et libère les sièges du conseil des bourgs perdus ou soulevés.
+ */
+function settleGovernors(state: VillageState, at: number): VillageState {
+  if (!state.civ) return state
+  let changed = false
+  const colonies = { ...state.colonies }
+  for (const colony of Object.values(state.colonies)) {
+    if (!colony.borough || colony.revolt) continue
+    if (!colony.governor) {
+      colonies[colony.colonyId] = { ...colony, governor: governorFor(colony.colonyId, at) }
+      changed = true
+    } else if (colony.governor.at < at) {
+      const loyalty = loyaltyOf(state, colony, at)
+      colonies[colony.colonyId] = { ...colony, governor: { ...colony.governor, loyalty, at } }
+      changed = true
+    }
+  }
+  let council = state.council
+  if (council) {
+    const kept = Object.fromEntries(
+      Object.entries(council).filter(([, id]) => {
+        const colony = id ? colonies[id] : undefined
+        return colony?.borough && colony.governor && !colony.revolt
+      }),
+    )
+    if (Object.keys(kept).length !== Object.keys(council).length) {
+      council = kept
+      changed = true
+    }
+  }
+  if (!changed) return state
+  const result = { ...state, colonies }
+  if (council && Object.keys(council).length > 0) result.council = council
+  else delete result.council
+  return result
+}
+
+/** Loyauté ajoutée (ou retirée) aux gouverneurs, ou au seul gouverneur d'un bourg. */
+function shiftLoyalty(state: VillageState, delta: number, colonyId?: string): VillageState {
+  if (!state.civ || delta === 0) return state
+  const colonies = { ...state.colonies }
+  for (const colony of Object.values(state.colonies)) {
+    if (!colony.governor || (colonyId && colony.colonyId !== colonyId)) continue
+    const governor = colony.governor
+    colonies[colony.colonyId] = {
+      ...colony,
+      governor: {
+        ...governor,
+        loyalty: Math.max(0, Math.min(100, governor.loyalty + delta)),
+        mood: Math.round((governor.mood ?? 0) + delta / 2),
+      },
+    }
+  }
+  return { ...state, colonies }
+}
+
+/** Prestige et piété qu'un événement rapporte ou coûte ; earned : majoré par le chancelier. */
+function standingOf(
+  previous: VillageState,
+  event: VillageEvent,
+): { prestige: number; piety: number; reason: string; earned?: true } | null {
+  switch (event.type) {
+    case 'SiteUnified':
+      return { prestige: PRESTIGE.unified, piety: 0, reason: 'Unification', earned: true }
+    case 'RaidReturned':
+      return event.data.outcome === 'victory'
+        ? { prestige: PRESTIGE.raidWon, piety: 0, reason: 'Raid victorieux', earned: true }
+        : { prestige: PRESTIGE.raidLost, piety: 0, reason: 'Raid repoussé' }
+    case 'RaidDefended':
+      return event.data.victory
+        ? { prestige: PRESTIGE.defenseLost, piety: 0, reason: 'Défaite en défense' }
+        : { prestige: PRESTIGE.defended, piety: 0, reason: 'Attaque repoussée', earned: true }
+    case 'TerritoryReported':
+      return event.data.role === 'attack' &&
+        event.data.outcome === 'victory' &&
+        event.data.opponentId
+        ? { prestige: PRESTIGE.tileWon, piety: 0, reason: 'Case conquise', earned: true }
+        : null
+    case 'ColonyConquered':
+      return { prestige: PRESTIGE.boroughTaken, piety: 0, reason: 'Bourg pris', earned: true }
+    case 'ColonyLost':
+      return { prestige: PRESTIGE.boroughLost, piety: 0, reason: 'Bourg perdu' }
+    case 'VillageConquered':
+      return { prestige: PRESTIGE.capitalLost, piety: 0, reason: 'Capitale perdue' }
+    case 'DecisionTaken': {
+      const { decision, prestige = 0, piety = 0 } = event.data
+      const feast = decision === 'feast' ? PRESTIGE.feast : 0
+      if (prestige === 0 && piety === 0 && feast === 0) return null
+      return { prestige: prestige + feast, piety, reason: DECISION_NAMES[decision] }
+    }
+    case 'RelationsChanged': {
+      const until = event.data.perjuredUntil ?? 0
+      return until > (previous.perjuredUntil ?? 0)
+        ? { prestige: PRESTIGE.perjury, piety: 0, reason: 'Parjure' }
+        : null
+    }
+    case 'StandingAdjusted':
+      return { prestige: event.data.prestige, piety: event.data.piety, reason: event.data.reason }
+    case 'GovernorDismissed':
+      return { prestige: -DISMISS_PRESTIGE, piety: 0, reason: 'Gouverneur renvoyé' }
+    case 'BoroughRevolted':
+      return { prestige: PRESTIGE.secession, piety: 0, reason: 'Sécession d’un bourg' }
+    case 'RevoltFought':
+      return event.data.victory
+        ? { prestige: PRESTIGE.revoltQuelled, piety: 0, reason: 'Révolte matée', earned: true }
+        : null
+    case 'CardResolved': {
+      const { prestige = 0, piety = 0 } = event.data.effect
+      if (prestige === 0 && piety === 0) return null
+      return { prestige, piety, reason: CARDS[event.data.kind].title }
+    }
+    default:
+      return null
+  }
+}
+
+/** Nom de chaque décision, au journal du prestige. */
+const DECISION_NAMES: Record<VillageDecision, string> = {
+  tax: 'Impôt',
+  levy: 'Levée du ban',
+  feast: 'Grand festin',
+  alms: 'Aumône',
+  pilgrimage: 'Pèlerinage',
+  castle: 'Château',
+  ducal_levy: 'Ban ducal',
+  coronation: 'Couronnement',
+  imperial_reform: 'Réforme impériale',
+}
+
+/** Applique au nouvel état le prestige et la piété qu'un événement rapporte. */
+function withStanding(previous: VillageState, next: VillageState, event: VillageEvent) {
+  const change = standingOf(previous, event)
+  if (!change) return next
+  const factor = change.earned && change.prestige > 0 ? councilOf(previous).prestige : 1
+  const prestige = Math.round(change.prestige * factor)
+  const entry: LedgerEntry = {
+    at: (event.data as { at: number }).at,
+    prestige,
+    piety: change.piety,
+    reason: change.reason,
+  }
+  return {
+    ...next,
+    prestige: (next.prestige ?? 0) + prestige,
+    piety: Math.max(0, (next.piety ?? 0) + change.piety),
+    ledger: [entry, ...(next.ledger ?? [])].slice(0, LEDGER_KEPT),
+  }
+}
+
+/** Le prestige ou la piété manquent pour payer ce coût (négatif) : l'erreur, ou null. */
+function standingError(state: VillageState, prestige = 0, piety = 0): DomainError | null {
+  if (prestige < 0 && (state.prestige ?? 0) < -prestige) {
+    return { code: 'NOT_ENOUGH_PRESTIGE', missing: Math.ceil(-prestige - (state.prestige ?? 0)) }
+  }
+  if (piety < 0 && (state.piety ?? 0) < -piety) {
+    return { code: 'NOT_ENOUGH_PIETY', missing: Math.ceil(-piety - (state.piety ?? 0)) }
+  }
+  return null
+}
+
+/** Ce qu'un événement sait du village : sa production d'une heure, son gouverneur. */
+function cardContext(state: VillageState, colonyId?: string): CardContext {
+  const rates = ratesOf(state)
+  const hourly = { ...rates }
+  for (const resource of RESOURCES) hourly[resource] = rates[resource] * 60
+  return { hourly, governor: colonyId ? (state.colonies[colonyId]?.governor?.name ?? null) : null }
+}
+
+/** Le stock couvre-t-il les ressources qu'un choix retire ? */
+function cardAffordable(stock: Stock, effect: CardEffect) {
+  return Object.entries(effect.stock ?? {}).every(
+    ([resource, amount]) => (amount ?? 0) >= 0 || stock[resource as Resource] >= -(amount ?? 0),
+  )
+}
 
 /** Reconstruit l'état d'un village à partir de la suite de ses événements. */
 export function replay(events: VillageEvent[]): VillageState {
@@ -2101,9 +2709,12 @@ function readyAtFor(state: VillageState, unit: Unit, count: number, now: number)
 /** Production par minute à l'instant donné, majorée pendant un grand festin. */
 function feastRates(state: VillageState, at: number): Stock {
   const rates = ratesOf(state)
-  if (!state.feast || at < state.feast.from || at >= state.feast.until) return rates
+  let factor = 1
+  if (state.feast && at >= state.feast.from && at < state.feast.until) factor += FEAST_BONUS
+  for (const m of state.modifiers ?? []) if (at >= m.from && at < m.until) factor += m.factor - 1
+  if (factor === 1) return rates
   const result = { ...rates }
-  for (const resource of RESOURCES) result[resource] = rates[resource] * (1 + FEAST_BONUS)
+  for (const resource of RESOURCES) result[resource] = rates[resource] * factor
   return result
 }
 
@@ -2114,17 +2725,23 @@ const unifiedLands = (state: VillageState) =>
 /** Instant à partir duquel une décision peut être reprise. */
 const decisionReadyAt = (state: VillageState, decision: VillageDecision) => {
   const last = state.decisions?.[decision]
+  if (ONCE_DECISIONS.includes(decision)) return 0
   return last === undefined
     ? 0
     : last + Math.round(DECISION_COOLDOWN_MS[decision] * traits(state).cooldown)
 }
 
 /** Coût et gain d'une décision, selon l'état présent du village. */
-function decisionOffer(
-  state: VillageState,
-  decision: VillageDecision,
-  now: number,
-): { cost: Partial<Stock>; gain: Partial<Stock>; units: Partial<Army> } {
+/** Coût et gain d'une décision, prestige et piété compris (négatifs : dépensés). */
+interface Offer {
+  cost: Partial<Stock>
+  gain: Partial<Stock>
+  units: Partial<Army>
+  prestige?: number
+  piety?: number
+}
+
+function decisionOffer(state: VillageState, decision: VillageDecision, now: number): Offer {
   const offer = baseOffer(state, decision)
   // Le parjure renchérit les décisions et réduit l'impôt.
   if (!state.perjuredUntil || now >= state.perjuredUntil) return offer
@@ -2139,18 +2756,17 @@ function decisionOffer(
   }
 }
 
-function baseOffer(
-  state: VillageState,
-  decision: VillageDecision,
-): { cost: Partial<Stock>; gain: Partial<Stock>; units: Partial<Army> } {
+function baseOffer(state: VillageState, decision: VillageDecision): Offer {
   const lands = Math.max(1, unifiedLands(state))
   switch (decision) {
-    case 'tax':
+    case 'tax': {
+      const greedy = 1 + GREEDY_TAX * withTrait(state, 'greedy')
       return {
         cost: {},
-        gain: { gold: Math.round(lands * TAX_GOLD_PER_LAND * traits(state).tax) },
+        gain: { gold: Math.round(lands * TAX_GOLD_PER_LAND * traits(state).tax * greedy) },
         units: {},
       }
+    }
     case 'levy': {
       const soldiers = lands * LEVY_SOLDIERS_PER_LAND
       return {
@@ -2161,6 +2777,37 @@ function baseOffer(
     }
     case 'feast':
       return { cost: FEAST_COST, gain: {}, units: {} }
+    case 'alms':
+      return { cost: { gold: ALMS_GOLD }, gain: {}, units: {}, piety: ALMS_PIETY }
+    case 'pilgrimage':
+      return {
+        cost: PILGRIMAGE_COST,
+        gain: {},
+        units: {},
+        piety: PILGRIMAGE_PIETY,
+        prestige: PILGRIMAGE_PRESTIGE,
+      }
+    case 'castle':
+      return { cost: CASTLE_COST, gain: {}, units: {}, prestige: -CASTLE_PRESTIGE }
+    case 'ducal_levy': {
+      const boroughs = Math.max(1, governed(state).length)
+      return {
+        cost: {},
+        gain: {},
+        units: { soldier: boroughs * DUCAL_LEVY_PER_BOROUGH },
+        prestige: -DUCAL_LEVY_PRESTIGE,
+      }
+    }
+    case 'coronation':
+      return {
+        cost: CORONATION_COST,
+        gain: {},
+        units: {},
+        piety: -CORONATION_PIETY,
+        prestige: CORONATION_PRESTIGE,
+      }
+    case 'imperial_reform':
+      return { cost: {}, gain: {}, units: {}, prestige: -REFORM_PRESTIGE }
   }
 }
 
@@ -2175,6 +2822,11 @@ export interface VillageDecisionView {
   cost: Partial<Stock>
   gain: Partial<Stock>
   units: Partial<Army>
+  /** Règles féodales : prestige et piété gagnés (positifs) ou dépensés (négatifs). */
+  prestige?: number
+  piety?: number
+  /** Décision unique déjà prise. */
+  done?: boolean
   /** Grand festin en cours : sa fin. */
   activeUntil?: number
 }
@@ -2235,6 +2887,9 @@ export function decide(state: VillageState, command: VillageCommand, now: number
 
     case 'UpgradeBuilding': {
       if (!state.founded) return { ok: false, error: { code: 'NOT_FOUNDED' } }
+      if (command.building === 'chapel' && !state.civ) {
+        return { ok: false, error: { code: 'CIV_ONLY' } }
+      }
       const level = state.levels[command.building]
       if (level >= MAX_LEVEL) {
         return { ok: false, error: { code: 'MAX_LEVEL_REACHED', building: command.building } }
@@ -2488,13 +3143,14 @@ export function decide(state: VillageState, command: VillageCommand, now: number
       if (state.civ && command.building !== 'wall') {
         return { ok: false, error: { code: 'USE_IMPROVEMENTS' } }
       }
+      if (colony.revolt) return { ok: false, error: { code: 'IN_REVOLT' } }
       const { building } = command
       const level = colony.levels[building]
       // Toute proportion gardée : le bâtiment ne dépasse pas la moitié de son modèle principal.
       const max = colonyCap(state.levels[building])
       if (level >= max) return { ok: false, error: { code: 'COLONY_LEVEL_CAP', building, max } }
       const current = accrue(state, now)
-      const cost = upgradeCost(building, level, traits(state).buildCost)
+      const cost = upgradeCost(building, level, colonyDiscount(state, colony))
       const missing = missingFor(current.stock, cost)
       if (Object.keys(missing).length > 0) {
         return { ok: false, error: { code: 'INSUFFICIENT_RESOURCES', missing } }
@@ -2854,6 +3510,12 @@ export function decide(state: VillageState, command: VillageCommand, now: number
       if (!state.founded) return { ok: false, error: { code: 'NOT_FOUNDED' } }
       if (!state.villageUnified) return { ok: false, error: { code: 'DECISION_LOCKED' } }
       const { decision } = command
+      if (FEUDAL_DECISIONS.includes(decision) && !state.civ) {
+        return { ok: false, error: { code: 'CIV_ONLY' } }
+      }
+      if (ONCE_DECISIONS.includes(decision) && state.decisions?.[decision] !== undefined) {
+        return { ok: false, error: { code: 'DECISION_DONE' } }
+      }
       const needed = DECISION_RANKS[decision] ?? 0
       if ((state.rank ?? 0) < needed) {
         return { ok: false, error: { code: 'TITLE_REQUIRED', rank: needed } }
@@ -2866,6 +3528,8 @@ export function decide(state: VillageState, command: VillageCommand, now: number
       if (Object.keys(missing).length > 0) {
         return { ok: false, error: { code: 'INSUFFICIENT_RESOURCES', missing } }
       }
+      const lacking = standingError(current, offer.prestige, offer.piety)
+      if (lacking) return { ok: false, error: lacking }
       return {
         ok: true,
         events: [
@@ -2875,6 +3539,259 @@ export function decide(state: VillageState, command: VillageCommand, now: number
               decision,
               ...offer,
               ...(decision === 'feast' ? { until: now + FEAST_MS } : {}),
+              at: now,
+            },
+          },
+        ],
+      }
+    }
+
+    case 'AdjustStanding': {
+      if (!state.founded) return { ok: false, error: { code: 'NOT_FOUNDED' } }
+      if (command.adjustmentId && command.adjustmentId in state.settled) {
+        return { ok: true, events: [] }
+      }
+      if (!state.civ) return { ok: true, events: [] }
+      const current = accrue(state, now)
+      const prestige = Math.round(command.prestige ?? 0)
+      const piety = Math.round(command.piety ?? 0)
+      if (command.strict) {
+        const lacking = standingError(current, prestige, piety)
+        if (lacking) return { ok: false, error: lacking }
+      }
+      if (prestige === 0 && piety === 0) return { ok: true, events: [] }
+      return {
+        ok: true,
+        events: [
+          {
+            type: 'StandingAdjusted',
+            data: {
+              ...(command.adjustmentId ? { adjustmentId: command.adjustmentId } : {}),
+              prestige,
+              piety,
+              reason: command.reason,
+              at: now,
+            },
+          },
+        ],
+      }
+    }
+
+    case 'DismissGovernor': {
+      if (!state.civ) return { ok: false, error: { code: 'CIV_ONLY' } }
+      const colony = state.colonies[command.colonyId]
+      if (!colony?.borough || !colony.governor) {
+        return { ok: false, error: { code: 'GOVERNOR_NOT_FOUND' } }
+      }
+      if (colony.revolt) return { ok: false, error: { code: 'IN_REVOLT' } }
+      const lacking = standingError(state, -DISMISS_PRESTIGE)
+      if (lacking) return { ok: false, error: lacking }
+      return {
+        ok: true,
+        events: [
+          {
+            type: 'GovernorDismissed',
+            data: {
+              colonyId: colony.colonyId,
+              governor: governorFor(`${colony.colonyId}:${now}`, now),
+              at: now,
+            },
+          },
+        ],
+      }
+    }
+
+    case 'AppointCouncillor': {
+      if (!state.civ) return { ok: false, error: { code: 'CIV_ONLY' } }
+      if (!COUNCIL_SEATS.includes(command.seat))
+        return { ok: false, error: { code: 'INVALID_CHOICE' } }
+      if (command.colonyId) {
+        const colony = state.colonies[command.colonyId]
+        if (!colony?.borough || !colony.governor) {
+          return { ok: false, error: { code: 'GOVERNOR_NOT_FOUND' } }
+        }
+        if (colony.revolt) return { ok: false, error: { code: 'IN_REVOLT' } }
+      }
+      return {
+        ok: true,
+        events: [
+          {
+            type: 'CouncillorAppointed',
+            data: { seat: command.seat, colonyId: command.colonyId, at: now },
+          },
+        ],
+      }
+    }
+
+    case 'QuellRevolt': {
+      const colony = state.colonies[command.colonyId]
+      if (!colony) return { ok: false, error: { code: 'COLONY_NOT_FOUND' } }
+      if (!colony.revolt) return { ok: false, error: { code: 'NO_REVOLT' } }
+      const units = positiveUnits(command.units)
+      if (headcount(units) === 0) return { ok: false, error: { code: 'EMPTY_ARMY' } }
+      if ((units.settler ?? 0) > 0) return { ok: false, error: { code: 'SETTLER_RESERVED' } }
+      const current = accrue(state, now)
+      const missing = missingUnits(current.army, units)
+      if (Object.keys(missing).length > 0) {
+        return { ok: false, error: { code: 'NOT_ENOUGH_UNITS', missing } }
+      }
+      const rebels = { ...NO_ARMY, ...colony.revolt.rebels } as Army
+      const outcome = fight(units, rebels, colony.levels.wall, current.stock, {
+        plunder: false,
+        attackFactor: traits(current).attack,
+      })
+      return {
+        ok: true,
+        events: [
+          {
+            type: 'RevoltFought',
+            data: {
+              colonyId: colony.colonyId,
+              units,
+              victory: outcome.victory,
+              losses: outcome.attackerLosses,
+              rebelLosses: outcome.defenderLosses,
+              ...(outcome.victory
+                ? { governor: { ...governorFor(`${colony.colonyId}:${now}`, now), loyalty: 50 } }
+                : {}),
+              at: now,
+            },
+          },
+        ],
+      }
+    }
+
+    case 'FeudalTick': {
+      if (!state.founded || !state.civ || state.unplaced) return { ok: true, events: [] }
+      const current = settleGovernors(accrue(state, now), now)
+      const rolls = [...command.rolls]
+      const roll = () => rolls.shift() ?? 1
+      const events: VillageEvent[] = []
+      // Les gouverneurs déloyaux peuvent faire sécession.
+      for (const colony of governed(current)) {
+        if ((colony.governor?.loyalty ?? 100) >= SECESSION_LOYALTY) continue
+        if (roll() >= SECESSION_CHANCE) continue
+        events.push({
+          type: 'BoroughRevolted',
+          data: {
+            colonyId: colony.colonyId,
+            rebels: addUnits({ ...NO_ARMY, ...(colony.garrison ?? {}) } as Army, REBEL_LEVY),
+            at: now,
+          },
+        })
+      }
+      // Événement sans réponse : son choix par défaut s'applique.
+      const card = current.card
+      if (card && card.expiresAt <= now) {
+        const definition = CARDS[card.kind]
+        const choice = definition.fallback
+        events.push({
+          type: 'CardResolved',
+          data: {
+            cardId: card.cardId,
+            kind: card.kind,
+            choice,
+            effect: definition.choices[choice]?.effect(cardContext(current, card.colonyId)) ?? {},
+            ...(card.colonyId ? { colonyId: card.colonyId } : {}),
+            at: now,
+          },
+        })
+      } else if (!card && now - (current.lastCardAt ?? 0) >= CARD_GAP_MS && roll() < CARD_CHANCE) {
+        const boroughs = governed(current)
+        const kinds = CARD_KINDS.filter(
+          (kind) =>
+            kind !== current.lastCardKind && (!('governor' in CARDS[kind]) || boroughs.length > 0),
+        )
+        const kind = kinds[Math.floor(roll() * kinds.length)]
+        if (kind) {
+          const colony =
+            'governor' in CARDS[kind] ? boroughs[Math.floor(roll() * boroughs.length)] : undefined
+          events.push({
+            type: 'CardDrawn',
+            data: {
+              cardId: command.cardId,
+              kind,
+              at: now,
+              expiresAt: now + CARD_MS,
+              ...(colony ? { colonyId: colony.colonyId } : {}),
+            },
+          })
+        }
+      }
+      return { ok: true, events }
+    }
+
+    case 'ResolveCard': {
+      const card = state.card
+      if (!card || card.cardId !== command.cardId) {
+        return { ok: false, error: { code: 'CARD_NOT_FOUND' } }
+      }
+      const definition: { choices: { effect: (c: CardContext) => CardEffect }[] } = CARDS[card.kind]
+      const option = definition.choices[command.choice]
+      if (!option) return { ok: false, error: { code: 'INVALID_CHOICE' } }
+      const current = settleGovernors(accrue(state, now), now)
+      const effect = option.effect(cardContext(current, card.colonyId))
+      if (!cardAffordable(current.stock, effect)) {
+        const missing = missingFor(
+          current.stock,
+          Object.fromEntries(
+            Object.entries(effect.stock ?? {}).map(([r, n]) => [r, Math.max(0, -(n ?? 0))]),
+          ),
+        )
+        return { ok: false, error: { code: 'INSUFFICIENT_RESOURCES', missing } }
+      }
+      return {
+        ok: true,
+        events: [
+          {
+            type: 'CardResolved',
+            data: {
+              cardId: card.cardId,
+              kind: card.kind,
+              choice: command.choice,
+              effect,
+              ...(card.colonyId ? { colonyId: card.colonyId } : {}),
+              at: now,
+            },
+          },
+        ],
+      }
+    }
+
+    case 'CedeBorough': {
+      const borough = Object.values(state.colonies).find(
+        (c) => c.tileId === command.site && c.borough,
+      )
+      if (!borough) return { ok: false, error: { code: 'COLONY_NOT_FOUND' } }
+      return {
+        ok: true,
+        events: [
+          {
+            type: 'ColonyLost',
+            data: {
+              colonyId: borough.colonyId,
+              site: command.site,
+              to: command.to,
+              ...(state.civ ? { rank: rankAfterLoss(state, borough.colonyId, false) } : {}),
+              at: now,
+            },
+          },
+        ],
+      }
+    }
+
+    case 'ReceiveBorough': {
+      if (command.cessionId in state.colonies) return { ok: true, events: [] }
+      return {
+        ok: true,
+        events: [
+          {
+            type: 'ColonyConquered',
+            data: {
+              colonyId: command.cessionId,
+              name: command.name,
+              tileId: command.site,
+              garrison: {},
               at: now,
             },
           },
@@ -3136,8 +4053,13 @@ export function decide(state: VillageState, command: VillageCommand, now: number
       // et un village n'est jamais supprimé : une cible inconnue révèle donc une anomalie.
       if (command.raidId in state.raids) return { ok: true, events: [] }
       if (!state.founded) return { ok: false, error: { code: 'NOT_FOUNDED' } }
-      const assailant = effectsOf(command.attackerLifestyle)
-      const guard = 1 + ALLY_DEFENSE_BONUS * (command.allies ?? 0)
+      const lifestyle = effectsOf(command.attackerLifestyle)
+      const assailant = {
+        attack: command.attackerMight ?? lifestyle.attack,
+        loot: command.attackerLoot ?? lifestyle.loot,
+      }
+      const guard =
+        (1 + ALLY_DEFENSE_BONUS * (command.allies ?? 0)) * (state.castle ? CASTLE_DEFENSE : 1)
       const current = accrue(state, now)
       const battle0 = {
         raidId: command.raidId,
@@ -3201,7 +4123,10 @@ export function decide(state: VillageState, command: VillageCommand, now: number
         const outcome = borough
           ? fight(command.units, defenders, borough.levels.wall * 2, current.stock, {
               attackFactor: assailant.attack,
-              defenseFactor: CONQUEST_DEFENSE_FACTOR * guard,
+              defenseFactor:
+                CONQUEST_DEFENSE_FACTOR *
+                guard *
+                (borough.governor?.traits.includes('soldier') ? SOLDIER_DEFENSE : 1),
               plunder: false,
             })
           : { victory: true, attackerLosses: NO_ARMY, defenderLosses: NO_ARMY, loot: {} }
@@ -3355,6 +4280,8 @@ export interface VillageView {
   wonder: { cost: Partial<Stock>; level: number; builtAt: number | null }
   /** Décisions du village : lever l'impôt, lever le ban, grand festin. */
   decisions: VillageDecisionView[]
+  /** Règles féodales : prestige, piété, gouverneurs, conseil, événement ; null sinon. */
+  feudal: FeudalView | null
   /** Instant auquel la vue a été calculée. */
   asOf: number
 }
@@ -3377,6 +4304,12 @@ export interface ColonyView {
   wall: { level: number; cap: number; nextCost: Partial<Stock> | null } | null
   /** Garnison du bourg : seule à le défendre contre une conquête. */
   garrison: Partial<Army>
+}
+
+/** Remise sur les bâtiments d'un bourg : mode de vie, et gouverneur bâtisseur. */
+function colonyDiscount(state: VillageState, colony: Colony) {
+  const builder = colony.governor?.traits.includes('builder') && !colony.revolt
+  return traits(state).buildCost * (builder ? BUILDER_DISCOUNT : 1)
 }
 
 function colonyView(colony: Colony, mainLevels: Levels, discount = 1): ColonyView {
@@ -3410,6 +4343,112 @@ function colonyView(colony: Colony, mainLevels: Levels, discount = 1): ColonyVie
         }
       : null,
   }
+}
+
+/** Gouverneur d'un bourg, tel que l'interface le présente. */
+export interface GovernorView {
+  colonyId: string
+  colonyName: string
+  tileId: string
+  /** Absent : bourg en sécession. */
+  governor: { name: string; traits: GovernorTrait[]; loyalty: number; target: number } | null
+  /** Sécession en cours : les rebelles qui tiennent le bourg. */
+  rebels: Partial<Army> | null
+  seat: CouncilSeat | null
+}
+
+/** Règles féodales, telles que l'interface les présente. */
+export interface FeudalView {
+  prestige: number
+  piety: number
+  pietyPerHour: number
+  ledger: LedgerEntry[]
+  castle: boolean
+  crowned: boolean
+  reformed: boolean
+  modifiers: Modifier[]
+  governors: GovernorView[]
+  council: Record<CouncilSeat, string | null>
+  effects: CouncilEffects
+  dismissCost: number
+  /** Événement en attente : ses choix, chiffrés, et s'ils sont à la portée du stock. */
+  card: {
+    cardId: string
+    kind: CardKind
+    title: string
+    text: string
+    at: number
+    expiresAt: number
+    fallback: number
+    choices: { label: string; effect: CardEffect; affordable: boolean }[]
+  } | null
+}
+
+function feudalView(state: VillageState, now: number): FeudalView {
+  const card = state.card
+  const definition: CardDefinitionLike | null = card ? CARDS[card.kind] : null
+  const context = card ? cardContext(state, card.colonyId) : null
+  return {
+    prestige: Math.round(state.prestige ?? 0),
+    piety: Math.floor(state.piety ?? 0),
+    pietyPerHour: pietyRate(state) * 60,
+    ledger: state.ledger ?? [],
+    castle: state.castle === true,
+    crowned: state.crowned === true,
+    reformed: state.reformed === true,
+    modifiers: (state.modifiers ?? []).filter((m) => m.until > now),
+    governors: Object.values(state.colonies)
+      .filter((c) => c.borough)
+      .sort((a, b) => a.foundedAt - b.foundedAt)
+      .map((colony) => ({
+        colonyId: colony.colonyId,
+        colonyName: colony.name,
+        tileId: colony.tileId,
+        governor: colony.governor
+          ? {
+              name: colony.governor.name,
+              traits: colony.governor.traits,
+              loyalty: Math.round(loyaltyOf(state, colony, now)),
+              target: loyaltyTarget(state, colony, now),
+            }
+          : null,
+        rebels: colony.revolt?.rebels ?? null,
+        seat: seatOf(state, colony.colonyId),
+      })),
+    council: Object.fromEntries(
+      COUNCIL_SEATS.map((seat) => [seat, state.council?.[seat] ?? null]),
+    ) as Record<CouncilSeat, string | null>,
+    effects: councilOf(state),
+    dismissCost: DISMISS_PRESTIGE,
+    card:
+      card && definition && context
+        ? {
+            cardId: card.cardId,
+            kind: card.kind,
+            title: definition.title,
+            text: definition.text(context),
+            at: card.at,
+            expiresAt: card.expiresAt,
+            fallback: definition.fallback,
+            choices: definition.choices.map((choice) => {
+              const effect = choice.effect(context)
+              return {
+                label: choice.label,
+                effect,
+                affordable: cardAffordable(state.stock, effect),
+              }
+            }),
+          }
+        : null,
+  }
+}
+
+/** Forme commune des événements, pour les lire sans dépendre de leur sorte. */
+interface CardDefinitionLike {
+  title: string
+  text: (c: CardContext) => string
+  fallback: number
+  choices: { label: string; effect: (c: CardContext) => CardEffect }[]
 }
 
 /** Règles Civ, telles que l'interface les présente. */
@@ -3547,7 +4586,7 @@ export function toView(state: VillageState, now: number): VillageView {
       .map(([tileId, tile]) => ({ tileId, yield: tile.yield })),
     colonies: Object.values(current.colonies)
       .sort((a, b) => a.foundedAt - b.foundedAt)
-      .map((colony) => colonyView(colony, current.levels, traits(current).buildCost)),
+      .map((colony) => colonyView(colony, current.levels, colonyDiscount(current, colony))),
     nextColonyCost: colonyCost(plannedColonies(current), traits(current).colonyCost),
     rank: current.rank ?? 0,
     wonder: {
@@ -3555,16 +4594,23 @@ export function toView(state: VillageState, now: number): VillageView {
       level: WONDER_LEVEL,
       builtAt: current.wonderAt ?? null,
     },
-    decisions: VILLAGE_DECISIONS.map((id) => ({
-      id,
-      unlocked: current.villageUnified === true && (current.rank ?? 0) >= (DECISION_RANKS[id] ?? 0),
-      rank: DECISION_RANKS[id] ?? 0,
-      readyAt: decisionReadyAt(current, id),
-      ...decisionOffer(current, id, now),
-      ...(id === 'feast' && current.feast && current.feast.until > now
-        ? { activeUntil: current.feast.until }
-        : {}),
-    })),
+    decisions: VILLAGE_DECISIONS.filter((id) => current.civ || !FEUDAL_DECISIONS.includes(id)).map(
+      (id) => ({
+        id,
+        unlocked:
+          current.villageUnified === true && (current.rank ?? 0) >= (DECISION_RANKS[id] ?? 0),
+        rank: DECISION_RANKS[id] ?? 0,
+        readyAt: decisionReadyAt(current, id),
+        ...decisionOffer(current, id, now),
+        ...(ONCE_DECISIONS.includes(id) && current.decisions?.[id] !== undefined
+          ? { done: true }
+          : {}),
+        ...(id === 'feast' && current.feast && current.feast.until > now
+          ? { activeUntil: current.feast.until }
+          : {}),
+      }),
+    ),
+    feudal: current.civ ? feudalView(settleGovernors(current, now), now) : null,
     asOf: now,
   }
 }

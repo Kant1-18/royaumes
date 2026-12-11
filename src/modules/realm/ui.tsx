@@ -119,6 +119,7 @@ import {
   WONDER_ERA,
   yieldOf,
 } from './contracts'
+import { CourtPanel } from './court-ui'
 import { HexMap, TERRAIN_ICONS, TERRAIN_LABELS } from './hex-map'
 
 /** Client HTTP typé, déduit de la sous-application Hono du module. */
@@ -171,7 +172,18 @@ const ERRORS: Record<ApiError['code'], string> = {
   CIV_ONLY: 'Réservé aux parties aux règles des ères.',
   RESOURCE_REQUIRED:
     'Cette unité demande une ressource stratégique : bâtissez un aménagement sur une case qui la porte.',
-  TREATY: 'Un traité vous lie à ce seigneur : rompez-le d’abord, au risque du parjure.',
+  TREATY:
+    'Un traité ou une trêve vous lie à ce seigneur : rompez le traité d’abord, au risque du parjure, ou attendez la fin de la trêve.',
+  WAR_REQUIRED:
+    'Prendre une ville demande une guerre déclarée contre son seigneur (onglet Diplomatie).',
+  DECISION_DONE: 'Cette décision a déjà été prise.',
+  NOT_ENOUGH_PRESTIGE: 'Votre prestige ne suffit pas.',
+  NOT_ENOUGH_PIETY: 'Votre piété ne suffit pas.',
+  GOVERNOR_NOT_FOUND: 'Ce bourg n’a pas de gouverneur.',
+  IN_REVOLT: 'Ce bourg est en sécession : matez d’abord la révolte.',
+  NO_REVOLT: 'Ce bourg n’est pas en révolte.',
+  CARD_NOT_FOUND: 'Cet événement est déjà passé.',
+  INVALID_CHOICE: 'Choix impossible.',
   WONDER_BUILT: 'Votre Merveille est déjà achevée.',
   WONDER_LOCKED: 'La Merveille demande une capitale plus développée.',
   FLEET_REQUIRED:
@@ -201,6 +213,7 @@ const DESCRIPTIONS: Record<Building, string> = {
   wall: 'Renforce la défense du village',
   harbor: 'Pêche, et construit les navires (sur la côte)',
   library: 'Produit du Savoir, qui fait passer les ères',
+  chapel: 'Produit de la piété',
 }
 
 /** Rôle de chaque unité, rappelé sur sa fiche. */
@@ -338,6 +351,20 @@ export function ResourceBar() {
           <span className="resource-rate">+{compact(view.ratesPerMinute[r])}/min</span>
         </span>
       ))}
+      {view.feudal && (
+        <Link
+          href="/court"
+          className="resource-chip feudal-chip"
+          title="Prestige et piété : la Cour"
+        >
+          <Icon name="laurel" />
+          <span className="sr-only">Prestige : </span>
+          <span className="resource-amount">{compact(view.feudal.prestige)}</span>
+          <Icon name="cross" />
+          <span className="sr-only">Piété : </span>
+          <span className="resource-amount">{compact(view.feudal.piety)}</span>
+        </Link>
+      )}
     </section>
   )
 }
@@ -623,7 +650,7 @@ export function VillageScreen({ userId }: { userId: string }) {
             {BUILDINGS.filter((b) =>
               // Règles des ères : les bâtiments de production sont des aménagements, bâtis sur
               // la carte du territoire ; ici restent les bâtiments uniques.
-              view.civ ? !IMPROVEMENTS.includes(b) : b !== 'library',
+              view.civ ? !IMPROVEMENTS.includes(b) : b !== 'library' && b !== 'chapel',
             ).map((b) => {
               const eraLocked = view.civ !== null && BUILDING_ERA[b] > view.civ.era
               const cap = view.civ ? view.civ.levelCap : MAX_LEVEL
@@ -1170,6 +1197,42 @@ const DECISION_TEXTS = {
     text: `Un festin pour vos vassaux : toute votre production augmente de ${Math.round(FEAST_BONUS * 100)} % pendant ${FEAST_MS / 3_600_000} heures. Une fois par jour.`,
     confirm: null,
   },
+  alms: {
+    icon: 'cross',
+    name: 'Faire l’aumône',
+    text: 'De l’or pour les pauvres et les monastères : votre piété grandit. Toutes les 12 heures.',
+    confirm: null,
+  },
+  pilgrimage: {
+    icon: 'cross',
+    name: 'Partir en pèlerinage',
+    text: 'Piété et prestige, mais votre production baisse de 20 % pendant les 12 heures de votre absence. Tous les deux jours.',
+    confirm: null,
+  },
+  castle: {
+    icon: 'castle',
+    name: 'Bâtir un château',
+    text: 'Votre rempart gagne un niveau, et votre capitale se défend 20 % mieux, pour de bon. Une seule fois.',
+    confirm: null,
+  },
+  ducal_levy: {
+    icon: 'swords',
+    name: 'Convoquer le ban ducal',
+    text: 'Chacun de vos bourgs fournit vingt fantassins, sans nourriture, contre du prestige. Tous les deux jours.',
+    confirm: null,
+  },
+  coronation: {
+    icon: 'crown',
+    name: 'Se faire couronner',
+    text: 'Un sacre fastueux : +10 % de production pour de bon, et un grand prestige. Une seule fois.',
+    confirm: null,
+  },
+  imperial_reform: {
+    icon: 'laurel',
+    name: 'Réforme impériale',
+    text: 'Vos gouverneurs gagnent 10 de loyauté, pour de bon. Une seule fois.',
+    confirm: null,
+  },
 } as const
 
 /**
@@ -1299,6 +1362,20 @@ function Decisions({
                       <Entity kind="soldier" /> +{recruits}
                     </span>
                   )}
+                  {(['prestige', 'piety'] as const).map((kind) => {
+                    const amount = decision[kind] ?? 0
+                    if (amount === 0) return null
+                    const owned = view.feudal?.[kind] ?? 0
+                    return (
+                      <span
+                        key={kind}
+                        className="cost"
+                        data-missing={amount < 0 && owned < -amount ? true : undefined}
+                      >
+                        <Entity kind={kind} /> {amount > 0 ? `+${amount}` : amount}
+                      </span>
+                    )
+                  })}
                 </div>
                 {decision.activeUntil && decision.activeUntil > now && (
                   <p className="unify-count">
@@ -1307,10 +1384,14 @@ function Decisions({
                 )}
                 <button
                   type="button"
-                  disabled={busy !== null || waiting || !affordable}
+                  disabled={busy !== null || waiting || !affordable || decision.done === true}
                   onClick={() => takeVillage(decision.id)}
                 >
-                  {waiting ? `Disponible dans ${duration(decision.readyAt - now)}` : texts.name}
+                  {decision.done
+                    ? 'Déjà fait'
+                    : waiting
+                      ? `Disponible dans ${duration(decision.readyAt - now)}`
+                      : texts.name}
                 </button>
               </>
             )}
@@ -3442,4 +3523,19 @@ function Report({ report, seed }: { report: RaidReport; seed: number }) {
       </div>
     </motion.li>
   )
+}
+
+/** Écran de la Cour (règles féodales) : prestige, piété, gouverneurs, conseil, événements. */
+export function CourtScreen() {
+  const { view, setView } = useVillage()
+  if (view === undefined) return <h1>La Cour</h1>
+  if (!view?.feudal) {
+    return (
+      <>
+        <h1>La Cour</h1>
+        <p className="muted">La Cour n’existe que dans les nouvelles parties.</p>
+      </>
+    )
+  }
+  return <CourtPanel view={view} onView={setView} />
 }

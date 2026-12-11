@@ -49,6 +49,8 @@ export const TERRAIN_BONUSES: Partial<
   harbor: { on: { water: 0.1 }, near: ['water'] },
   // La bibliothèque, comme un campus : sur des ruines.
   library: { on: { ruins: 0.3 }, near: ['ruins'] },
+  // La chapelle, comme un lieu saint : sur les hauteurs.
+  chapel: { on: { hills: 0.25 }, near: ['mountain'] },
 }
 
 /** Terrains favoris de chaque bâtiment : ceux qui lui donnent un bonus sur sa case. */
