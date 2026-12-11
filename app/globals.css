@@ -623,7 +623,6 @@ a.button {
   .screen-head .badge, .screen-head .status { font-size: 0.72rem; padding: 3px 8px; }
   .swatches { gap: 6px; }
   .swatch { width: 32px; height: 32px; }
-  .seasons button { padding: 6px 10px; font-size: 0.88rem; }
   .motto-field { max-width: none; }
   .style-panel .row button { flex: 1; }
 }
@@ -638,12 +637,9 @@ a.button {
 .style-panel fieldset { border: 0; padding: 0; margin: 0 0 12px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .style-panel legend { color: var(--muted); font-size: 0.85rem; margin-bottom: 6px; padding: 0; }
 .swatch { width: 34px; height: 34px; padding: 0; border-radius: 10px 10px 50% 50%; border: 2px solid rgb(255 255 255 / 0.15); box-shadow: none; transition: transform 140ms var(--ease-out); }
-.swatch[data-shape='roof'] { border-radius: 50% 50% 6px 6px / 70% 70% 6px 6px; }
 .swatch.emblem { background: rgb(255 255 255 / 0.05); border-radius: 10px; font-size: 1.2rem; }
 .swatch:hover { transform: translateY(-2px); }
 .swatch[aria-pressed='true'] { border-color: var(--ink); box-shadow: 0 0 0 3px var(--accent); }
-.seasons button { padding: 6px 12px; }
-.seasons button[aria-pressed='true'] { background: var(--accent); color: #1c1205; }
 .motto-field { display: grid; gap: 4px; margin-bottom: 12px; max-width: 360px; }
 .lands h2 { margin-top: 0; }
 .land-list { list-style: none; padding: 0; margin: 10px 0; display: grid; gap: 4px; max-height: 180px; overflow: auto; }

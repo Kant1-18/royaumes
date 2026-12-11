@@ -89,11 +89,8 @@ import {
   placementCandidates,
   type RaidReport,
   RESOURCES,
-  ROOF_COLORS,
   SAPPERS_REQUIRED,
-  SEASONS,
   SETTLE_CLEARANCE,
-  type Season,
   type Settlement,
   SPECIAL_TEXTS,
   type Stock,
@@ -756,16 +753,8 @@ export function VillageScreen({ userId }: { userId: string }) {
   )
 }
 
-/** Couleurs de l'herbe et du feuillage selon la saison. */
-const SEASON_LOOK: Record<Season, { grass: string; leaf: string; leafLight: string }> = {
-  spring: { grass: '#7ccb5a', leaf: '#38b25a', leafLight: '#86dc6a' },
-  summer: { grass: '#9bc84a', leaf: '#2f8f46', leafLight: '#c9d84a' },
-  autumn: { grass: '#c2b15a', leaf: '#d0602c', leafLight: '#f0a63a' },
-  winter: { grass: '#e6f0f4', leaf: '#8fb3c4', leafLight: '#d8ecf4' },
-}
-
-/** Noms des couleurs de bannière et de toits. */
-const COLOR_LABELS: Record<keyof typeof BANNER_COLORS | keyof typeof ROOF_COLORS, string> = {
+/** Noms des couleurs de bannière. */
+const COLOR_LABELS: Record<keyof typeof BANNER_COLORS, string> = {
   crimson: 'cramoisi',
   azure: 'azur',
   emerald: 'émeraude',
@@ -775,12 +764,6 @@ const COLOR_LABELS: Record<keyof typeof BANNER_COLORS | keyof typeof ROOF_COLORS
   ivory: 'ivoire',
   night: 'nuit',
   pink: 'rose',
-  red: 'rouge',
-  blue: 'bleu',
-  slate: 'ardoise',
-  green: 'vert',
-  purple: 'pourpre',
-  ochre: 'ocre',
 }
 
 const EMBLEM_LABELS: Record<keyof typeof EMBLEMS, string> = {
@@ -806,31 +789,9 @@ const EMBLEM_LABELS: Record<keyof typeof EMBLEMS, string> = {
   eclipse: 'éclipse',
 }
 
-const SEASON_LABELS: Record<Season, string> = {
-  spring: 'Printemps',
-  summer: 'Été',
-  autumn: 'Automne',
-  winter: 'Hiver',
-}
-
-const SEASON_ICONS: Record<Season, string> = {
-  spring: 'blossom',
-  summer: 'sun',
-  autumn: 'leaf',
-  winter: 'snowflake',
-}
-
-/** Couleurs de la scène 3D, déduites de l'apparence choisie. */
-const _sceneLook = (style: VillageStyle) => ({
-  roof: ROOF_COLORS[style.roof],
-  roof2: ROOF_COLORS[style.roof2 ?? 'blue'],
-  banner: BANNER_COLORS[style.banner],
-  ...SEASON_LOOK[style.season],
-})
-
 /**
- * Atelier du blason : couleurs de la bannière et des toits, emblème, saison et devise.
- * Chaque choix se voit aussitôt dans la scène ; il n'est enregistré qu'à la validation.
+ * Atelier du blason : couleur de la bannière, emblème et devise. Chaque choix se voit
+ * aussitôt ; il n'est enregistré qu'à la validation.
  */
 function StylePanel({
   saved,
@@ -879,38 +840,6 @@ function StylePanel({
             ))}
           </fieldset>
           <fieldset className="swatches">
-            <legend>Toits</legend>
-            {(Object.keys(ROOF_COLORS) as (keyof typeof ROOF_COLORS)[]).map((color) => (
-              <button
-                key={color}
-                type="button"
-                className="swatch"
-                data-shape="roof"
-                aria-label={`Toits ${COLOR_LABELS[color]}`}
-                title={COLOR_LABELS[color]}
-                aria-pressed={style.roof === color}
-                style={{ background: ROOF_COLORS[color] }}
-                onClick={() => set({ roof: color })}
-              />
-            ))}
-          </fieldset>
-          <fieldset className="swatches">
-            <legend>Toits secondaires</legend>
-            {(Object.keys(ROOF_COLORS) as (keyof typeof ROOF_COLORS)[]).map((color) => (
-              <button
-                key={color}
-                type="button"
-                className="swatch"
-                data-shape="roof"
-                aria-label={`Toits secondaires ${COLOR_LABELS[color]}`}
-                title={`${COLOR_LABELS[color]} : tours du donjon, forge et caserne`}
-                aria-pressed={(style.roof2 ?? 'blue') === color}
-                style={{ background: ROOF_COLORS[color] }}
-                onClick={() => set({ roof2: color })}
-              />
-            ))}
-          </fieldset>
-          <fieldset className="swatches">
             <legend>Emblème</legend>
             {(Object.keys(EMBLEMS) as (keyof typeof EMBLEMS)[]).map((emblem) => (
               <button
@@ -924,20 +853,6 @@ function StylePanel({
                 onClick={() => set({ emblem })}
               >
                 <Icon name={EMBLEMS[emblem]} />
-              </button>
-            ))}
-          </fieldset>
-          <fieldset className="seasons">
-            <legend>Saison de l'île</legend>
-            {SEASONS.map((season) => (
-              <button
-                key={season}
-                type="button"
-                className="ghost"
-                aria-pressed={style.season === season}
-                onClick={() => set({ season })}
-              >
-                <Icon name={SEASON_ICONS[season]} /> {SEASON_LABELS[season]}
               </button>
             ))}
           </fieldset>
