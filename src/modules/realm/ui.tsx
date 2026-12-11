@@ -12,6 +12,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import { LordDiplomacy } from '@/modules/diplomacy/ui'
 import { useInventory } from '@/modules/forge/ui'
 import type { MapColony, MapVillage } from '@/modules/map/contracts'
 import { useWorldMap } from '@/modules/map/ui'
@@ -37,7 +38,7 @@ import { look } from '@/ui/theme'
 import { useWorldCovered } from '@/ui/world'
 import type { RealmApi } from './api'
 import { CapitalMap, placementLabel } from './capital-map'
-import { CivTerritory, EraPanel, TileWorks } from './civ-ui'
+import { CivTerritory, EraPanel, SiteWorks, TileWorks } from './civ-ui'
 import {
   type Army,
   armyAt,
@@ -120,7 +121,7 @@ import {
   WONDER_ERA,
   yieldOf,
 } from './contracts'
-import { CourtPanel } from './court-ui'
+import { CourtPanel, GovernorPanel } from './court-ui'
 import { HexMap, TERRAIN_ICONS, TERRAIN_LABELS } from './hex-map'
 
 /** Client HTTP typé, déduit de la sous-application Hono du module. */
@@ -2039,6 +2040,8 @@ export function WarScreen({ userId }: { userId: string }) {
   const now = useNow(covered ? 5_000 : 250)
   // Volet replié : seuls ses boutons restent, la carte se voit en entier (téléphone surtout).
   const [folded, setFolded] = useState(false)
+  // Onglet ouvert dans la fiche de ce qui est choisi sur la carte.
+  const [ficheTab, setFicheTab] = useState('main')
   // Sur un téléphone, le volet part replié : la carte d'abord.
   useEffect(() => {
     if (window.matchMedia('(max-width: 760px)').matches) setFolded(true)
@@ -2138,6 +2141,7 @@ export function WarScreen({ userId }: { userId: string }) {
   function choose(tileId: string) {
     setError(null)
     setFolded(false)
+    setFicheTab('main')
     if (drawing) {
       extendRoute(tileId)
       return
@@ -2554,12 +2558,12 @@ export function WarScreen({ userId }: { userId: string }) {
   }
 
   /** Panneau d'un bourg rival : il se pille comme un village, derrière son propre rempart. */
-  function boroughPanel(target: MapColony) {
+  function boroughPanel(target: MapColony, part: 'head' | 'attack') {
     const lord = villages.find((v) => v.playerId === target.playerId)
     const travel =
       sent > 0 && route ? 2 * marchStepMs(sending, route.path.length) * route.path.length : null
     const at = hexOf(target.tileId) as Hex
-    return (
+    const head = (
       <>
         <span className="eyebrow">Bourg rival</span>
         <h2>
@@ -2576,6 +2580,11 @@ export function WarScreen({ userId }: { userId: string }) {
           double. Le bourg et ses terres deviennent les vôtres, ses bâtiments sont rasés, et vos
           survivants y restent en garnison.
         </p>
+      </>
+    )
+    if (part === 'head') return head
+    return (
+      <>
         <ArmyPicker army={army} units={units} onChange={setUnits} />
         <dl className="stats">
           <div>
@@ -2629,11 +2638,11 @@ export function WarScreen({ userId }: { userId: string }) {
     )
   }
 
-  function villagePanel(target: MapVillage) {
+  function villagePanel(target: MapVillage, part: 'head' | 'attack') {
     const travel =
       sent > 0 && route ? 2 * marchStepMs(sending, route.path.length) * route.path.length : null
     const title = titleOf(target.rank)
-    return (
+    const head = (
       <>
         <span className="eyebrow">Village rival</span>
         <h2>
@@ -2656,6 +2665,11 @@ export function WarScreen({ userId }: { userId: string }) {
           bâtiments · à {hexDistance(home, target)} cases
         </p>
         {view?.lifestyle === 'intrigue' && <Spies targetId={target.playerId} />}
+      </>
+    )
+    if (part === 'head') return head
+    return (
+      <>
         <ArmyPicker army={army} units={units} onChange={setUnits} />
         <dl className="stats">
           <div>
@@ -3104,43 +3118,148 @@ export function WarScreen({ userId }: { userId: string }) {
   }
 
   // Contenu du volet : la case, le village ou le bourg choisi, sinon le menu ouvert.
-  const tileContent = selected ? (
-    village && !village.me ? (
-      villagePanel(village)
-    ) : boroughTarget ? (
-      boroughPanel(boroughTarget)
-    ) : village?.me ? (
-      <>
-        <span className="eyebrow">Votre village</span>
-        <h2>{village.name}</h2>
-        {titleOf(view.rank) && (
-          <span className="title-chip">
-            <Icon name="crown" /> {titleOf(view.rank)}
-          </span>
-        )}
-        <Unification
-          site={tileIdOf(home)}
-          position={territory?.position}
-          onUnified={unified}
-          onMissing={setMissing}
-        />
-        <Decisions
-          view={view}
-          now={now}
-          position={territory?.position}
-          onView={setView}
-          onDone={unified}
-        />
-        <p className="muted">
-          Les cases éclaircies sont à portée d'expédition : {EXPEDITION_RANGE} cases autour du
-          village, {COLONY_RANGE} autour de chaque colonie et {UNIFIED_REACH} autour des terres
-          unifiées.
-        </p>
-      </>
-    ) : selected && hex ? (
-      tilePanel(selected, hex)
+  // Fiche de ce qui est choisi sur la carte : une ville, un de vos lieux, ou une case. Chaque
+  // fiche a ses onglets, comme dans un jeu de stratégie.
+  const stockNow = stockAt(view, now)
+  const reply = (body: unknown) => answer(body as { view: VillageView } | { error: ApiError })
+  const myColony = colonyHere?.me
+    ? view.colonies.find((c) => c.tileId === colonyHere.tileId)
+    : undefined
+  const fiche: { tabs: [string, string][]; body: ReactNode } | null = !selected
+    ? null
+    : village && !village.me
+      ? {
+          tabs: [
+            ['main', 'Seigneur'],
+            ['attack', 'Attaque'],
+          ],
+          body:
+            ficheTab === 'attack' ? (
+              villagePanel(village, 'attack')
+            ) : (
+              <>
+                {villagePanel(village, 'head')}
+                <LordDiplomacy seatId={village.playerId} />
+              </>
+            ),
+        }
+      : boroughTarget
+        ? {
+            tabs: [
+              ['main', 'Seigneur'],
+              ['attack', 'Attaque'],
+            ],
+            body:
+              ficheTab === 'attack' ? (
+                boroughPanel(boroughTarget, 'attack')
+              ) : (
+                <>
+                  {boroughPanel(boroughTarget, 'head')}
+                  <LordDiplomacy seatId={boroughTarget.playerId} />
+                </>
+              ),
+          }
+        : village?.me
+          ? {
+              tabs: [
+                ['main', 'Seigneurie'],
+                ...(view.civ ? ([['works', 'Bâtiments']] as [string, string][]) : []),
+              ],
+              body:
+                ficheTab === 'works' ? (
+                  <>
+                    <span className="eyebrow">Votre capitale</span>
+                    <h2>{village.name}</h2>
+                    <SiteWorks view={view} stock={stockNow} site={tileIdOf(home)} onReply={reply} />
+                    <p className="fiche-links">
+                      <Link href="/village">Tous les bâtiments</Link>
+                      <Link href="/village#caserne">Caserne</Link>
+                      <Link href="/court">La Cour</Link>
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <span className="eyebrow">Votre village</span>
+                    <h2>{village.name}</h2>
+                    {titleOf(view.rank) && (
+                      <span className="title-chip">
+                        <Icon name="crown" /> {titleOf(view.rank)}
+                      </span>
+                    )}
+                    <Unification
+                      site={tileIdOf(home)}
+                      position={territory?.position}
+                      onUnified={unified}
+                      onMissing={setMissing}
+                    />
+                    <Decisions
+                      view={view}
+                      now={now}
+                      position={territory?.position}
+                      onView={setView}
+                      onDone={unified}
+                    />
+                    <p className="muted">
+                      Les cases éclaircies sont à portée d'expédition : {EXPEDITION_RANGE} cases
+                      autour du village, {COLONY_RANGE} autour de chaque colonie et {UNIFIED_REACH}{' '}
+                      autour des terres unifiées.
+                    </p>
+                  </>
+                ),
+            }
+          : myColony && hex
+            ? {
+                tabs: [
+                  ['main', myColony.borough ? 'Bourg' : 'Colonie'],
+                  ...(view.civ ? ([['works', 'Bâtiments']] as [string, string][]) : []),
+                  ...(myColony.borough && view.feudal
+                    ? ([['governor', 'Gouverneur']] as [string, string][])
+                    : []),
+                ],
+                body:
+                  ficheTab === 'works' ? (
+                    <>
+                      <span className="eyebrow">
+                        {myColony.borough ? 'Votre bourg' : 'Votre colonie'}
+                      </span>
+                      <h2>{myColony.name}</h2>
+                      <SiteWorks
+                        view={view}
+                        stock={stockNow}
+                        site={myColony.tileId}
+                        onReply={reply}
+                      />
+                    </>
+                  ) : ficheTab === 'governor' ? (
+                    <>
+                      <span className="eyebrow">Gouverneur</span>
+                      <h2>{myColony.name}</h2>
+                      <GovernorPanel view={view} colonyId={myColony.colonyId} onView={setView} />
+                    </>
+                  ) : (
+                    tilePanel(selected, hex)
+                  ),
+              }
+            : hex
+              ? { tabs: [], body: tilePanel(selected, hex) }
+              : null
+  const ficheTabs =
+    fiche && fiche.tabs.length > 1 ? (
+      <div className="fiche-tabs" role="tablist" aria-label="Onglets de la fiche">
+        {fiche.tabs.map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={ficheTab === id}
+            onClick={() => setFicheTab(id)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
     ) : null
-  ) : null
+  const tileContent = fiche ? fiche.body : null
   const menuContent =
     menu === 'army' ? (
       <>
@@ -3387,58 +3506,61 @@ export function WarScreen({ userId }: { userId: string }) {
 
         {/* Panneau des menus, à droite de la carte : un menu, ou la case choisie. */}
         <aside className="panel war-side" aria-label="Panneau de la carte" data-folded={folded}>
-          <nav className="war-menu" aria-label="Menus de la carte">
-            <button
-              type="button"
-              className="war-fold"
-              aria-label={folded ? 'Déplier le volet' : 'Replier le volet'}
-              aria-expanded={!folded}
-              onClick={() => setFolded(!folded)}
-            >
-              <span aria-hidden="true">{folded ? '▴' : '▾'}</span>
-            </button>
-            <button
-              type="button"
-              disabled={unplaced}
-              aria-label="Mon village"
-              aria-pressed={selected === tileIdOf(home)}
-              onClick={() => choose(tileIdOf(home))}
-            >
-              <Icon name="castle" /> <span>Mon village</span>
-            </button>
-            <button
-              type="button"
-              aria-label="Armée"
-              aria-pressed={!selected && menu === 'army'}
-              onClick={() => openMenu('army')}
-            >
-              <Icon name="swords" /> <span>Armée</span>
-              <b className="menu-count">{headcount(army)}</b>
-            </button>
-            <button
-              type="button"
-              aria-label="Marches"
-              aria-pressed={!selected && menu === 'marches'}
-              onClick={() => openMenu('marches')}
-            >
-              <Icon name="flag" /> <span>Marches</span>
-              {marching > 0 && <b className="menu-count">{marching}</b>}
-            </button>
-            <button
-              type="button"
-              aria-label="Rapports"
-              aria-pressed={!selected && menu === 'reports'}
-              onClick={() => openMenu('reports')}
-            >
-              <Icon name="scales" /> <span>Rapports</span>
-              {view.reports.length > 0 && <b className="menu-count">{view.reports.length}</b>}
-            </button>
-          </nav>
-          {selected && !folded && (
-            <button type="button" className="ghost war-back" onClick={close}>
-              ← Retour au menu
-            </button>
-          )}
+          <div className="war-side-head">
+            <nav className="war-menu" aria-label="Menus de la carte">
+              <button
+                type="button"
+                className="war-fold"
+                aria-label={folded ? 'Déplier le volet' : 'Replier le volet'}
+                aria-expanded={!folded}
+                onClick={() => setFolded(!folded)}
+              >
+                <span aria-hidden="true">{folded ? '▴' : '▾'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={unplaced}
+                aria-label="Mon village"
+                aria-pressed={selected === tileIdOf(home)}
+                onClick={() => choose(tileIdOf(home))}
+              >
+                <Icon name="castle" /> <span>Mon village</span>
+              </button>
+              <button
+                type="button"
+                aria-label="Armée"
+                aria-pressed={!selected && menu === 'army'}
+                onClick={() => openMenu('army')}
+              >
+                <Icon name="swords" /> <span>Armée</span>
+                <b className="menu-count">{headcount(army)}</b>
+              </button>
+              <button
+                type="button"
+                aria-label="Marches"
+                aria-pressed={!selected && menu === 'marches'}
+                onClick={() => openMenu('marches')}
+              >
+                <Icon name="flag" /> <span>Marches</span>
+                {marching > 0 && <b className="menu-count">{marching}</b>}
+              </button>
+              <button
+                type="button"
+                aria-label="Rapports"
+                aria-pressed={!selected && menu === 'reports'}
+                onClick={() => openMenu('reports')}
+              >
+                <Icon name="scales" /> <span>Rapports</span>
+                {view.reports.length > 0 && <b className="menu-count">{view.reports.length}</b>}
+              </button>
+            </nav>
+            {selected && !folded && (
+              <button type="button" className="ghost war-back" onClick={close}>
+                ← Fermer la fiche
+              </button>
+            )}
+            {!folded && ficheTabs}
+          </div>
           {!folded && (
             <AnimatePresence mode="wait">
               <motion.div

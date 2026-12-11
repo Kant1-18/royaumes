@@ -253,7 +253,7 @@ export function CourtSection({
   )
 }
 
-function LordCard({
+export function LordCard({
   view,
   court,
   profile,

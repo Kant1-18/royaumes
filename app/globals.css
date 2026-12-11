@@ -1140,3 +1140,28 @@ kbd { font-family: var(--font-body); }
 @media (max-width: 760px) {
   .game-frame .war-side[data-folded='true'] { bottom: var(--hud-bottom); top: auto; }
 }
+
+/* Fiches de la carte : onglets d'une ville, d'un lieu du joueur. */
+.fiche-tabs { display: flex; gap: 4px; padding: 3px; border-radius: 12px; background: rgb(255 255 255 / 0.05); border: 1px solid var(--panel-border); }
+.fiche-tabs button { flex: 1; padding: 7px 10px; border-radius: 9px; font-size: 0.86rem; background: none; border: 0; box-shadow: none; color: var(--muted); }
+.fiche-tabs button[aria-selected='true'] { background: linear-gradient(180deg, var(--accent-2), var(--accent)); color: var(--accent-ink); }
+.fiche-links { display: flex; flex-wrap: wrap; gap: 12px; }
+.council-pick { display: grid; gap: 4px; margin-top: 10px; }
+.site-works { display: grid; gap: 8px; }
+.lord-diplomacy { display: grid; gap: 8px; margin-top: 8px; border-top: 1px solid var(--panel-border); padding-top: 10px; }
+.lord-diplomacy .lord { margin-top: 0; padding: 12px; box-shadow: none; }
+.war-side .governor { margin-top: 8px; box-shadow: none; }
+/* En-tête du volet de la carte : menus, retour et onglets de la fiche restent en haut. */
+.war-side { padding-top: 0; }
+.war-side-head {
+  position: sticky; top: 0; z-index: 3; display: grid; gap: 8px;
+  margin: 0 -20px; padding: 14px 20px 10px;
+  background: rgb(18 22 33 / 0.98); border-bottom: 1px solid var(--panel-border);
+}
+.war-side-head .war-menu { border-bottom: 0; padding-bottom: 0; }
+@media (max-width: 760px) {
+  .war-side-head { margin: 0 -12px; padding: 10px 12px 8px; }
+}
+.game-frame .war-side { padding-top: 0; }
+.war-side-head { border-radius: var(--radius) var(--radius) 0 0; }
+.war-side-head .war-back { justify-self: start; margin: 0; }

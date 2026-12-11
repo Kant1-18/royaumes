@@ -17,6 +17,7 @@ import {
   ERA_LEVEL_CAP,
   ERA_NAMES,
   ERAS,
+  hexDistance,
   hexOf,
   IMPROVEMENTS,
   improvementError,
@@ -24,6 +25,7 @@ import {
   type Stock,
   specialOf,
   terrainOf,
+  tileIdOf,
   UNIT_ERA,
   UNIT_SPECIALS,
   UNITS,
@@ -278,58 +280,80 @@ export function TileWorks({
   )
 }
 
+/** Lieux du joueur : sa capitale, puis ses colonies et ses bourgs. */
+export function sitesOf(view: VillageView) {
+  if (!view.home) return []
+  return [
+    { tileId: tileIdOf(view.home), name: view.name, kind: 'capital' as const, colonyId: null },
+    ...view.colonies.map((c) => ({
+      tileId: c.tileId,
+      name: c.name,
+      kind: c.borough ? ('borough' as const) : ('colony' as const),
+      colonyId: c.colonyId,
+    })),
+  ]
+}
+
+/** Lieu auquel se rattache une case : le plus proche des lieux du joueur. */
+export function siteOfTile(view: VillageView, tileId: string) {
+  const hex = hexOf(tileId)
+  const sites = sitesOf(view)
+  if (!hex || sites.length === 0) return null
+  let best = sites[0]
+  let distance = Number.POSITIVE_INFINITY
+  for (const site of sites) {
+    const at = hexOf(site.tileId)
+    const d = at ? hexDistance(at, hex) : Number.POSITIVE_INFINITY
+    if (d < distance) {
+      best = site
+      distance = d
+    }
+  }
+  return best?.tileId ?? null
+}
+
 /**
- * Territoire de la capitale (règles des ères) : la carte des cases où bâtir, avec leurs
- * aménagements et leurs ressources ; une case choisie montre ce qui s'y fait. Pendant la pose
- * d'un bâtiment unique (caserne, forge), les cases possibles sont mises en avant.
+ * Bâtiments d'un lieu (règles des ères) : les aménagements qui s'y rattachent, avec leur
+ * production ; chacun s'ouvre pour s'améliorer. Le rempart d'un bourg s'améliore ici aussi.
  */
-export function CivTerritory({
+export function SiteWorks({
   view,
   stock,
+  site,
   onReply,
 }: {
   view: VillageView
   stock: Stock
+  site: string
   onReply: (reply: Reply) => void
 }) {
   const [focus, setFocus] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
   const civ = view.civ
-  if (!civ || !view.home) return null
-  // Totaux par sorte d'aménagement.
+  if (!civ) return null
+  const mine = civ.improvements
+    .filter((i) => siteOfTile(view, i.tileId) === site)
+    .sort((a, b) => a.building.localeCompare(b.building) || b.level - a.level)
   const totals = IMPROVEMENTS.map((building) => {
-    const mine = civ.improvements.filter((i) => i.building === building)
-    return {
-      building,
-      count: mine.length,
-      output: mine.reduce((sum, i) => sum + i.output, 0),
-    }
+    const list = mine.filter((i) => i.building === building)
+    return { building, count: list.length, output: list.reduce((sum, i) => sum + i.output, 0) }
   }).filter((t) => t.count > 0)
-  // Premiers pas : la première scierie et la première carrière sont offertes.
-  const firstFree = civ.heldOnly && civ.improvements.length === 0
-  const rows = [...civ.improvements].sort(
-    (a, b) => a.building.localeCompare(b.building) || b.level - a.level,
-  )
+  const borough = view.colonies.find((c) => c.tileId === site && c.borough)
+  const wall = borough?.wall
+
+  async function upgradeWall(colonyId: string) {
+    setBusy(true)
+    const res = await client.village.colonies[':colonyId'].upgrade.$post({
+      param: { colonyId },
+      json: { building: 'wall' },
+    })
+    setBusy(false)
+    onReply((await res.json()) as Reply)
+  }
+
   return (
-    <section className="panel civ-works" aria-label="Aménagements du territoire">
-      <h2>
-        <Icon name="map" /> Aménagements
-      </h2>
-      {firstFree && (
-        <p className="badge" data-tone="ok">
-          Votre première scierie et votre première carrière sont offertes : choisissez leur case sur
-          la carte.
-        </p>
-      )}
-      <p className="muted">
-        On bâtit depuis la <Link href="/war">carte</Link> : choisissez une case{' '}
-        {civ.heldOnly
-          ? 'que vous contrôlez (unifiée, ou gardée par une de vos troupes)'
-          : `de votre territoire (${CAPITAL_GROUNDS} cases autour de la capitale, ${BOROUGH_GROUNDS} autour de chaque bourg, et vos terres unifiées)`}
-        , puis l’aménagement à y bâtir : ferme, scierie, carrière, bibliothèque, chapelle… autant
-        que vous voulez, chacun sur sa case. Le terrain favori, sous lui et autour, en augmente la
-        production ; une ressource spéciale sur la case est exploitée.
-      </p>
-      {totals.length > 0 && (
+    <div className="site-works">
+      {totals.length > 0 ? (
         <p className="improvement-totals">
           {totals.map((t) => (
             <span key={t.building} className="special-chip">
@@ -347,10 +371,34 @@ export function CivTerritory({
             </span>
           ))}
         </p>
+      ) : (
+        <p className="muted">Aucun aménagement autour de ce lieu pour le moment.</p>
       )}
-      {rows.length > 0 && (
+      {borough && wall && (
+        <div className="tile-improvement">
+          <span>
+            <Entity kind="wall" /> Rempart niv. {wall.level}
+            <span className="muted"> · plafond {wall.cap}</span>
+          </span>
+          {wall.nextCost ? (
+            <span className="row">
+              <Cost cost={wall.nextCost} stock={stock} />
+              <button
+                type="button"
+                disabled={busy || !canPay(stock, wall.nextCost)}
+                onClick={() => upgradeWall(borough.colonyId)}
+              >
+                Améliorer
+              </button>
+            </span>
+          ) : (
+            <span className="muted">Améliorez d’abord le rempart de la capitale.</span>
+          )}
+        </div>
+      )}
+      {mine.length > 0 && (
         <ul className="improvement-list">
-          {rows.map((i) => (
+          {mine.map((i) => (
             <li key={i.tileId} data-open={focus === i.tileId || undefined}>
               <button
                 type="button"
@@ -370,6 +418,66 @@ export function CivTerritory({
           ))}
         </ul>
       )}
+    </div>
+  )
+}
+
+/**
+ * Aménagements du territoire (règles des ères), lieu par lieu : la capitale, puis chaque
+ * colonie et chaque bourg, sans carte ; on bâtit depuis la Carte.
+ */
+export function CivTerritory({
+  view,
+  stock,
+  onReply,
+}: {
+  view: VillageView
+  stock: Stock
+  onReply: (reply: Reply) => void
+}) {
+  const sites = sitesOf(view)
+  const [chosen, setChosen] = useState<string | null>(null)
+  const civ = view.civ
+  if (!civ || !view.home || sites.length === 0) return null
+  const site = sites.find((s) => s.tileId === chosen) ?? sites[0]
+  if (!site) return null
+  // Premiers pas : la première scierie et la première carrière sont offertes.
+  const firstFree = civ.heldOnly && civ.improvements.length === 0
+  return (
+    <section className="panel civ-works" aria-label="Bâtiments par lieu">
+      <h2>
+        <Icon name="map" /> Bâtiments par lieu
+      </h2>
+      {sites.length > 1 && (
+        <fieldset className="centre-picker" aria-label="Lieu">
+          {sites.map((s) => (
+            <button
+              key={s.tileId}
+              type="button"
+              className={s.tileId === site.tileId ? undefined : 'ghost'}
+              aria-pressed={s.tileId === site.tileId}
+              onClick={() => setChosen(s.tileId)}
+            >
+              <Icon name={s.kind === 'capital' ? 'castle' : 'houses'} /> {s.name}
+              {s.kind === 'borough' && <span className="muted"> · bourg</span>}
+            </button>
+          ))}
+        </fieldset>
+      )}
+      {firstFree && (
+        <p className="badge" data-tone="ok">
+          Votre première scierie et votre première carrière sont offertes : choisissez leur case sur
+          la carte.
+        </p>
+      )}
+      <SiteWorks view={view} stock={stock} site={site.tileId} onReply={onReply} />
+      <p className="muted">
+        On bâtit depuis la <Link href="/war">carte</Link> : choisissez une case{' '}
+        {civ.heldOnly
+          ? 'que vous contrôlez (unifiée, ou gardée par une de vos troupes)'
+          : `de votre territoire (${CAPITAL_GROUNDS} cases autour de la capitale, ${BOROUGH_GROUNDS} autour de chaque bourg, et vos terres unifiées)`}
+        , ou cliquez sur l’un de vos lieux. Chaque aménagement se rattache au lieu le plus proche.
+      </p>
     </section>
   )
 }

@@ -479,3 +479,102 @@ function CouncilSeatCard({
     </article>
   )
 }
+
+/**
+ * Gouverneur d'un bourg, depuis sa fiche sur la carte : traits, loyauté, siège au conseil,
+ * renvoi, ou révolte à mater.
+ */
+export function GovernorPanel({
+  view,
+  colonyId,
+  onView,
+}: {
+  view: VillageView
+  colonyId: string
+  onView: (view: VillageView) => void
+}) {
+  const now = useNow(5_000)
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null)
+  const entry = view.feudal?.governors.find((g) => g.colonyId === colonyId)
+  if (!view.feudal || !entry) {
+    return <p className="muted">Un gouverneur est nommé quand la colonie devient un bourg.</p>
+  }
+  const feudal = view.feudal
+
+  async function run(request: Promise<Response>, success: string) {
+    setBusy(true)
+    const res = await request
+    const body = (await res.json()) as { view?: VillageView; error?: { code: string } }
+    setBusy(false)
+    if (!res.ok || !body.view) {
+      setMessage({ ok: false, text: ERRORS[body.error?.code ?? ''] ?? 'Action impossible.' })
+      return
+    }
+    onView(body.view)
+    setMessage({ ok: true, text: success })
+  }
+
+  return (
+    <>
+      <GovernorCard
+        entry={entry}
+        army={armyAt(view, now)}
+        dismissCost={feudal.dismissCost}
+        busy={busy}
+        onDismiss={() => {
+          if (
+            !window.confirm(`Renvoyer ce gouverneur, contre ${feudal.dismissCost} de prestige ?`)
+          ) {
+            return
+          }
+          run(
+            client.village.governors[':colonyId'].dismiss.$post({ param: { colonyId } }),
+            'Un nouveau gouverneur est nommé.',
+          )
+        }}
+        onQuell={(units) =>
+          run(
+            client.village.colonies[':colonyId'].quell.$post({
+              param: { colonyId },
+              json: { units },
+            }),
+            'Vos troupes ont affronté les rebelles.',
+          )
+        }
+      />
+      {entry.governor && (
+        <label className="council-pick">
+          Siège au conseil
+          <select
+            value={entry.seat ?? ''}
+            disabled={busy}
+            onChange={(e) => {
+              const seat = (e.target.value || entry.seat) as CouncilSeat | null
+              if (!seat) return
+              run(
+                client.village.council.$post({
+                  json: { seat, colonyId: e.target.value ? colonyId : null },
+                }),
+                e.target.value ? `${COUNCIL_TEXTS[seat].name} nommé.` : 'Siège libéré.',
+              )
+            }}
+          >
+            <option value="">— Aucun —</option>
+            {COUNCIL_SEATS.map((seat) => (
+              <option key={seat} value={seat}>
+                {COUNCIL_TEXTS[seat].name}
+                {feudal.council[seat] && feudal.council[seat] !== colonyId ? ' (occupé)' : ''}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {message && (
+        <p className={message.ok ? 'muted' : 'error'} role="status">
+          {message.text}
+        </p>
+      )}
+    </>
+  )
+}

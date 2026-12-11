@@ -13,7 +13,7 @@ import {
   type TreatyView,
   type VassalTerms,
 } from './contracts'
-import { CourtSection } from './court-ui'
+import { CourtSection, LordCard } from './court-ui'
 
 /** Client HTTP typé, déduit de la sous-application Hono du module. */
 const client = hc<DiplomacyApi>('/api/diplomacy')
@@ -358,5 +358,120 @@ export function DiplomacyScreen() {
         </section>
       )}
     </>
+  )
+}
+
+/**
+ * Relations avec un seigneur, depuis la fiche de sa ville sur la carte : les traités qui
+ * vous lient, une proposition, et (règles féodales) revendications, guerre et tribut.
+ */
+export function LordDiplomacy({ seatId }: { seatId: string }) {
+  const [view, setView] = useState<DiplomacyView | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [kind, setKind] = useState<TreatyKind>('non_aggression')
+
+  const load = useCallback(async () => {
+    const res = await client.index.$get()
+    if (res.ok) setView((await res.json()).view)
+  }, [])
+  useEffect(() => {
+    load()
+  }, [load])
+
+  async function handle(res: Response, success?: () => void) {
+    const body = (await res.json()) as { view?: DiplomacyView; error?: { code: string } }
+    if (!res.ok) {
+      setError(ERRORS[body.error?.code ?? ''] ?? 'Action impossible.')
+      return
+    }
+    setError(null)
+    if (body.view) setView(body.view)
+    success?.()
+  }
+
+  if (!view) return <p className="muted">Chargement des relations…</p>
+  const lord = view.lords.find((l) => l.seatId === seatId)
+  const bonds = view.treaties.filter(
+    (t) =>
+      (t.status === 'active' || t.status === 'proposed') && (t.from === seatId || t.to === seatId),
+  )
+  const profile = view.court?.profiles.find((p) => p.seatId === seatId)
+  return (
+    <div className="lord-diplomacy">
+      {lord?.lifestyle && (
+        <p className="muted">Mode de vie : {LIFESTYLE_TEXTS[lord.lifestyle].name}</p>
+      )}
+      {bonds.length === 0 ? (
+        <p className="muted">Aucun traité ne vous lie à ce seigneur.</p>
+      ) : (
+        <ul className="games">
+          {bonds.map((t) => (
+            <li key={t.id} className="game">
+              <span>
+                <b>{TREATY_TEXTS[t.kind].name}</b>{' '}
+                <span className="muted">
+                  {t.status === 'proposed'
+                    ? t.from === view.me
+                      ? '· proposé par vous'
+                      : '· à accepter dans l’onglet Diplomatie'
+                    : t.kind === 'vassalage'
+                      ? t.from === view.me
+                        ? '· votre vassal'
+                        : '· votre suzerain'
+                      : '· en vigueur'}
+                </span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="lord-actions">
+        <label>
+          Traité
+          <select value={kind} onChange={(e) => setKind(e.target.value as TreatyKind)}>
+            {TREATY_KINDS.map((k) => (
+              <option key={k} value={k}>
+                {TREATY_TEXTS[k].name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button
+          type="button"
+          disabled={view.perjuredUntil !== null}
+          title={TREATY_TEXTS[kind].rule}
+          onClick={async () =>
+            handle(await client.index.$post({ json: { to: seatId, kind } }), () =>
+              setNotice(`Proposition envoyée : ${TREATY_TEXTS[kind].name}.`),
+            )
+          }
+        >
+          Proposer
+        </button>
+      </div>
+      {view.court && profile && (
+        <ul className="lords">
+          <LordCard
+            view={view}
+            court={view.court}
+            profile={profile}
+            now={Date.now()}
+            handle={async (res, success) => handle(await res, success)}
+            onNotice={setNotice}
+          />
+        </ul>
+      )}
+      {error && (
+        <p className="error" role="status">
+          {error}
+        </p>
+      )}
+      {notice && (
+        <p className="muted" role="status">
+          {notice}
+        </p>
+      )}
+    </div>
   )
 }
