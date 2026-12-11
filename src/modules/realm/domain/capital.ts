@@ -40,6 +40,8 @@ export const FAVOURITE_TERRAINS: Partial<Record<Building, readonly Terrain[]>> =
   farm: ['fields', 'plains'],
   smelter: ['ironvein', 'hills'],
   harbor: ['water'],
+  // La bibliothèque, comme un campus : près de la montagne et des ruines.
+  library: ['mountain', 'ruins'],
 }
 
 /** Bonus d'une case favorite sous le bâtiment, puis par case favorite voisine (trois au plus). */

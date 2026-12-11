@@ -153,6 +153,14 @@ const ERRORS: Record<ApiError['code'], string> = {
   DECISION_LOCKED: 'Unifiez d’abord le territoire de votre village.',
   DECISION_COOLDOWN: 'Cette décision a déjà été prise récemment.',
   TITLE_REQUIRED: 'Cette décision demande un titre plus élevé.',
+  ERA_REQUIRED: 'Il faut atteindre une ère plus avancée.',
+  ERA_CAP: 'Ce bâtiment a atteint le plafond de votre ère : passez à l’ère suivante.',
+  LAST_ERA: 'Vous êtes à la dernière ère.',
+  SCIENCE_REQUIRED: 'Il vous manque du Savoir pour passer à l’ère suivante.',
+  IMPROVEMENT_NOT_FOUND: 'Aucun aménagement sur cette case.',
+  USE_IMPROVEMENTS: 'Ce bâtiment se bâtit en aménagements, case par case, sur votre territoire.',
+  NOT_AN_IMPROVEMENT: 'Ce bâtiment n’est pas un aménagement.',
+  CIV_ONLY: 'Réservé aux parties aux règles des ères.',
   TREATY: 'Un traité vous lie à ce seigneur : rompez-le d’abord, au risque du parjure.',
   WONDER_BUILT: 'Votre Merveille est déjà achevée.',
   WONDER_LOCKED: 'La Merveille demande une capitale plus développée.',
@@ -182,6 +190,7 @@ const DESCRIPTIONS: Record<Building, string> = {
   barracks: 'Entraîne et accélère votre armée',
   wall: 'Renforce la défense du village',
   harbor: 'Pêche, et construit les navires (sur la côte)',
+  library: 'Produit du Savoir, qui fait passer les ères',
 }
 
 /** Rôle de chaque unité, rappelé sur sa fiche. */

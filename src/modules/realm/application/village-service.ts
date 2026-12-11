@@ -517,7 +517,7 @@ export function createVillageService(
    * Fonde le village d'un joueur, sur un emplacement libre de la carte de sa partie, à l'écart
    * des villages qui y sont déjà. Un village déjà fondé est refusé par le domaine.
    */
-  async function foundVillage(userId: string, name: string, lifestyle?: Lifestyle) {
+  async function foundVillage(userId: string, name: string, lifestyle?: Lifestyle, civ = false) {
     const { game, world, seed } = await worldOf(userId)
     const home = chooseHome(await repo.homes(game), userId, seed, spacingsOf(game)) ?? undefined
     return execute(userId, {
@@ -527,6 +527,7 @@ export function createVillageService(
       world,
       seed,
       ...(lifestyle ? { lifestyle } : {}),
+      ...(civ ? { civ: true } : {}),
     })
   }
 

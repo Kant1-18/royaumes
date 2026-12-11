@@ -149,6 +149,12 @@ export const FoundVillageInput = z.object({
 })
 
 /** Corps attendu pour améliorer un bâtiment : un bâtiment du catalogue. */
+/** Corps attendu pour bâtir un aménagement (règles Civ) : sa sorte et sa case. */
+export const BuildImprovementInput = z.object({
+  building: z.enum(BUILDINGS),
+  tileId: z.string().regex(/^\d{1,3}-\d{1,3}$/),
+})
+
 export const UpgradeBuildingInput = z.object({
   building: z.enum(BUILDINGS),
   /** Case où poser le bâtiment, à sa construction (dans une partie). */

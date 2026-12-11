@@ -21,6 +21,8 @@ export interface LifestyleEffects {
   loot: number
   /** Délai avant de reprendre une décision. */
   cooldown: number
+  /** Savoir produit (règles Civ). */
+  science: number
   /** Coût de fondation d'une colonie. */
   colonyCost: number
   /** Traités que le joueur peut tenir en plus du nombre ordinaire. */
@@ -40,6 +42,7 @@ const NEUTRAL: LifestyleEffects = {
   tax: 1,
   loot: 1,
   cooldown: 1,
+  science: 1,
   colonyCost: 1,
   extraTreaties: 0,
   breakPenalty: 1,
@@ -51,7 +54,7 @@ const EFFECTS: Record<Lifestyle, Partial<LifestyleEffects>> = {
   stewardship: { production: 1.15, buildCost: 0.85, tax: 1.5 },
   diplomacy: { extraTreaties: 2, breakPenalty: 0.5 },
   intrigue: { loot: 1.25, seesArmies: true },
-  learning: { cooldown: 0.7, colonyCost: 0.8 },
+  learning: { cooldown: 0.7, colonyCost: 0.8, science: 1.3 },
 }
 
 /** Effets du mode de vie d'un joueur ; sans mode de vie (ancienne partie), aucun. */
@@ -79,6 +82,6 @@ export const LIFESTYLE_TEXTS: Record<Lifestyle, { name: string; bonus: string }>
   },
   learning: {
     name: 'Érudition',
-    bonus: 'Délais des décisions réduits de 30 %, colonies 20 % moins chères',
+    bonus: 'Délais des décisions réduits de 30 %, colonies 20 % moins chères, Savoir +30 %',
   },
 }

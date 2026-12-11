@@ -3,6 +3,7 @@ import type { AppEnv } from '@/platform/http/types'
 import { validateJson } from '@/platform/http/validate'
 import type { VillageService } from './application/village-service'
 import {
+  BuildImprovementInput,
   CustomizeVillageInput,
   type DomainError,
   FoundColonyInput,
@@ -47,6 +48,14 @@ const STATUS: Record<DomainError['code'], 404 | 409 | 422> = {
   SETTLER_RESERVED: 422,
   FLEET_REQUIRED: 422,
   TREATY: 409,
+  ERA_REQUIRED: 409,
+  ERA_CAP: 409,
+  LAST_ERA: 409,
+  SCIENCE_REQUIRED: 422,
+  IMPROVEMENT_NOT_FOUND: 404,
+  USE_IMPROVEMENTS: 409,
+  NOT_AN_IMPROVEMENT: 422,
+  CIV_ONLY: 409,
   TITLE_REQUIRED: 409,
   WONDER_BUILT: 409,
   WONDER_LOCKED: 409,
@@ -129,6 +138,34 @@ export function createRealmApi(
         const result = await service.foundVillage(c.var.userId, c.req.valid('json').name)
         return result.ok
           ? c.json({ view: result.view }, 201)
+          : c.json({ error: result.error }, STATUS[result.error.code])
+      })
+
+      // Règles Civ : aménagements sur le territoire, et passage des ères.
+      .post('/village/improvements', validateJson(BuildImprovementInput), async (c) => {
+        const { building, tileId } = c.req.valid('json')
+        const result = await service.execute(c.var.userId, {
+          type: 'BuildImprovement',
+          building,
+          tileId,
+        })
+        return result.ok
+          ? c.json({ view: result.view }, 201)
+          : c.json({ error: result.error }, STATUS[result.error.code])
+      })
+      .post('/village/improvements/:tileId/upgrade', async (c) => {
+        const result = await service.execute(c.var.userId, {
+          type: 'UpgradeImprovement',
+          tileId: c.req.param('tileId'),
+        })
+        return result.ok
+          ? c.json({ view: result.view })
+          : c.json({ error: result.error }, STATUS[result.error.code])
+      })
+      .post('/village/era', async (c) => {
+        const result = await service.execute(c.var.userId, { type: 'AdvanceEra' })
+        return result.ok
+          ? c.json({ view: result.view })
           : c.json({ error: result.error }, STATUS[result.error.code])
       })
 

@@ -40,6 +40,7 @@ describe('Village - fondation', () => {
       barracks: 0,
       wall: 0,
       harbor: 0,
+      library: 0,
     })
   })
 

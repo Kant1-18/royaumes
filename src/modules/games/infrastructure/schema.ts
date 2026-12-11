@@ -1,4 +1,4 @@
-import { bigint, integer, jsonb, pgSchema, primaryKey, text } from 'drizzle-orm/pg-core'
+import { bigint, boolean, integer, jsonb, pgSchema, primaryKey, text } from 'drizzle-orm/pg-core'
 
 /** Schéma PostgreSQL du module Parties : les parties et les sièges de leurs joueurs. */
 export const games = pgSchema('games')
@@ -20,6 +20,8 @@ export const gamesTable = games.table('games', {
   outcome: jsonb('outcome'),
   /** Conditions de victoire qui doivent durer (Empire, Hégémonie) : depuis quand. */
   claims: jsonb('claims').notNull().default({}),
+  /** Règles des ères (à la Civilization) : les parties créées depuis leur arrivée. */
+  civ: boolean('civ').notNull().default(false),
 })
 
 /** Sièges : un par joueur et par partie, avec son village et son mode de vie. */

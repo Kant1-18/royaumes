@@ -26,6 +26,8 @@ export interface GameRecord {
   outcome: GameView['outcome']
   /** Conditions de victoire qui doivent durer : depuis quand chaque seigneur les remplit. */
   claims?: Claims
+  /** Règles des ères (à la Civilization) : vrai pour les parties créées depuis leur arrivée. */
+  civ?: boolean
 }
 
 /** Siège enregistré. */
@@ -54,7 +56,7 @@ export interface GamesRepository {
 /** Ce que les autres modules fournissent au module Parties. */
 export interface GamesDeps {
   /** Fonde le village d'un nouveau siège, sur la carte de sa partie. */
-  foundVillage?: (seatId: string, name: string, lifestyle: Lifestyle) => Promise<void>
+  foundVillage?: (seatId: string, name: string, lifestyle: Lifestyle, civ: boolean) => Promise<void>
   /** Vrai si le compte a un village dans l'ancienne partie, archivée. */
   hasArchiveVillage?: (userId: string) => Promise<boolean>
   /** Graine d'une nouvelle carte de continents. */
@@ -161,7 +163,7 @@ export function createGamesService(repo: GamesRepository, deps: GamesDeps) {
       joinedAt: clock(),
     }
     if (!(await repo.addSeat(seat))) return { ok: false, error: { code: 'ALREADY_JOINED' } }
-    await deps.foundVillage?.(seat.seatId, input.villageName, input.lifestyle)
+    await deps.foundVillage?.(seat.seatId, input.villageName, input.lifestyle, game.civ === true)
     return { ok: true, value: toSeatView(seat) }
   }
 
@@ -177,6 +179,7 @@ export function createGamesService(repo: GamesRepository, deps: GamesDeps) {
       createdAt: now,
       endsAt: now + input.durationDays * 24 * 3_600_000,
       victories: input.victories,
+      civ: true,
       endedAt: null,
       outcome: null,
     }

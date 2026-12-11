@@ -60,8 +60,8 @@ export function createRealmModule({
     handlers: createRealmHandlers(service),
     personalData: createRealmPersonalData(service),
     /** Fonde le village d'un nouveau siège, sur la carte de sa partie (module Parties). */
-    async foundVillage(seatId: string, name: string, lifestyle: Lifestyle) {
-      const result = await service.foundVillage(seatId, name, lifestyle)
+    async foundVillage(seatId: string, name: string, lifestyle: Lifestyle, civ = false) {
+      const result = await service.foundVillage(seatId, name, lifestyle, civ)
       if (!result.ok) throw new Error(`Village non fondé : ${result.error.code}`)
     },
     /** Commerce et parjure d'un seigneur, annoncés par la Diplomatie. */

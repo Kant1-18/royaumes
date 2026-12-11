@@ -1,0 +1,1 @@
+ALTER TABLE "games"."games" ADD COLUMN "civ" boolean DEFAULT false NOT NULL;

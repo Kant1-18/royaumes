@@ -69,6 +69,22 @@ import {
   WONDER_COST,
   WONDER_LEVEL,
 } from './catalog'
+import {
+  BASE_SCIENCE,
+  BUILDING_ERA,
+  buildableTiles,
+  ERA_COSTS,
+  ERA_LEVEL_CAP,
+  ERAS,
+  IMPROVEMENTS,
+  type Improvement,
+  improvementCost,
+  improvementError,
+  improvementOutput,
+  isImprovement,
+  UNIT_ERA,
+  WONDER_ERA,
+} from './civ'
 import { effectsOf } from './lifestyle'
 import {
   addUnits,
@@ -196,6 +212,14 @@ export interface VillageState {
   wonderAt?: number
   /** Achats en or de chaque sorte d'unité : chacun renchérit le suivant. */
   instantUses?: Partial<Record<Unit, number>>
+  /** Règles Civ (nouvelles parties) : ères, Savoir, aménagements sur le territoire. */
+  civ?: true
+  /** Aménagements : bâtiments de production, par case, chacun à son niveau. */
+  improvements?: Record<string, Improvement>
+  /** Ère atteinte, par son rang (0 : Antiquité). */
+  era?: number
+  /** Savoir accumulé. */
+  science?: number
 }
 
 /** Village secondaire, aux bâtiments de production plafonnés par ceux du village principal. */
@@ -381,6 +405,7 @@ export const initialState: VillageState = {
     barracks: 0,
     wall: 0,
     harbor: 0,
+    library: 0,
   },
   asOf: 0,
   transfers: {},
@@ -416,7 +441,15 @@ export type VillageEvent =
         lifestyle?: Lifestyle
         /** Cases des bâtiments de départ, posés à la fondation de la capitale. */
         placements?: Partial<Record<Building, string>>
+        /** Règles Civ : les aménagements de départ, par case. */
+        civ?: true
+        improvements?: Record<string, Improvement>
       }
+    }
+  /** Passage à l'ère suivante, contre du Savoir et des ressources. */
+  | {
+      type: 'EraAdvanced'
+      data: { era: number; science: number; cost: Partial<Stock>; at: number }
     }
   /**
    * Nouvelle carte : le village est replacé, ses colonies et ses terres disparaissent, et ses
@@ -475,6 +508,11 @@ export type VillageEvent =
         at: number
         /** Construction d'un bâtiment posé sur la carte : sa case. */
         tileId?: string
+        /**
+         * Règles Civ : aménagement bâti ou amélioré, sa case et son propre niveau (toLevel est
+         * alors la somme des niveaux des aménagements de cette sorte).
+         */
+        improvement?: { tileId: string; level: number }
       }
     }
   // Mouvements de ressources demandés par un autre module (TD9). Chacun porte l'identifiant
@@ -697,7 +735,15 @@ export type VillageCommand =
       world?: number
       seed?: MapSeed
       lifestyle?: Lifestyle
+      /** Règles Civ : partie fondée après leur arrivée. */
+      civ?: boolean
     }
+  /** Règles Civ : bâtit un aménagement sur une case du territoire. */
+  | { type: 'BuildImprovement'; building: Building; tileId: string }
+  /** Règles Civ : améliore l'aménagement d'une case. */
+  | { type: 'UpgradeImprovement'; tileId: string }
+  /** Règles Civ : passe à l'ère suivante. */
+  | { type: 'AdvanceEra' }
   /** home absent : le village quitte la carte, jusqu'à ce que son joueur rejoigne la partie. */
   | { type: 'RelocateVillage'; world: number; seed: MapSeed; home?: Hex }
   /** Rejoint la partie en cours : home, case choisie par le service parmi les emplacements libres. */
@@ -945,6 +991,15 @@ export type DomainError =
   | { code: 'HARBOR_REQUIRED'; unit: Unit; level: number }
   /** Un traité interdit d'attaquer ce seigneur. */
   | { code: 'TREATY' }
+  /** Règles Civ : réservé à une ère plus avancée, plafond de l'ère, aménagement inconnu… */
+  | { code: 'ERA_REQUIRED'; era: number }
+  | { code: 'ERA_CAP'; max: number }
+  | { code: 'LAST_ERA' }
+  | { code: 'SCIENCE_REQUIRED'; missing: number }
+  | { code: 'IMPROVEMENT_NOT_FOUND' }
+  | { code: 'USE_IMPROVEMENTS' }
+  | { code: 'NOT_AN_IMPROVEMENT' }
+  | { code: 'CIV_ONLY' }
   /** La décision demande un rang de noblesse plus élevé. */
   | { code: 'TITLE_REQUIRED'; rank: number }
   /** Merveille : déjà achevée, ou capitale encore trop peu développée. */
@@ -980,6 +1035,15 @@ export function productionPerMinute(levels: Levels): Stock {
  * terrain de sa case et de ses voisines quand il est posé sur la carte.
  */
 export function capitalProduction(state: VillageState): Stock {
+  // Règles Civ : chaque aménagement produit selon son niveau et son terrain, tant que sa
+  // case reste au territoire du joueur.
+  if (state.civ) {
+    const rates = productionPerMinute({ ...state.levels, ...NO_IMPROVEMENT_LEVELS })
+    for (const { output } of activeImprovements(state)) {
+      if (output.resource !== 'science') rates[output.resource] += output.amount
+    }
+    return rates
+  }
   const rates = productionPerMinute(state.levels)
   if (!state.placements) return rates
   for (const [building, tileId] of Object.entries(state.placements)) {
@@ -990,6 +1054,50 @@ export function capitalProduction(state: VillageState): Stock {
     rates[produces] += perMinute * state.levels[building as Building] * bonus
   }
   return rates
+}
+
+/** Niveaux nuls pour les bâtiments de production : leurs aménagements produisent à leur place. */
+const NO_IMPROVEMENT_LEVELS = Object.fromEntries(IMPROVEMENTS.map((b) => [b, 0]))
+
+/** Cases déjà occupées : bâtiments posés, aménagements et colonies. */
+function occupiedTiles(state: VillageState): Set<string> {
+  return new Set([
+    ...(Object.values(state.placements ?? {}) as string[]),
+    ...Object.keys(state.improvements ?? {}),
+    ...Object.values(state.colonies).map((colony) => colony.tileId),
+  ])
+}
+
+/** Aménagements déjà bâtis d'une sorte : chacun renchérit le suivant. */
+const copiesOf = (state: VillageState, building: Building) =>
+  Object.values(state.improvements ?? {}).filter((i) => i.building === building).length
+
+/** Cases du territoire où le joueur bâtit : autour de sa capitale, et ses terres unifiées. */
+export function territoryOf(state: VillageState): Set<string> {
+  if (!state.home) return new Set()
+  const unified = Object.entries(state.territory)
+    .filter(([, tile]) => tile.held && tile.unified)
+    .map(([tileId]) => tileId)
+  return buildableTiles(state.home, unified)
+}
+
+/** Aménagements qui produisent : ceux dont la case est encore au territoire du joueur. */
+export function activeImprovements(state: VillageState) {
+  const territory = territoryOf(state)
+  return Object.entries(state.improvements ?? {}).flatMap(([tileId, improvement]) => {
+    const output = territory.has(tileId) ? improvementOutput(improvement, tileId, state.seed) : null
+    return output ? [{ tileId, improvement, output }] : []
+  })
+}
+
+/** Savoir produit par minute : celui de la capitale, et celui des bibliothèques. */
+export function scienceRate(state: VillageState): number {
+  if (!state.civ) return 0
+  let rate = BASE_SCIENCE
+  for (const { output } of activeImprovements(state)) {
+    if (output.resource === 'science') rate += output.amount
+  }
+  return rate * traits(state).science
 }
 
 /** Production par minute d'un village : ses bâtiments, ses colonies, puis les cases qu'il tient. */
@@ -1037,6 +1145,7 @@ export function accrue(state: VillageState, at: number): VillageState {
       stock[resource] += rates[resource] * (minutes + feasting * FEAST_BONUS)
     }
     current = { ...state, stock, asOf: at }
+    if (state.civ) current.science = (state.science ?? 0) + scienceRate(state) * minutes
   }
   // Les lots dont l'entraînement est terminé rejoignent l'armée, comme la production
   // rejoint le stock : sans événement, au moment où l'état est calculé.
@@ -1090,6 +1199,9 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
         seed: event.data.seed ?? 0,
         ...(event.data.lifestyle ? { lifestyle: event.data.lifestyle } : {}),
         ...(event.data.placements ? { placements: event.data.placements } : {}),
+        ...(event.data.civ
+          ? { civ: true as const, improvements: event.data.improvements ?? {}, era: 0, science: 0 }
+          : {}),
         stock: { ...STARTING_STOCK },
         levels: { ...STARTING_LEVELS },
         asOf: event.data.at,
@@ -1111,14 +1223,24 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
         ...current,
         stock,
         levels: { ...current.levels, [event.data.building]: event.data.toLevel },
-        ...(event.data.tileId
+        ...(event.data.improvement
           ? {
-              placements: {
-                ...(current.placements ?? {}),
-                [event.data.building]: event.data.tileId,
+              improvements: {
+                ...(current.improvements ?? {}),
+                [event.data.improvement.tileId]: {
+                  building: event.data.building,
+                  level: event.data.improvement.level,
+                },
               },
             }
-          : {}),
+          : event.data.tileId
+            ? {
+                placements: {
+                  ...(current.placements ?? {}),
+                  [event.data.building]: event.data.tileId,
+                },
+              }
+            : {}),
       }
     }
 
@@ -1405,6 +1527,16 @@ export function evolve(state: VillageState, event: VillageEvent): VillageState {
         settled: {},
         colonies: {},
         rank: 0,
+      }
+    }
+
+    case 'EraAdvanced': {
+      const current = accrue(state, event.data.at)
+      return {
+        ...current,
+        era: event.data.era,
+        science: (current.science ?? 0) - event.data.science,
+        stock: addTo(current.stock, event.data.cost, -1),
       }
     }
 
@@ -1996,8 +2128,29 @@ export function decide(state: VillageState, command: VillageCommand, now: number
               ...(command.home ? { home: command.home } : {}),
               ...(command.world ? { world: command.world, seed: command.seed ?? 0 } : {}),
               ...(command.lifestyle ? { lifestyle: command.lifestyle } : {}),
+              // Règles Civ : les bâtiments de départ sont des aménagements, posés au mieux.
+              ...(command.home && command.civ
+                ? {
+                    civ: true as const,
+                    improvements: Object.fromEntries(
+                      Object.entries(
+                        autoPlace(
+                          BUILDINGS.filter((b) => STARTING_LEVELS[b] > 0 && isImprovement(b)),
+                          command.home,
+                          command.seed ?? 0,
+                        ),
+                      ).map(([building, tileId]) => [
+                        tileId as string,
+                        {
+                          building: building as Building,
+                          level: STARTING_LEVELS[building as Building],
+                        },
+                      ]),
+                    ),
+                  }
+                : {}),
               // Les bâtiments de départ sont posés au mieux autour de la capitale.
-              ...(command.home && placesBuildings(command.seed ?? 0)
+              ...(command.home && !command.civ && placesBuildings(command.seed ?? 0)
                 ? {
                     placements: autoPlace(
                       BUILDINGS.filter(
@@ -2019,6 +2172,18 @@ export function decide(state: VillageState, command: VillageCommand, now: number
       if (level >= MAX_LEVEL) {
         return { ok: false, error: { code: 'MAX_LEVEL_REACHED', building: command.building } }
       }
+      // Règles Civ : les bâtiments de production sont des aménagements ; les autres suivent
+      // l'ère, et se posent sur le territoire.
+      if (state.civ) {
+        if (isImprovement(command.building))
+          return { ok: false, error: { code: 'USE_IMPROVEMENTS' } }
+        const era = state.era ?? 0
+        if (BUILDING_ERA[command.building] > era) {
+          return { ok: false, error: { code: 'ERA_REQUIRED', era: BUILDING_ERA[command.building] } }
+        }
+        const max = ERA_LEVEL_CAP[era] ?? MAX_LEVEL
+        if (level >= max) return { ok: false, error: { code: 'ERA_CAP', max } }
+      }
       // Dans une partie, un bâtiment se pose sur une case proche de la capitale, à sa
       // construction : son terrain, et celui de ses voisines, en augmentent la production.
       const { building } = command
@@ -2032,13 +2197,16 @@ export function decide(state: VillageState, command: VillageCommand, now: number
           ...(Object.values(state.placements ?? {}) as string[]),
           ...Object.values(state.colonies).map((colony) => colony.tileId),
         ]
-        const reason = placementError(
-          building,
-          command.tileId,
-          homeOf(state, ''),
-          state.seed,
-          taken,
-        )
+        const reason = state.civ
+          ? improvementError(
+              building,
+              command.tileId,
+              homeOf(state, ''),
+              state.seed,
+              occupiedTiles(state),
+              territoryOf(state),
+            )
+          : placementError(building, command.tileId, homeOf(state, ''), state.seed, taken)
         if (reason) return { ok: false, error: { code: 'PLACEMENT_INVALID', reason } }
       }
       // Le stock est évalué à l'instant de la commande, production comprise.
@@ -2091,6 +2259,9 @@ export function decide(state: VillageState, command: VillageCommand, now: number
       const required = UNIT_CATALOG[unit].barracks
       if (state.levels.barracks < required) {
         return { ok: false, error: { code: 'BARRACKS_REQUIRED', unit, level: required } }
+      }
+      if (state.civ && UNIT_ERA[unit] > (state.era ?? 0)) {
+        return { ok: false, error: { code: 'ERA_REQUIRED', era: UNIT_ERA[unit] } }
       }
       const harbor = UNIT_CATALOG[unit].harbor ?? 0
       if (state.levels.harbor < harbor) {
@@ -2451,10 +2622,117 @@ export function decide(state: VillageState, command: VillageCommand, now: number
       }
     }
 
+    case 'BuildImprovement': {
+      if (!state.founded) return { ok: false, error: { code: 'NOT_FOUNDED' } }
+      if (!state.civ || !state.home) return { ok: false, error: { code: 'CIV_ONLY' } }
+      const { building, tileId } = command
+      if (!isImprovement(building)) return { ok: false, error: { code: 'NOT_AN_IMPROVEMENT' } }
+      const era = state.era ?? 0
+      if (BUILDING_ERA[building] > era) {
+        return { ok: false, error: { code: 'ERA_REQUIRED', era: BUILDING_ERA[building] } }
+      }
+      const reason = improvementError(
+        building,
+        tileId,
+        state.home,
+        state.seed,
+        occupiedTiles(state),
+        territoryOf(state),
+      )
+      if (reason) return { ok: false, error: { code: 'PLACEMENT_INVALID', reason } }
+      const current = accrue(state, now)
+      const cost = improvementCost(building, 1, copiesOf(state, building), traits(state).buildCost)
+      const missing = missingFor(current.stock, cost)
+      if (Object.keys(missing).length > 0) {
+        return { ok: false, error: { code: 'INSUFFICIENT_RESOURCES', missing } }
+      }
+      return {
+        ok: true,
+        events: [
+          {
+            type: 'BuildingUpgraded',
+            data: {
+              building,
+              toLevel: state.levels[building] + 1,
+              cost,
+              at: now,
+              improvement: { tileId, level: 1 },
+            },
+          },
+        ],
+      }
+    }
+
+    case 'UpgradeImprovement': {
+      if (!state.founded) return { ok: false, error: { code: 'NOT_FOUNDED' } }
+      const improvement = state.improvements?.[command.tileId]
+      if (!state.civ || !improvement) {
+        return { ok: false, error: { code: 'IMPROVEMENT_NOT_FOUND' } }
+      }
+      const max = ERA_LEVEL_CAP[state.era ?? 0] ?? MAX_LEVEL
+      if (improvement.level >= max) return { ok: false, error: { code: 'ERA_CAP', max } }
+      const current = accrue(state, now)
+      const cost = improvementCost(
+        improvement.building,
+        improvement.level + 1,
+        copiesOf(state, improvement.building) - 1,
+        traits(state).buildCost,
+      )
+      const missing = missingFor(current.stock, cost)
+      if (Object.keys(missing).length > 0) {
+        return { ok: false, error: { code: 'INSUFFICIENT_RESOURCES', missing } }
+      }
+      return {
+        ok: true,
+        events: [
+          {
+            type: 'BuildingUpgraded',
+            data: {
+              building: improvement.building,
+              toLevel: state.levels[improvement.building] + 1,
+              cost,
+              at: now,
+              improvement: { tileId: command.tileId, level: improvement.level + 1 },
+            },
+          },
+        ],
+      }
+    }
+
+    case 'AdvanceEra': {
+      if (!state.founded) return { ok: false, error: { code: 'NOT_FOUNDED' } }
+      if (!state.civ) return { ok: false, error: { code: 'CIV_ONLY' } }
+      const next = (state.era ?? 0) + 1
+      const price = ERA_COSTS[next]
+      if (!price || next >= ERAS.length) return { ok: false, error: { code: 'LAST_ERA' } }
+      const current = accrue(state, now)
+      const lack = price.science - (current.science ?? 0)
+      if (lack > 0)
+        return { ok: false, error: { code: 'SCIENCE_REQUIRED', missing: Math.ceil(lack) } }
+      const missing = missingFor(current.stock, price.cost)
+      if (Object.keys(missing).length > 0) {
+        return { ok: false, error: { code: 'INSUFFICIENT_RESOURCES', missing } }
+      }
+      return {
+        ok: true,
+        events: [
+          {
+            type: 'EraAdvanced',
+            data: { era: next, science: price.science, cost: price.cost, at: now },
+          },
+        ],
+      }
+    }
+
     case 'BuildWonder': {
       if (!state.founded) return { ok: false, error: { code: 'NOT_FOUNDED' } }
       if (state.wonderAt) return { ok: false, error: { code: 'WONDER_BUILT' } }
-      const lacking = WONDER_BUILDINGS.filter((b) => state.levels[b] < WONDER_LEVEL)
+      if (state.civ && (state.era ?? 0) < WONDER_ERA) {
+        return { ok: false, error: { code: 'ERA_REQUIRED', era: WONDER_ERA } }
+      }
+      const lacking = state.civ
+        ? []
+        : WONDER_BUILDINGS.filter((b) => state.levels[b] < WONDER_LEVEL)
       if (lacking.length > 0) {
         return { ok: false, error: { code: 'WONDER_LOCKED', level: WONDER_LEVEL } }
       }
@@ -2937,6 +3215,8 @@ export interface VillageView {
   placesBuildings: boolean
   /** Mode de vie du seigneur, choisi à l'entrée dans la partie ; null dans l'ancienne partie. */
   lifestyle: Lifestyle | null
+  /** Règles Civ : ère, Savoir, aménagements et territoire constructible ; null sinon. */
+  civ: CivView | null
   /** Village conquis par un autre joueur : à replacer en rejoignant la carte. */
   ousted: boolean
   name: string
@@ -3033,6 +3313,69 @@ function colonyView(colony: Colony, mainLevels: Levels, discount = 1): ColonyVie
   }
 }
 
+/** Règles Civ, telles que l'interface les présente. */
+export interface CivView {
+  era: number
+  science: number
+  sciencePerMinute: number
+  /** Passage à l'ère suivante ; null à la dernière. */
+  nextEra: { era: number; science: number; cost: Partial<Stock> } | null
+  /** Niveau maximal d'un bâtiment à l'ère atteinte. */
+  levelCap: number
+  /** Aménagements, par case : leur production, leur prochain coût (null au plafond). */
+  improvements: {
+    tileId: string
+    building: Building
+    level: number
+    active: boolean
+    output: number
+    nextCost: Partial<Stock> | null
+  }[]
+  /** Coût d'un nouvel aménagement de chaque sorte (null : pas encore débloqué). */
+  buildCosts: Partial<Record<Building, Partial<Stock> | null>>
+  /** Cases où le joueur peut bâtir. */
+  territory: string[]
+}
+
+function civView(state: VillageState): CivView {
+  const era = state.era ?? 0
+  const cap = ERA_LEVEL_CAP[era] ?? MAX_LEVEL
+  const active = new Map(activeImprovements(state).map((a) => [a.tileId, a.output.amount]))
+  const discount = traits(state).buildCost
+  const next = ERA_COSTS[era + 1]
+  return {
+    era,
+    science: state.science ?? 0,
+    sciencePerMinute: scienceRate(state),
+    nextEra: next ? { era: era + 1, science: next.science, cost: next.cost } : null,
+    levelCap: cap,
+    improvements: Object.entries(state.improvements ?? {}).map(([tileId, improvement]) => ({
+      tileId,
+      ...improvement,
+      active: active.has(tileId),
+      output: active.get(tileId) ?? 0,
+      nextCost:
+        improvement.level >= cap
+          ? null
+          : improvementCost(
+              improvement.building,
+              improvement.level + 1,
+              copiesOf(state, improvement.building) - 1,
+              discount,
+            ),
+    })),
+    buildCosts: Object.fromEntries(
+      IMPROVEMENTS.map((building) => [
+        building,
+        BUILDING_ERA[building] > era
+          ? null
+          : improvementCost(building, 1, copiesOf(state, building), discount),
+      ]),
+    ),
+    territory: [...territoryOf(state)],
+  }
+}
+
 export function toView(state: VillageState, now: number): VillageView {
   const current = accrue(state, now)
   const nextCosts = {} as Record<Building, Partial<Stock> | null>
@@ -3044,6 +3387,7 @@ export function toView(state: VillageState, now: number): VillageView {
   return {
     name: current.name,
     lifestyle: current.lifestyle ?? null,
+    civ: current.civ ? civView(current) : null,
     home: current.home,
     unplaced: current.unplaced === true,
     placements: current.placements ?? {},
