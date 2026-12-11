@@ -178,6 +178,27 @@ export interface UnificationStatus {
 export interface TerritoryMap {
   position: number
   tiles: OwnedTile[]
+  /** Armées en route dans la partie, de tous ses joueurs. */
+  marches: MarchView[]
+}
+
+/** Armée en route, telle que tous les joueurs de la partie la voient. */
+export interface MarchView {
+  expeditionId: string
+  playerId: string
+  playerName: string
+  /** Cases du chemin, la case visée en dernier. */
+  path: string[]
+  stepMs: number
+  startedAt: number
+  /** Dernière case atteinte ; -1 avant le premier pas. */
+  index: number
+  status: 'marching' | 'halted' | 'recalled'
+  /** Effectif de l'armée. */
+  units: number
+  returnsAt: number | null
+  raid: boolean
+  settle: boolean
 }
 
 /** Garnison d'une case, détaillée pour son seul propriétaire. */

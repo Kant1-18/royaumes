@@ -1,5 +1,5 @@
 import type { NewMessage } from '@/platform/outbox/outbox'
-import type { OwnedTile } from '../contracts'
+import type { MarchView, OwnedTile } from '../contracts'
 import type { MarchEvent, MarchState } from '../domain/march'
 import type { NobilityEvent, NobilityState, SiteKind } from '../domain/nobility'
 import type { TileEvent, TileState } from '../domain/tile'
@@ -27,7 +27,7 @@ export interface TileRepository {
 /** Lecture des cases tenues, tirée de la projection du Territoire. */
 export interface TerritoryReader {
   /** Cases tenues d'une partie, avec leurs identifiants nus. */
-  map(game: string): Promise<{ position: number; tiles: OwnedTile[] }>
+  map(game: string): Promise<{ position: number; tiles: OwnedTile[]; marches?: MarchView[] }>
 }
 
 /**

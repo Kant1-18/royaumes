@@ -10,7 +10,7 @@ import {
   useState,
 } from 'react'
 import type { MapColony, MapVillage } from '@/modules/map/contracts'
-import type { OwnedTile } from '@/modules/territory/contracts'
+import type { MarchView, OwnedTile } from '@/modules/territory/contracts'
 import { type IconName, IconPaths } from '@/ui/icons'
 import { motion } from '@/ui/motion'
 import {
@@ -352,6 +352,8 @@ export interface HexMapProps {
   buildings?: { tileId: string; icon: string; label: string }[]
   /** Règles des ères : les ressources spéciales sont montrées sur la carte. */
   specials?: boolean
+  /** Armées en route des autres seigneurs de la partie. */
+  foreign?: MarchView[]
 }
 
 /**
@@ -375,6 +377,7 @@ export function HexMap({
   highlight = [],
   buildings = [],
   specials = false,
+  foreign = [],
 }: HexMapProps) {
   // Le premier lieu est le village du joueur, à la case choisie à sa fondation.
   const home = settlements[0]?.hex ?? coordinatesOf(me)
@@ -794,6 +797,46 @@ export function HexMap({
                   y={pos.y}
                   color={recalled ? '#5b6b7a' : '#c98a1e'}
                   icon={recalled ? 'white-flag' : 'flag'}
+                />
+              </g>
+            )
+          })}
+
+          {/* Armées des autres seigneurs, en route, aux couleurs de leur bannière. */}
+          {foreign.map((march) => {
+            const points = march.path
+              .map(hexOf)
+              .filter((h): h is Hex => h !== null)
+              .map(hexCenter)
+            if (points.length === 0) return null
+            // Pas accomplis : l'armée atteint la première case après un pas.
+            const moving = march.status === 'marching'
+            const done = moving ? (now - march.startedAt) / march.stepMs - 1 : march.index
+            const pos = pointAlong(points, Math.max(0, Math.min(points.length - 1, done)))
+            const banner = villages.find((v) => v.playerId === march.playerId)?.banner
+            const color =
+              march.status === 'recalled' ? '#5b6b7a' : banner ? BANNER_COLORS[banner] : '#7a3fb0'
+            return (
+              <g key={march.expeditionId} opacity={march.status === 'recalled' ? 0.7 : 0.95}>
+                <title>
+                  {`${march.playerName} · ${march.units} unité${march.units > 1 ? 's' : ''}${
+                    march.raid ? ' · raid' : march.settle ? ' · colon' : ''
+                  }${march.status === 'recalled' ? ' · rappelée' : ''}`}
+                </title>
+                <polyline
+                  points={points.map((p) => `${p.x},${p.y}`).join(' ')}
+                  fill="none"
+                  stroke={color}
+                  strokeWidth="0.1"
+                  strokeLinejoin="round"
+                  strokeDasharray="0.2 0.25"
+                  opacity="0.8"
+                />
+                <Token
+                  x={pos.x}
+                  y={pos.y}
+                  color={color}
+                  icon={march.raid ? 'swords' : march.settle ? 'houses' : 'flag'}
                 />
               </g>
             )

@@ -3,7 +3,9 @@ import { ARCHIVE_GAME, qualify, unqualify } from '@/modules/games/contracts'
 import type { Db } from '@/platform/db/client'
 import type { ProjectionRunner } from '@/platform/projection/projection'
 import type { TerritoryReader } from '../application/ports'
-import { tiles } from './schema'
+import type { MarchView } from '../contracts'
+import { marchesProjection } from './marches-projection'
+import { marches, tiles } from './schema'
 import { territoryProjection } from './territory-projection'
 
 /** Adaptateur du port TerritoryReader, fondé sur la table des cases tenues. */
@@ -31,9 +33,24 @@ export function createDrizzleTerritoryReader(
             ? notLike(tiles.tileId, '%~%')
             : like(tiles.tileId, `${qualify(game, '')}%`),
         )
+      // Armées en route de la partie : leur joueur porte l'identifiant de la partie.
+      await projections.catchUp(marchesProjection)
+      const moving = await db
+        .select()
+        .from(marches)
+        .where(
+          game === ARCHIVE_GAME
+            ? notLike(marches.playerId, '%~%')
+            : like(marches.playerId, `${qualify(game, '')}%`),
+        )
       return {
         position,
         tiles: rows.map((row) => ({ ...row, tileId: unqualify(row.tileId) })),
+        marches: moving.map((row) => ({
+          ...row,
+          path: row.path as string[],
+          status: row.status as MarchView['status'],
+        })),
       }
     },
   }

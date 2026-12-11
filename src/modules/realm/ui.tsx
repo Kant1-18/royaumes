@@ -3263,6 +3263,7 @@ export function WarScreen({ userId }: { userId: string }) {
             tiles={tiles}
             campaigns={view.campaigns}
             expeditions={view.expeditions}
+            foreign={(territory?.marches ?? []).filter((m) => m.playerId !== userId)}
             me={userId}
             now={now}
             seed={seed}

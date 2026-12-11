@@ -17,6 +17,7 @@ import {
   createEventStoreNobilityRepository,
   createEventStoreTileRepository,
 } from './infrastructure/event-store-tile-repository'
+import { MARCH_EVENT_TYPES } from './infrastructure/marches-projection'
 import { territoryProjection } from './infrastructure/territory-projection'
 import { createTerritoryHandlers } from './messages'
 import { createTerritoryPersonalData } from './personal-data'
@@ -60,7 +61,8 @@ export function createTerritoryModule(deps: TerritoryModuleDeps) {
     prefix: TERRITORY_CHANNEL,
     canSubscribe: (channel) => channel === TERRITORY_CHANNEL,
     redact: true,
-    global: { types: territoryProjection.eventTypes },
+    // Les cases et les marches : la carte de chacun suit aussi les armées des autres.
+    global: { types: [...territoryProjection.eventTypes, ...MARCH_EVENT_TYPES] },
   }
 
   return {

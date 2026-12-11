@@ -41,6 +41,7 @@ import {
   type MarchEngaged,
   type MarchStep,
   TERRITORY_TOPICS,
+  type TerritoryMap,
   type TileDetail,
   type TransferTile,
   type UnificationStatus,
@@ -1271,7 +1272,11 @@ export function createTerritoryService(
     conquer,
     transferTile,
     /** Carte du territoire de la partie d'un joueur. */
-    map: (playerId: string) => scopeOf(playerId).map(),
+    /** Carte du territoire de la partie du joueur : cases tenues et armées en route. */
+    map: async (playerId: string): Promise<TerritoryMap> => {
+      const map = await scopeOf(playerId).map()
+      return { ...map, marches: map.marches ?? [] }
+    },
   }
 }
 

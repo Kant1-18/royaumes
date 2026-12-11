@@ -13,6 +13,7 @@ import {
   type VillageView,
 } from '@/modules/realm/contracts'
 import type { TerritoryMap } from '@/modules/territory/contracts'
+import { createEventStore, type NewEvent } from '@/platform/event-store/event-store'
 import { createTestApi } from './testing'
 
 type TestApi = Awaited<ReturnType<typeof createTestApi>>
@@ -237,5 +238,39 @@ describe('API du territoire', () => {
       units: { soldier: 1 },
     })
     expect(res.status).toBe(422)
+  })
+})
+
+describe('Armées en route', () => {
+  it('montre aux autres joueurs les armées en marche, et les retire à leur arrivée', async () => {
+    const api = await createTestApi()
+    await arm(api, 'alice', 'Valombre', 3)
+    await arm(api, NINA, 'Brumeval', 1)
+    const store = createEventStore(api.db)
+    const march = {
+      expeditionId: 'm1',
+      playerId: 'alice',
+      playerName: 'Valombre',
+      tileId: '30-20',
+      units: { soldier: 3 },
+      path: ['31-20', '30-20'],
+      stepMs: 60_000,
+      startedAt: Date.UTC(2026, 0, 1),
+      world: 0,
+      raid: { defenderId: NINA },
+    }
+    await store.append('march-m1', 0, [
+      { type: 'MarchStarted', data: { ...march, at: march.startedAt } } as unknown as NewEvent,
+    ])
+    const seen = (await (await api.get('/api/territory', NINA)).json()) as TerritoryMap
+    expect(seen.marches).toMatchObject([
+      { playerId: 'alice', playerName: 'Valombre', units: 3, raid: true, status: 'marching' },
+    ])
+    await store.append('march-m1', 1, [
+      { type: 'MarchEnded', data: { index: 1, at: march.startedAt } } as unknown as NewEvent,
+    ])
+    expect(
+      ((await (await api.get('/api/territory', NINA)).json()) as TerritoryMap).marches,
+    ).toEqual([])
   })
 })
