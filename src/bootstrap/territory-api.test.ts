@@ -266,6 +266,10 @@ describe('Armées en route', () => {
     expect(seen.marches).toMatchObject([
       { playerId: 'alice', playerName: 'Valombre', units: 3, raid: true, status: 'marching' },
     ])
+    // Sans mode de vie Intrigue, Nina n'en voit que l'effectif ; Alice, sa composition.
+    expect(seen.marches[0]?.detail).toBeNull()
+    const own = (await (await api.get('/api/territory')).json()) as TerritoryMap
+    expect(own.marches[0]?.detail).toEqual({ soldier: 3 })
     await store.append('march-m1', 1, [
       { type: 'MarchEnded', data: { index: 1, at: march.startedAt } } as unknown as NewEvent,
     ])

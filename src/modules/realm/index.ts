@@ -8,6 +8,7 @@ import type { ChannelPolicy } from '@/platform/realtime/channel-policy'
 import { createRealmApi } from './api'
 import { createVillageService, type Relations } from './application/village-service'
 import { type Lifestyle, villageChannel } from './contracts'
+import { effectsOf } from './domain/lifestyle'
 import { createEventStoreVillageRepository } from './infrastructure/event-store-village-repository'
 import { createRealmHandlers } from './messages'
 import { createRealmPersonalData } from './personal-data'
@@ -70,6 +71,11 @@ export function createRealmModule({
     },
     /** Tribut d'un vassal : une part de ses ressources passe à son suzerain. */
     tribute: service.tribute,
+    /** Vrai si le seigneur voit le détail des troupes ennemies : le mode de vie Intrigue. */
+    async spies(seatId: string) {
+      const view = await service.getView(seatId)
+      return effectsOf(view?.lifestyle ?? null).seesArmies
+    },
     /** Ce que le juge des victoires sait d'un village : capitale debout, Merveille achevée. */
     async standing(seatId: string) {
       const view = await service.getView(seatId)

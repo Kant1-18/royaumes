@@ -37,6 +37,8 @@ export interface TerritoryModuleDeps {
   seedOf?: (game: string) => Promise<number | null>
   /** Traités entre seigneurs, fournis par la Diplomatie. */
   pacts?: Pacts
+  /** Vrai si le joueur voit le détail des troupes ennemies (Intrigue), d'après le Village. */
+  spies?: (playerId: string) => Promise<boolean>
 }
 
 /** Fabrique du module : assemble les adaptateurs, le service, l'API et les gestionnaires. */
@@ -53,6 +55,7 @@ export function createTerritoryModule(deps: TerritoryModuleDeps) {
     sites,
     nobility,
     ...(deps.pacts ? { pacts: deps.pacts } : {}),
+    ...(deps.spies ? { spies: deps.spies } : {}),
   })
 
   // Canal du territoire : global et discret, comme celui des Succès. Il annonce chaque

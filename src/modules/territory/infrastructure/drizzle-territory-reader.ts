@@ -49,6 +49,7 @@ export function createDrizzleTerritoryReader(
         marches: moving.map((row) => ({
           ...row,
           path: row.path as string[],
+          detail: (row.detail ?? null) as Record<string, number> | null,
           status: row.status as MarchView['status'],
         })),
       }

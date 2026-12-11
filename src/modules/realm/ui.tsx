@@ -2815,8 +2815,13 @@ export function WarScreen({ userId }: { userId: string }) {
         ) : (
           claimable && <p className="tile-owner">Terre libre</p>
         )}
-        {isMine && detail?.units && (
+        {detail?.units && (
           <div className="costs">
+            {!isMine && (
+              <span className="muted">
+                <Icon name="key" /> Vos espions :
+              </span>
+            )}
             {Object.entries(detail.units).map(([u, n]) => (
               <span key={u} className="cost">
                 <Entity kind={u} /> {n}

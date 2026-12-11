@@ -402,9 +402,12 @@ export function createTerritoryService(
     sites,
     nobility,
     pacts = NO_PACTS,
+    spies,
   }: {
     /** Traités entre seigneurs, fournis par la Diplomatie. */
     pacts?: Pacts
+    /** Vrai si le joueur voit le détail des troupes ennemies (Intrigue), d'après le Village. */
+    spies?: (playerId: string) => Promise<boolean>
     dispatch?: () => Promise<unknown>
     clock?: () => number
     marches?: MarchRepository
@@ -1238,19 +1241,23 @@ export function createTerritoryService(
   }
 
   /** Détail d'une case : la garnison n'est détaillée que pour son propriétaire. */
+  /** Vrai si le joueur voit le détail des troupes ennemies. */
+  const canSpy = async (playerId: string) => (spies ? spies(playerId).catch(() => false) : false)
+
   async function detail(playerId: string, tileId: string): Promise<TileDetail | null> {
     const g = scopeOf(playerId)
     if (!hexOf(tileId)) return null
     const { state } = await g.load(tileId)
     if (!state.owner) return null
     const mine = state.owner.id === playerId
+    const sees = mine || (await canSpy(playerId))
     return {
       tileId,
       ownerId: state.owner.id,
       ownerName: state.owner.name,
       garrison: headcount(state.garrison),
       unified: state.unified === true,
-      units: mine ? state.garrison : null,
+      units: sees ? state.garrison : null,
     }
   }
 
@@ -1275,7 +1282,14 @@ export function createTerritoryService(
     /** Carte du territoire de la partie du joueur : cases tenues et armées en route. */
     map: async (playerId: string): Promise<TerritoryMap> => {
       const map = await scopeOf(playerId).map()
-      return { ...map, marches: map.marches ?? [] }
+      // La composition d'une armée n'est montrée qu'à son seigneur, et aux espions.
+      const sees = map.marches?.length ? await canSpy(playerId) : false
+      return {
+        ...map,
+        marches: (map.marches ?? []).map((march) =>
+          sees || march.playerId === playerId ? march : { ...march, detail: null },
+        ),
+      }
     },
   }
 }

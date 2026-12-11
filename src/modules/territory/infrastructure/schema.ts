@@ -29,6 +29,8 @@ export const marches = territory.table('marches', {
   /** marching, halted ou recalled ; la marche finie est retirée. */
   status: text('status').notNull(),
   units: integer('units').notNull(),
+  /** Composition de l'armée : montrée à son seigneur, et aux espions (Intrigue). */
+  detail: jsonb('detail'),
   /** Rappel : instant du retour au point de départ. */
   returnsAt: bigint('returns_at', { mode: 'number' }),
   /** Raid contre un village, ou colon en route. */

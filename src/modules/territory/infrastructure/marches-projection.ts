@@ -23,7 +23,8 @@ export const MARCH_EVENT_TYPES: MarchEvent['type'][] = [
  */
 export const marchesProjection: Projection = {
   name: 'territory-marches',
-  version: 1,
+  // Version 2 : la composition des armées, pour leur seigneur et les espions.
+  version: 2,
   eventTypes: MARCH_EVENT_TYPES,
 
   async apply(stored, tx) {
@@ -43,6 +44,7 @@ export const marchesProjection: Projection = {
           index: -1,
           status: 'marching',
           units: headcount(data.units),
+          detail: data.units,
           returnsAt: null,
           raid: data.raid !== undefined,
           settle: data.settle !== undefined,
@@ -62,7 +64,11 @@ export const marchesProjection: Projection = {
       case 'MarchFought':
         await tx
           .update(marches)
-          .set({ index: event.data.index, units: headcount(event.data.units) })
+          .set({
+            index: event.data.index,
+            units: headcount(event.data.units),
+            detail: event.data.units,
+          })
           .where(where)
         return
       case 'MarchRecalled':

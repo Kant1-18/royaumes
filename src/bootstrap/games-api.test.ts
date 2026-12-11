@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import type { GameView, SeatView } from '@/modules/games/contracts'
 import type { WorldMap } from '@/modules/map/contracts'
 import { hexDistance, type VillageView } from '@/modules/realm/contracts'
+import type { TerritoryMap } from '@/modules/territory/contracts'
+import { createEventStore, type NewEvent } from '@/platform/event-store/event-store'
 import { createTestApi, TEST_CRON_SECRET } from './testing'
 
 type TestApi = Awaited<ReturnType<typeof createTestApi>>
@@ -136,6 +138,47 @@ describe('Parties', () => {
       units: { soldier: 1 },
     })
     expect((await raid.json()).error.code).toBe('NOT_ENOUGH_UNITS')
+  })
+
+  it('montre la composition des armées ennemies aux seuls espions (Intrigue)', async () => {
+    const api = await createTestApi()
+    const seat = await createGame(api, 'alice', 'Espions')
+    await call(api, 'POST', `/api/games/${seat.gameId}/join`, 'bob', undefined, {
+      villageName: 'Brumeval',
+      lifestyle: 'intrigue',
+    })
+    await call(
+      api,
+      'POST',
+      `/api/games/${seat.gameId}/join`,
+      'carol',
+      undefined,
+      seatInput('Cendrelac'),
+    )
+    const startedAt = Date.UTC(2026, 0, 1)
+    await createEventStore(api.db).append('march-m1', 0, [
+      {
+        type: 'MarchStarted',
+        data: {
+          expeditionId: 'm1',
+          playerId: seat.seatId,
+          playerName: 'Village de alice',
+          tileId: '30-20',
+          units: { soldier: 4, archer: 2 },
+          path: ['31-20', '30-20'],
+          stepMs: 60_000,
+          startedAt,
+          world: 1,
+          at: startedAt,
+        },
+      } as unknown as NewEvent,
+    ])
+    const marchesOf = async (user: string) =>
+      ((await (await call(api, 'GET', '/api/territory', user, seat.gameId)).json()) as TerritoryMap)
+        .marches
+    expect(await marchesOf('bob')).toMatchObject([{ units: 6, detail: { soldier: 4, archer: 2 } }])
+    expect(await marchesOf('carol')).toMatchObject([{ units: 6, detail: null }])
+    expect(await marchesOf('alice')).toMatchObject([{ detail: { soldier: 4, archer: 2 } }])
   })
 
   it('proclame le vainqueur au Prestige quand la partie arrive à son terme', async () => {

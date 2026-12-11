@@ -199,6 +199,7 @@ export function createApi({
     clock,
     seedOf,
     pacts: diplomacy.relations,
+    ...('spies' in realm ? { spies: realm.spies } : {}),
   })
 
   // La Forge déclenche elle aussi la distribution après ses commandes et ses consultations.

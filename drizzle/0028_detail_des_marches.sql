@@ -1,0 +1,1 @@
+ALTER TABLE "territory"."marches" ADD COLUMN "detail" jsonb;

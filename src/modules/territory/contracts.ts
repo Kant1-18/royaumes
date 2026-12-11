@@ -196,6 +196,8 @@ export interface MarchView {
   status: 'marching' | 'halted' | 'recalled'
   /** Effectif de l'armée. */
   units: number
+  /** Composition de l'armée : pour son seigneur, et pour les espions (Intrigue) ; null sinon. */
+  detail: Record<string, number> | null
   returnsAt: number | null
   raid: boolean
   settle: boolean

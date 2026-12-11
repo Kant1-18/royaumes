@@ -13,6 +13,7 @@ import type { MapColony, MapVillage } from '@/modules/map/contracts'
 import type { MarchView, OwnedTile } from '@/modules/territory/contracts'
 import { type IconName, IconPaths } from '@/ui/icons'
 import { motion } from '@/ui/motion'
+import { look } from '@/ui/theme'
 import {
   BANNER_COLORS,
   type Campaign,
@@ -821,7 +822,14 @@ export function HexMap({
                 <title>
                   {`${march.playerName} · ${march.units} unité${march.units > 1 ? 's' : ''}${
                     march.raid ? ' · raid' : march.settle ? ' · colon' : ''
-                  }${march.status === 'recalled' ? ' · rappelée' : ''}`}
+                  }${march.status === 'recalled' ? ' · rappelée' : ''}${
+                    march.detail
+                      ? ` — ${Object.entries(march.detail)
+                          .filter(([, n]) => n > 0)
+                          .map(([u, n]) => `${n} ${look(u).label.toLowerCase()}`)
+                          .join(', ')}`
+                      : ''
+                  }`}
                 </title>
                 <polyline
                   points={points.map((p) => `${p.x},${p.y}`).join(' ')}
