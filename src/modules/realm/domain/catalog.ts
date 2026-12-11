@@ -55,7 +55,7 @@ export const CATALOG: Record<
   // Le port, sur la côte : il pêche, et ouvre les chantiers des navires.
   harbor: { produces: 'food', perMinute: 8, baseCost: { wood: 150, stone: 60 } },
   // La bibliothèque produit du Savoir (règles Civ) : il fait passer les ères.
-  library: { produces: null, perMinute: 0, baseCost: { wood: 120, stone: 80, gold: 20 } },
+  library: { produces: null, perMinute: 0, baseCost: { wood: 120, stone: 100 } },
 }
 
 /**
