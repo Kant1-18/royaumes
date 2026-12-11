@@ -25,6 +25,9 @@ import {
   isClaimable,
   mapSizeOf,
   type Settlement,
+  SPECIAL_TEXTS,
+  type Special,
+  specialOf,
   TERRAINS,
   type Terrain,
   terrainOf,
@@ -102,6 +105,17 @@ export const TERRAIN_ICONS: Record<Terrain, IconName> = {
 const TERRAIN_ICON_SIZE = 0.95
 
 /** Icône du jeu centrée en (x, y), à la taille donnée, dans un dessin SVG de la carte. */
+/** Icône de chaque ressource spéciale. */
+export const SPECIAL_ICONS: Record<Special, IconName> = {
+  horses: 'horse',
+  copper: 'ore',
+  saltpeter: 'flame',
+  spices: 'leaf',
+  wine: 'mug',
+  silk: 'wisp',
+  gems: 'nugget',
+}
+
 function MapIcon({ name, x, y, size }: { name: string; x: number; y: number; size: number }) {
   return (
     <g transform={`translate(${x - size / 2} ${y - size / 2}) scale(${size / 24})`}>
@@ -139,6 +153,31 @@ const widthOf = (size: number) => SQ3 * (size + 0.5)
 /** Proportions de la fenêtre de la carte, hauteur sur largeur, avant sa première mesure. */
 const DEFAULT_RATIO = 0.72
 const heightOf = (size: number) => 1.5 * (size - 1) + 2
+
+/** Ressources spéciales de la carte (règles des ères) : un petit sceau violet sur leur case. */
+const SpecialsLayer = memo(function SpecialsLayer({
+  hexes,
+  seed,
+}: {
+  hexes: MapHex[]
+  seed: number
+}) {
+  const found = hexes.flatMap((hex) => {
+    const special = specialOf(hex, seed)
+    return special ? [{ hex, special }] : []
+  })
+  return (
+    <g pointerEvents="none" color="#fff8e0">
+      {found.map(({ hex, special }) => (
+        <g key={hex.id}>
+          <title>{SPECIAL_TEXTS[special].name}</title>
+          <circle cx={hex.cx - 0.5} cy={hex.cy - 0.5} r={0.3} fill="#7a3fb0" />
+          <MapIcon name={SPECIAL_ICONS[special]} x={hex.cx - 0.5} y={hex.cy - 0.5} size={0.4} />
+        </g>
+      ))}
+    </g>
+  )
+})
 
 /**
  * Relief de la carte : il ne change jamais, et n'est dessiné qu'une fois. Les symboles des
@@ -311,6 +350,8 @@ export interface HexMapProps {
   highlight?: string[]
   /** Bâtiments de la capitale du joueur, posés sur leur case. */
   buildings?: { tileId: string; icon: string; label: string }[]
+  /** Règles des ères : les ressources spéciales sont montrées sur la carte. */
+  specials?: boolean
 }
 
 /**
@@ -333,6 +374,7 @@ export function HexMap({
   onSelect,
   highlight = [],
   buildings = [],
+  specials = false,
 }: HexMapProps) {
   // Le premier lieu est le village du joueur, à la case choisie à sa fondation.
   const home = settlements[0]?.hex ?? coordinatesOf(me)
@@ -824,6 +866,8 @@ export function HexMap({
             )
           })}
         </g>
+
+        {specials && <SpecialsLayer hexes={hexes} seed={seed} />}
 
         {/* Bâtiments de la capitale du joueur, chacun sur sa case. */}
         <g pointerEvents="none">

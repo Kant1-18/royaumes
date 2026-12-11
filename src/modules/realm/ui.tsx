@@ -36,6 +36,7 @@ import { type TabItem, Tabs, useHashTab } from '@/ui/tabs'
 import { look } from '@/ui/theme'
 import type { RealmApi } from './api'
 import { CapitalMap, placementLabel } from './capital-map'
+import { CivTerritory, EraPanel, TileWorks } from './civ-ui'
 import {
   type Army,
   armyAt,
@@ -43,6 +44,7 @@ import {
   BANNER_COLORS,
   type BarracksRecord,
   BUILD_RADIUS,
+  BUILDING_ERA,
   BUILDINGS,
   type Building,
   type Campaign,
@@ -58,6 +60,8 @@ import {
   type DomainError,
   defenseOf,
   EMBLEMS,
+  ERA_NAMES,
+  ERAS,
   EXPEDITION_RANGE,
   expeditionOrigin,
   FEAST_BONUS,
@@ -67,6 +71,7 @@ import {
   headcount,
   hexDistance,
   hexOf,
+  IMPROVEMENTS,
   INSTANT_PRICE_GROWTH,
   isAfloat,
   isClaimable,
@@ -89,6 +94,7 @@ import {
   SETTLE_CLEARANCE,
   type Season,
   type Settlement,
+  SPECIAL_TEXTS,
   type Stock,
   shortestPath,
   stockAt,
@@ -99,6 +105,8 @@ import {
   trainingCost,
   UNIFIED_REACH,
   UNIT_CATALOG,
+  UNIT_ERA,
+  UNIT_SPECIALS,
   UNITS,
   type Unit,
   VILLAGE_CONQUEST_FORTIFICATION,
@@ -109,6 +117,7 @@ import {
   WARLORD_AURA,
   WARLORD_MAX,
   WONDER_BUILDINGS,
+  WONDER_ERA,
   yieldOf,
 } from './contracts'
 import { HexMap, TERRAIN_ICONS, TERRAIN_LABELS } from './hex-map'
@@ -514,7 +523,20 @@ export function VillageScreen({ userId }: { userId: string }) {
   return (
     <>
       {title}
-      {view.placesBuildings && view.home ? (
+      {view.civ && (
+        <>
+          <EraPanel view={view} stock={stock} onReply={(r) => handle(r as never)} />
+          <CivTerritory
+            view={view}
+            stock={stock}
+            placing={placing}
+            onPlace={build}
+            onCancel={() => setPlacing(null)}
+            onReply={(r) => handle(r as never)}
+          />
+        </>
+      )}
+      {!view.civ && view.placesBuildings && view.home ? (
         <section className="panel capital" aria-label="Carte de la capitale">
           <CapitalMap
             home={view.home}
@@ -557,14 +579,18 @@ export function VillageScreen({ userId }: { userId: string }) {
           ) : (
             <>
               <p className="muted">
-                Son achèvement donne la victoire de Prospérité. Il demande la scierie, la carrière,
-                la mine, la ferme et la fonderie au niveau {view.wonder.level}.
+                Son achèvement donne la victoire de Prospérité.{' '}
+                {view.civ
+                  ? 'Elle demande l’ère industrielle.'
+                  : `Il demande la scierie, la carrière, la mine, la ferme et la fonderie au niveau ${view.wonder.level}.`}
               </p>
               <Cost cost={view.wonder.cost} stock={stock} />
               <button
                 type="button"
                 disabled={
-                  WONDER_BUILDINGS.some((b) => view.levels[b] < view.wonder.level) ||
+                  (view.civ
+                    ? view.civ.era < WONDER_ERA
+                    : WONDER_BUILDINGS.some((b) => view.levels[b] < view.wonder.level)) ||
                   !canAfford(stock, view.wonder.cost)
                 }
                 onClick={buildWonder}
@@ -595,9 +621,15 @@ export function VillageScreen({ userId }: { userId: string }) {
       {tab === 'batiments' && (
         <section className="panel" aria-label="Bâtiments">
           <motion.div className="buildings" variants={stagger} initial="hidden" animate="show">
-            {BUILDINGS.map((b) => {
-              const cost = view.nextCosts[b]
+            {BUILDINGS.filter((b) =>
+              // Règles des ères : les bâtiments de production sont des aménagements, bâtis sur
+              // la carte du territoire ; ici restent les bâtiments uniques.
+              view.civ ? !IMPROVEMENTS.includes(b) : b !== 'library',
+            ).map((b) => {
+              const eraLocked = view.civ !== null && BUILDING_ERA[b] > view.civ.era
+              const cap = view.civ ? view.civ.levelCap : MAX_LEVEL
               const level = view.levels[b]
+              const cost = level >= cap || eraLocked ? null : view.nextCosts[b]
               return (
                 <motion.article
                   key={b}
@@ -637,7 +669,11 @@ export function VillageScreen({ userId }: { userId: string }) {
                         exit={{ scale: 0.6, opacity: 0 }}
                         transition={SPRING}
                       >
-                        {level === 0 ? 'À bâtir' : `Niv. ${level} / ${MAX_LEVEL}`}
+                        {eraLocked
+                          ? ERA_NAMES[ERAS[BUILDING_ERA[b]] ?? 'antiquity']
+                          : level === 0
+                            ? 'À bâtir'
+                            : `Niv. ${level} / ${cap}`}
                       </motion.span>
                     </AnimatePresence>
                   </header>
@@ -663,7 +699,11 @@ export function VillageScreen({ userId }: { userId: string }) {
                         </>
                       ) : (
                         <span className="badge" data-tone="ok">
-                          Niveau maximum
+                          {eraLocked
+                            ? 'Ère à atteindre'
+                            : level >= MAX_LEVEL
+                              ? 'Niveau maximum'
+                              : 'Plafond de l’ère'}
                         </span>
                       )}
                     </span>
@@ -1564,7 +1604,18 @@ function Barracks({
       <motion.div className="units" variants={stagger} initial="hidden" animate="show">
         {UNITS.map((unit) => {
           const spec = UNIT_CATALOG[unit]
-          const locked = barracks < spec.barracks
+          // Règles des ères : l'unité attend son ère, et parfois une ressource stratégique.
+          const eraLock =
+            view.civ && UNIT_ERA[unit] > view.civ.era
+              ? `${ERA_NAMES[ERAS[UNIT_ERA[unit]] ?? 'antiquity']} requise`
+              : null
+          const needs = UNIT_SPECIALS[unit]
+          const resourceLock =
+            view.civ && needs && !view.civ.specials.includes(needs)
+              ? `${SPECIAL_TEXTS[needs].name} à exploiter`
+              : null
+          const civLock = eraLock ?? resourceLock
+          const locked = barracks < spec.barracks || civLock !== null
           const count = counts[unit]
           const cost = trainingCost(unit, count)
           // Achat immédiat : l'or du temps d'entraînement, majoré par les achats en or passés de
@@ -1618,7 +1669,7 @@ function Barracks({
               </dl>
               {locked ? (
                 <span className="badge" data-tone="hard">
-                  Caserne niveau {spec.barracks} requise
+                  {civLock ?? `Caserne niveau ${spec.barracks} requise`}
                 </span>
               ) : (
                 <>
@@ -2672,6 +2723,14 @@ export function WarScreen({ userId }: { userId: string }) {
             !origin &&
             ` · hors de portée (${EXPEDITION_RANGE} cases du village, ${COLONY_RANGE} d'une colonie, ${UNIFIED_REACH} d'une terre unifiée)`}
         </p>
+        {view?.civ && stock && (
+          <TileWorks
+            view={view}
+            stock={stock}
+            tileId={tileId}
+            onReply={(reply) => answer(reply as never)}
+          />
+        )}
         {core && (
           <p className="muted">
             <Icon name="shield" /> Cœur protégé de {core.name} : aucune expédition ne s'y établit.
@@ -3211,11 +3270,19 @@ export function WarScreen({ userId }: { userId: string }) {
             selected={selected}
             onSelect={choose}
             highlight={missing}
-            buildings={Object.entries(view.placements).map(([building, tileId]) => ({
-              tileId: tileId as string,
-              icon: look(building).icon,
-              label: look(building).label,
-            }))}
+            buildings={[
+              ...Object.entries(view.placements).map(([building, tileId]) => ({
+                tileId: tileId as string,
+                icon: look(building).icon,
+                label: look(building).label,
+              })),
+              ...(view.civ?.improvements ?? []).map((i) => ({
+                tileId: i.tileId,
+                icon: look(i.building).icon,
+                label: `${look(i.building).label} niv. ${i.level}`,
+              })),
+            ]}
+            specials={view.civ !== null}
           />
           {/* Nouvelle carte : le village n'y est pas encore, le joueur choisit de la rejoindre. */}
           {unplaced && (

@@ -7,10 +7,13 @@ import {
   type Hex,
   hexesWithin,
   hexOf,
+  specialOf,
   terrainOf,
   tileIdOf,
 } from './contracts'
-import { hexCenter, TERRAIN_COLORS, TERRAIN_ICONS, TERRAIN_LABELS } from './hex-map'
+import { hexCenter, SPECIAL_ICONS, TERRAIN_COLORS, TERRAIN_ICONS, TERRAIN_LABELS } from './hex-map'
+
+export { SPECIAL_ICONS }
 
 /** Sommets d'une case de rayon 1, centrée sur l'origine. */
 const HEX_POINTS = Array.from({ length: 6 }, (_, i) => {
@@ -32,6 +35,7 @@ function MapIcon({ name, x, y, size }: { name: string; x: number; y: number; siz
  * bâtiments posés dessus. Pendant le choix d'une case, celles où le bâtiment peut être bâti
  * sont mises en avant, avec leur bonus de production ; un clic en choisit une.
  */
+
 export function CapitalMap({
   home,
   seed,
@@ -39,6 +43,11 @@ export function CapitalMap({
   candidates,
   selected,
   onPick,
+  radius = BUILD_RADIUS,
+  improvements,
+  territory,
+  focus,
+  onSelect,
 }: {
   home: Hex
   seed: number
@@ -48,14 +57,25 @@ export function CapitalMap({
   /** Bâtiment mis en avant. */
   selected?: Building | null
   onPick?: (tileId: string) => void
+  /** Rayon montré autour de la capitale. */
+  radius?: number
+  /** Règles des ères : aménagements par case, et cases du territoire (les autres pâlissent). */
+  improvements?: Record<string, { building: Building; level: number }>
+  territory?: ReadonlySet<string>
+  /** Case choisie, et choix d'une case hors construction. */
+  focus?: string | null
+  onSelect?: (tileId: string) => void
 }) {
-  const hexes = [home, ...hexesWithin(home, BUILD_RADIUS)]
+  const hexes = [home, ...hexesWithin(home, radius)]
   const built = new Map(
     Object.entries(placements).map(([building, tileId]) => [
       tileId as string,
       building as Building,
     ]),
   )
+  for (const [tileId, improvement] of Object.entries(improvements ?? {})) {
+    built.set(tileId, improvement.building)
+  }
   const options = new Map((candidates ?? []).map((c) => [c.tileId, c.bonus]))
   const centers = hexes.map(hexCenter)
   const xs = centers.map((c) => c.x)
@@ -79,22 +99,27 @@ export function CapitalMap({
         const c = hexCenter(hex)
         const terrain = terrainOf(hex, seed)
         const building = built.get(id)
+        const level = improvements?.[id]?.level
+        const special = specialOf(hex, seed)
         const bonus = options.get(id)
-        const pickable = bonus !== undefined
-        const dimmed = candidates !== undefined && !pickable && id !== homeId && !building
+        const placingNow = candidates !== undefined
+        const pickable = placingNow ? bonus !== undefined : onSelect !== undefined
+        const outside = territory !== undefined && !territory.has(id) && id !== homeId
+        const dimmed = (placingNow && bonus === undefined && id !== homeId && !building) || outside
+        const choose = () => (placingNow ? onPick?.(id) : onSelect?.(id))
         return (
           // biome-ignore lint/a11y/noStaticElementInteractions: role « button » sur les cases choisissables
           <g
             key={id}
             className="capital-tile"
             data-pickable={pickable}
-            data-selected={building !== undefined && building === selected}
+            data-selected={(building !== undefined && building === selected) || focus === id}
             opacity={dimmed ? 0.45 : 1}
-            onClick={pickable ? () => onPick?.(id) : undefined}
+            onClick={pickable ? choose : undefined}
             onKeyDown={
               pickable
                 ? (e) => {
-                    if (e.key === 'Enter' || e.key === ' ') onPick?.(id)
+                    if (e.key === 'Enter' || e.key === ' ') choose()
                   }
                 : undefined
             }
@@ -102,7 +127,9 @@ export function CapitalMap({
             tabIndex={pickable ? 0 : undefined}
             aria-label={
               pickable
-                ? `Bâtir sur ${TERRAIN_LABELS[terrain]} ${id}, +${Math.round(bonus * 100)} %`
+                ? bonus !== undefined
+                  ? `Bâtir sur ${TERRAIN_LABELS[terrain]} ${id}, +${Math.round(bonus * 100)} %`
+                  : `${TERRAIN_LABELS[terrain]} ${id}`
                 : undefined
             }
           >
@@ -114,8 +141,8 @@ export function CapitalMap({
               points={HEX_POINTS}
               transform={`translate(${c.x} ${c.y})`}
               fill={TERRAIN_COLORS[terrain]}
-              stroke={pickable ? '#fff3c4' : '#00000033'}
-              strokeWidth={pickable ? 0.09 : 0.04}
+              stroke={focus === id ? '#ffffff' : bonus !== undefined ? '#fff3c4' : '#00000033'}
+              strokeWidth={focus === id ? 0.14 : bonus !== undefined ? 0.09 : 0.04}
             />
             {!building && id !== homeId && (
               <g color="#2b1d10" opacity={0.35}>
@@ -141,7 +168,18 @@ export function CapitalMap({
                 <MapIcon name={look(building).icon} x={c.x} y={c.y} size={0.95} />
               </g>
             )}
-            {pickable && (
+            {level !== undefined && (
+              <text x={c.x + 0.55} y={c.y + 0.75} textAnchor="middle" className="capital-level">
+                {level}
+              </text>
+            )}
+            {special && (
+              <g color="#fff8e0">
+                <circle cx={c.x - 0.55} cy={c.y - 0.55} r={0.34} fill="#7a3fb0" />
+                <MapIcon name={SPECIAL_ICONS[special]} x={c.x - 0.55} y={c.y - 0.55} size={0.45} />
+              </g>
+            )}
+            {bonus !== undefined && (
               <text x={c.x} y={c.y + 0.25} textAnchor="middle" className="capital-bonus">
                 +{Math.round(bonus * 100)} %
               </text>
