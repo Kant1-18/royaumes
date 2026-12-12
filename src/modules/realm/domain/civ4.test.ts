@@ -141,3 +141,22 @@ describe('Victoires des ères', () => {
     expect(after.science).toBeCloseTo(10_000)
   })
 })
+
+describe('Colonies et titres', () => {
+  it('les colonies s’ouvrent au titre de vicomte', () => {
+    const state: VillageState = {
+      ...evolve(initialState, {
+        type: 'VillageFounded',
+        data: { name: 'Valombre', at: T0, home: { x: 30, y: 30 }, world: 1, seed: 0, civ: true },
+      }),
+      rank: 1,
+    }
+    const found = { type: 'FoundColony', colonyId: 'c', name: 'Bourg', tileId: '31-30' } as const
+    expect(decide(state, found, T0)).toEqual({
+      ok: false,
+      error: { code: 'TITLE_REQUIRED', rank: 2 },
+    })
+    const viscount = decide({ ...state, rank: 2 }, found, T0)
+    expect(viscount.ok || viscount.error.code !== 'TITLE_REQUIRED').toBe(true)
+  })
+})

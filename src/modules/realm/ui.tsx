@@ -53,6 +53,7 @@ import {
   type Campaign,
   COLONY_BUILDINGS,
   COLONY_RANGE,
+  COLONY_RANK,
   CORE_RADIUS,
   type ColonyBuilding,
   type ColonyView,
@@ -165,7 +166,8 @@ const ERRORS: Record<ApiError['code'], string> = {
   HARBOR_REQUIRED: 'Améliorez d’abord votre port pour construire ce navire.',
   DECISION_LOCKED: 'Unifiez d’abord le territoire de votre village.',
   DECISION_COOLDOWN: 'Cette décision a déjà été prise récemment.',
-  TITLE_REQUIRED: 'Cette décision demande un titre plus élevé.',
+  TITLE_REQUIRED:
+    'Il faut un titre plus élevé (les colonies s’ouvrent au titre de vicomte, les décisions selon leur rang).',
   ERA_REQUIRED: 'Il faut atteindre une ère plus avancée.',
   ERA_CAP: 'Ce bâtiment a atteint le plafond de votre ère : passez à l’ère suivante.',
   LAST_ERA: 'Vous êtes à la dernière ère.',
@@ -2774,6 +2776,8 @@ export function WarScreen({ userId }: { userId: string }) {
       sent > 0 && route ? marchStepMs(sending, route.path.length) * route.path.length : null
     const routeBlock = routeTools(at)
     const colonyCost = view?.nextColonyCost ?? null
+    // Règles des ères : les colonies s'ouvrent avec le titre de vicomte.
+    const colonyLocked = view?.civ != null && (view?.rank ?? 0) < COLONY_RANK
     const stock = view ? stockAt(view, now) : null
     // L'or peut compléter les ressources qui manquent à la colonie : l'or ajouté, s'il suffit.
     const topUp = stock && colonyCost ? topUpWithGold(stock, colonyCost) : null
@@ -2963,6 +2967,14 @@ export function WarScreen({ userId }: { userId: string }) {
                 garnison. S'il trouve la route barrée ou un voisin trop proche, il rentre, et le
                 coût de la colonie est rendu.
               </p>
+              {colonyLocked && (
+                <p className="afford" data-state="missing">
+                  <span>
+                    <Icon name="crown" /> Les colonies s’ouvrent au titre de vicomte : unifiez une
+                    seconde fois le territoire de votre village.
+                  </span>
+                </p>
+              )}
               {neighbourOf(at) && (
                 <p className="afford" data-state="missing">
                   <span>
@@ -2974,7 +2986,7 @@ export function WarScreen({ userId }: { userId: string }) {
               {!settling ? (
                 <button
                   type="button"
-                  disabled={!!neighbourOf(at)}
+                  disabled={!!neighbourOf(at) || colonyLocked}
                   onClick={() => {
                     setError(null)
                     setSettling(true)
@@ -3073,7 +3085,14 @@ export function WarScreen({ userId }: { userId: string }) {
               Ses bâtiments produisent en plus du village, jusqu'à la moitié de leur niveau au
               village principal, et ses expéditions portent à {COLONY_RANGE} cases.
             </p>
-            {colonyCost ? (
+            {colonyLocked ? (
+              <p className="afford" data-state="missing">
+                <span>
+                  <Icon name="crown" /> Les colonies s’ouvrent au titre de vicomte : unifiez une
+                  seconde fois le territoire de votre village.
+                </span>
+              </p>
+            ) : colonyCost ? (
               <>
                 <div className="cost-block">
                   <Cost cost={colonyCost} stock={stock} />

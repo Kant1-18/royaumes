@@ -147,6 +147,9 @@ export const LIBRARY_SCIENCE = 2
 export const CAPITAL_GROUNDS = 3
 export const BOROUGH_GROUNDS = 2
 
+/** Rang qui ouvre la fondation des colonies : vicomte (deuxième unification du village). */
+export const COLONY_RANK = 2
+
 /** Cases unifiées autour de la capitale dès sa fondation. */
 export const FOUNDING_GROUNDS = 2
 

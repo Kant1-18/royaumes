@@ -80,6 +80,7 @@ import {
   BASE_SCIENCE,
   BUILDING_ERA,
   buildableTiles,
+  COLONY_RANK,
   civRank,
   ERA_COSTS,
   ERA_LEVEL_CAP,
@@ -3149,6 +3150,10 @@ export function decide(state: VillageState, command: VillageCommand, now: number
     case 'FoundColony': {
       if (!state.founded) return { ok: false, error: { code: 'NOT_FOUNDED' } }
       if (state.unplaced) return { ok: false, error: { code: 'NOT_PLACED' } }
+      // Règles des ères : les colonies s'ouvrent avec le titre de vicomte.
+      if (state.civ && (state.rank ?? 0) < COLONY_RANK) {
+        return { ok: false, error: { code: 'TITLE_REQUIRED', rank: COLONY_RANK } }
+      }
       const colonies = Object.values(state.colonies)
       if (colonies.some((colony) => colony.tileId === command.tileId)) {
         return { ok: false, error: { code: 'TILE_ALREADY_SETTLED' } }
@@ -3899,6 +3904,10 @@ export function decide(state: VillageState, command: VillageCommand, now: number
     case 'SendSettler': {
       if (!state.founded) return { ok: false, error: { code: 'NOT_FOUNDED' } }
       if (state.unplaced) return { ok: false, error: { code: 'NOT_PLACED' } }
+      // Règles des ères : les colonies s'ouvrent avec le titre de vicomte.
+      if (state.civ && (state.rank ?? 0) < COLONY_RANK) {
+        return { ok: false, error: { code: 'TITLE_REQUIRED', rank: COLONY_RANK } }
+      }
       const tile = hexOf(command.tileId)
       // Une colonie s'élève sur la terre ferme, jamais en mer.
       if (!tile || !isClaimable(tile, state.seed) || terrainOf(tile, state.seed) === 'water') {
