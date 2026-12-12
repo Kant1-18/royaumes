@@ -2070,18 +2070,23 @@ function evolveCore(state: VillageState, event: VillageEvent): VillageState {
         expeditions,
         campaigns,
         settled: { ...current.settled, [data.reportId]: true },
-        reports: withReport(current.reports, {
-          raidId: data.reportId,
-          role: data.role,
-          opponentId: data.opponentId,
-          opponentName: data.opponentName,
-          outcome: data.outcome,
-          losses: data.losses,
-          enemyLosses: data.enemyLosses,
-          loot: {},
-          at: data.at,
-          tileId: data.tileId,
-        }),
+        // Une case libre revendiquée, sans seigneur à combattre, ne fait pas de rapport (une
+        // expédition refoulée en fait un : ses troupes rentrent).
+        reports:
+          !data.opponentId && data.outcome === 'victory'
+            ? current.reports
+            : withReport(current.reports, {
+                raidId: data.reportId,
+                role: data.role,
+                opponentId: data.opponentId,
+                opponentName: data.opponentName,
+                outcome: data.outcome,
+                losses: data.losses,
+                enemyLosses: data.enemyLosses,
+                loot: {},
+                at: data.at,
+                tileId: data.tileId,
+              }),
       }
     }
 
@@ -4681,7 +4686,10 @@ export function toView(state: VillageState, now: number): VillageView {
       ]),
     ) as Record<Unit, number>,
     campaigns: Object.values(current.campaigns).sort((a, b) => a.at - b.at),
-    reports: current.reports,
+    // Les revendications de cases libres, d'avant cette règle, ne sont plus montrées.
+    reports: current.reports.filter(
+      (r) => !(r.tileId && !r.opponentId && !r.settle && r.outcome === 'victory'),
+    ),
     equipping: Object.values(current.equipping).sort((a, b) => a.at - b.at),
     refusals: current.refusals,
     barracksLog: current.barracksLog ?? [],
