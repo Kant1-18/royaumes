@@ -246,6 +246,25 @@ describe('Règles féodales : revendications et guerres', () => {
 
   it('un traité recalcule les routes commerciales, qui rapportent de l’or', async () => {
     const { api, game, bob } = await setup()
+    // Une colonie voisine de la capitale de Bob, sur le même continent : une route intérieure
+    // existe quelle que soit la carte tirée.
+    const home = (
+      (await (await call(api, 'GET', '/api/realm/village', 'bob', game)).json()) as {
+        view: VillageView
+      }
+    ).view.home as { x: number; y: number }
+    await append(api, bob, [
+      {
+        type: 'ColonyFounded',
+        data: {
+          colonyId: 'c2',
+          name: 'Prévôté',
+          tileId: `${home.x + 1}-${home.y}`,
+          cost: {},
+          at: T0,
+        },
+      },
+    ])
     await call(api, 'POST', '/api/diplomacy', 'alice', game, { to: bob, kind: 'commerce' })
     const offer = (await viewOf(await call(api, 'GET', '/api/diplomacy', 'bob', game))).treaties[0]
     const view = await viewOf(
