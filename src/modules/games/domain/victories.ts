@@ -3,7 +3,16 @@
  * dit si une victoire est acquise, et tient les conditions qui doivent durer (24 h).
  */
 /** Victoires possibles (les mêmes que celles des contrats du module). */
-export type Victory = 'domination' | 'hegemony' | 'empire' | 'prosperity' | 'alliance' | 'prestige'
+export type Victory =
+  | 'domination'
+  | 'hegemony'
+  | 'empire'
+  | 'prosperity'
+  | 'alliance'
+  | 'prestige'
+  | 'science'
+  | 'religion'
+  | 'economy'
 
 /** Ce que le juge sait d'un seigneur. */
 export interface Standing {
@@ -22,10 +31,16 @@ export interface Standing {
   suzerain: string | null
   /** Ses alliés par alliance complète. */
   allies: string[]
+  /** Règles des ères : son ère, son Grand Projet, sa Sainte Cité, sa piété, l'or du commerce. */
+  era?: number
+  project?: boolean
+  holyCity?: boolean
+  piety?: number
+  tradeEarned?: number
 }
 
 /** Conditions qui doivent durer : depuis quand chaque seigneur les remplit. */
-export type Claims = Partial<Record<'empire' | 'hegemony', Record<string, number>>>
+export type Claims = Partial<Record<'empire' | 'hegemony' | 'religion', Record<string, number>>>
 
 export interface Verdict {
   outcome: { victory: Victory | 'time'; winners: string[] } | null
@@ -40,6 +55,8 @@ export const EMPEROR_RANK = 11
 export const HEGEMONY_SHARE = 0.5
 /** Part des capitales qu'une alliance doit réunir. */
 export const ALLIANCE_SHARE = 0.75
+/** Or des routes commerciales qui fait la victoire économique. */
+export const ECONOMY_GOLD = 100_000
 
 const names = (lords: Standing[], ids: string[]) =>
   ids.map((id) => lords.find((l) => l.seatId === id)?.name ?? id)
@@ -85,7 +102,7 @@ export function judge(
   })
 
   // Conditions durables : qui les remplit, et depuis quand.
-  const hold = (key: 'empire' | 'hegemony', holders: Standing[]) => {
+  const hold = (key: 'empire' | 'hegemony' | 'religion', holders: Standing[]) => {
     const since: Record<string, number> = {}
     for (const lord of holders) since[lord.seatId] = previous[key]?.[lord.seatId] ?? now
     if (holders.length > 0) claims[key] = since
@@ -101,6 +118,24 @@ export function judge(
       ? lords.filter((l) => l.tiles >= Math.ceil(land * HEGEMONY_SHARE))
       : [],
   )
+
+  const prophets = hold(
+    'religion',
+    active.has('religion') ? lords.filter((l) => l.holyCity && l.placed) : [],
+  )
+
+  // Victoire scientifique : le premier Grand Projet achevé ; économique : l'or du commerce.
+  if (active.has('science')) {
+    const scientist = lords.find((l) => l.project)
+    if (scientist) return finish('science', [scientist.seatId])
+  }
+  if (active.has('economy')) {
+    const merchant = lords
+      .filter((l) => (l.tradeEarned ?? 0) >= ECONOMY_GOLD)
+      .sort((a, b) => (b.tradeEarned ?? 0) - (a.tradeEarned ?? 0))[0]
+    if (merchant) return finish('economy', [merchant.seatId])
+  }
+  if (prophets.length > 0) return finish('religion', [prophets[0]?.seatId as string])
 
   if (lords.length >= 2) {
     // Domination : chaque autre seigneur est vassal, ou sa capitale est tombée.

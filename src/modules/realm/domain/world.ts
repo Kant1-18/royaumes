@@ -6,7 +6,14 @@
  * Les cases sont repérées en coordonnées « décalées » (colonne, ligne) : une ligne impaire
  * est décalée d'une demi-case vers la droite.
  */
-import { LEGACY_MAP_SIZE, MAP_SIZE, type Stock } from './catalog'
+import {
+  LEGACY_MAP_SIZE,
+  MAP_SIZE,
+  MAP_SIZES,
+  MAX_MAP_SIZE,
+  type MapSizeName,
+  type Stock,
+} from './catalog'
 
 /** Terrains de la carte. */
 export const TERRAINS = [
@@ -78,7 +85,7 @@ export function hexOf(tileId: string): Hex | null {
   if (!match) return null
   const x = Number(match[1])
   const y = Number(match[2])
-  return x < MAP_SIZE && y < MAP_SIZE ? { x, y } : null
+  return x < MAX_MAP_SIZE && y < MAX_MAP_SIZE ? { x, y } : null
 }
 
 /** Coordonnées « cubiques » d'une case, dans lesquelles la distance se calcule simplement. */
@@ -131,8 +138,27 @@ export const CONTINENT_SEED_BASE = 10_000_000
 /** Vrai pour une carte de continents, séparés par la mer. */
 export const isContinental = (seed: MapSeed) => seed >= CONTINENT_SEED_BASE
 
+/**
+ * La taille d'une carte de continents est inscrite dans sa graine, par tranches de dix
+ * millions : la première (les cartes tirées avant le choix de la taille) est la taille
+ * normale, puis viennent la petite, la grande et l'immense.
+ */
+const SIZE_BANDS: readonly MapSizeName[] = ['normal', 'small', 'large', 'huge']
+const BAND = 10_000_000
+
+/** Graine d'une carte de continents de cette taille, d'après un tirage de [0, 1 000 000). */
+export const seedForSize = (size: MapSizeName, draw: number): MapSeed =>
+  CONTINENT_SEED_BASE + SIZE_BANDS.indexOf(size) * BAND + 1 + (draw % 999_999)
+
+/** Nom de la taille de carte d'une graine (normale pour une carte ancienne). */
+export function mapSizeNameOf(seed: MapSeed): MapSizeName {
+  if (!isContinental(seed)) return 'normal'
+  return SIZE_BANDS[Math.floor((seed - CONTINENT_SEED_BASE) / BAND)] ?? 'normal'
+}
+
 /** Côté de la carte d'une graine, en cases. */
-export const mapSizeOf = (seed: MapSeed) => (isContinental(seed) ? MAP_SIZE : LEGACY_MAP_SIZE)
+export const mapSizeOf = (seed: MapSeed) =>
+  isContinental(seed) ? MAP_SIZES[mapSizeNameOf(seed)] : LEGACY_MAP_SIZE
 
 /** Marge de mer qui borde une carte de continents. */
 const OCEAN_MARGIN = 2
@@ -142,8 +168,10 @@ const OCEAN_MARGIN = 2
  * continent est un disque déformé, de centre et de rayon tirés de la graine.
  */
 function landOf(px: number, py: number, seed: MapSeed) {
-  const count = 5 + (seed % 3)
-  const span = MAP_SIZE - 16
+  const size = mapSizeOf(seed)
+  // Le nombre de continents suit la surface de la carte.
+  const count = Math.max(3, Math.round((5 + (seed % 3)) * (size / MAP_SIZE) ** 2))
+  const span = size - 16
   let best = 0
   for (let i = 0; i < count; i++) {
     const cx = 8 + hash(i, 1, seed) * span
@@ -157,8 +185,9 @@ function landOf(px: number, py: number, seed: MapSeed) {
 
 /** Terrain d'une carte de continents : des terres séparées par la mer, bordées d'océan. */
 function continentalTerrain({ x, y }: Hex, seed: MapSeed): Terrain {
-  if (x < OCEAN_MARGIN || y < OCEAN_MARGIN || x >= MAP_SIZE - OCEAN_MARGIN) return 'water'
-  if (y >= MAP_SIZE - OCEAN_MARGIN) return 'water'
+  const size = mapSizeOf(seed)
+  if (x < OCEAN_MARGIN || y < OCEAN_MARGIN || x >= size - OCEAN_MARGIN) return 'water'
+  if (y >= size - OCEAN_MARGIN) return 'water'
   const px = x + (y & 1) / 2
   const s = (seed % 1_000_000) * 101
   // Les côtes sont découpées par un bruit qui ronge ou étend les continents.
@@ -280,7 +309,7 @@ function around(center: Hex, radius: number): Hex[] {
   const result: Hex[] = []
   for (let y = center.y - radius; y <= center.y + radius; y++) {
     for (let x = center.x - radius - 1; x <= center.x + radius + 1; x++) {
-      if (x < 0 || y < 0 || x >= MAP_SIZE || y >= MAP_SIZE) continue
+      if (x < 0 || y < 0 || x >= MAX_MAP_SIZE || y >= MAX_MAP_SIZE) continue
       const d = hexDistance(center, { x, y })
       if (d > 0 && d <= radius) result.push({ x, y })
     }
@@ -314,8 +343,9 @@ export function villageSites(seed: MapSeed = 0): Hex[] {
   let found = sites.get(seed)
   if (!found) {
     found = []
-    for (let y = 0; y < MAP_SIZE; y++) {
-      for (let x = 0; x < MAP_SIZE; x++) if (isGoodSite({ x, y }, seed)) found.push({ x, y })
+    const size = mapSizeOf(seed)
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) if (isGoodSite({ x, y }, seed)) found.push({ x, y })
     }
     sites.set(seed, found)
   }
@@ -370,7 +400,7 @@ export function neighbours({ x, y }: Hex): Hex[] {
   ]
   return steps
     .map(([dx, dy]) => ({ x: x + (dx ?? 0), y: y + (dy ?? 0) }))
-    .filter((h) => h.x >= 0 && h.y >= 0 && h.x < MAP_SIZE && h.y < MAP_SIZE)
+    .filter((h) => h.x >= 0 && h.y >= 0 && h.x < MAX_MAP_SIZE && h.y < MAX_MAP_SIZE)
 }
 
 /**

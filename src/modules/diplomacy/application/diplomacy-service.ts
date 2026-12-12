@@ -118,6 +118,8 @@ export function createDiplomacyService(
       const trade = (await active(seat)).filter((t) => t.kind === 'commerce').length
       await deps.setRelations(seat, trade, await perjuredUntil(seat))
     }
+    // Un traité ouvre ou ferme le commerce : les routes commerciales sont recalculées.
+    if (court && seats[0]) await court.refreshTrade(gameOf(seats[0]))
   }
 
   async function view(seat: string): Promise<DiplomacyView> {

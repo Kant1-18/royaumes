@@ -48,12 +48,17 @@ export {
   EMBLEMS,
   FEAST_BONUS,
   FEAST_MS,
+  GRAND_PROJECT_COST,
+  GRAND_PROJECT_SCIENCE,
+  HOLY_CITY_PIETY,
   INSTANT_PRICE_GROWTH,
   LEVY_SOLDIERS_PER_LAND,
   LIFESTYLES,
   MAP_SIZE,
+  MAP_SIZES,
   MAX_BATCH,
   MAX_LEVEL,
+  type MapSizeName,
   MOTTO_MAX,
   RESOURCES,
   ROOF_COLORS,
@@ -76,6 +81,7 @@ export * from './domain/civ'
 export * from './domain/feudal'
 export { effectsOf, LIFESTYLE_TEXTS, type LifestyleEffects } from './domain/lifestyle'
 export * from './domain/resources'
+export * from './domain/trade'
 export type {
   BarracksRecord,
   Campaign,
@@ -132,10 +138,12 @@ export {
   isValidPath,
   MAX_MARCH,
   MAX_RAID_MARCH,
+  mapSizeNameOf,
   mapSizeOf,
   neighbours,
   SAPPERS_REQUIRED,
   SEA_YIELD,
+  seedForSize,
   shortestPath,
   TERRAIN_YIELD,
   TERRAINS,

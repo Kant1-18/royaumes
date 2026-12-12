@@ -193,9 +193,11 @@ export function TileWorks({
             <Icon name={SPECIAL_ICONS[special]} /> {SPECIAL_TEXTS[special].name} (
             {SPECIAL_TEXTS[special].kind === 'luxury'
               ? 'luxe : +4 % de production, une fois exploitée'
-              : `stratégique : ${UNITS.filter((u) => UNIT_SPECIALS[u] === special)
-                  .map((u) => look(u).label.toLowerCase())
-                  .join(', ')}`}
+              : SPECIAL_TEXTS[special].kind === 'bounty'
+                ? 'marine : +50 % de production au port bâti sur la case'
+                : `stratégique : ${UNITS.filter((u) => UNIT_SPECIALS[u] === special)
+                    .map((u) => look(u).label.toLowerCase())
+                    .join(', ')}`}
             )
           </span>
         )}

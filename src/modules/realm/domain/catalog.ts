@@ -336,6 +336,12 @@ export const MIN_TRAVEL_MS = 20_000
  * anciennes, de LEGACY_MAP_SIZE cases de côté, sont bordées d'eau au-delà.
  */
 export const MAP_SIZE = 64
+
+/** Tailles de carte, au choix à la création d'une partie (côté en cases). */
+export const MAP_SIZES = { small: 48, normal: 64, large: 80, huge: 96 } as const
+export type MapSizeName = keyof typeof MAP_SIZES
+/** Plus grand côté possible d'une carte. */
+export const MAX_MAP_SIZE = 96
 export const LEGACY_MAP_SIZE = 40
 
 /** Nombre de rapports de bataille conservés dans la vue d'un village. */
@@ -479,6 +485,8 @@ export const VILLAGE_DECISIONS = [
   'ducal_levy',
   'coronation',
   'imperial_reform',
+  'grand_project',
+  'holy_city',
 ] as const
 export type VillageDecision = (typeof VILLAGE_DECISIONS)[number]
 
@@ -502,6 +510,8 @@ export const FEUDAL_DECISIONS: readonly VillageDecision[] = [
   'ducal_levy',
   'coronation',
   'imperial_reform',
+  'grand_project',
+  'holy_city',
 ]
 
 /** Décisions qui ne se prennent qu'une fois. */
@@ -509,7 +519,22 @@ export const ONCE_DECISIONS: readonly VillageDecision[] = [
   'castle',
   'coronation',
   'imperial_reform',
+  'grand_project',
+  'holy_city',
 ]
+
+/** Grand Projet (victoire scientifique) : à la dernière ère, contre du Savoir et des ressources. */
+export const GRAND_PROJECT_SCIENCE = 30_000
+export const GRAND_PROJECT_COST: Partial<Stock> = {
+  wood: 120_000,
+  stone: 100_000,
+  iron: 60_000,
+  gold: 60_000,
+}
+/** Sainte Cité (victoire religieuse) : la piété requise, et ce qu'en coûte la fondation. */
+export const HOLY_CITY_PIETY = 3_000
+export const HOLY_CITY_COST = 1_000
+export const HOLY_CITY_GOLD = 5_000
 
 /** Délai avant de pouvoir reprendre chaque décision. */
 export const DECISION_COOLDOWN_MS: Record<VillageDecision, number> = {
@@ -522,6 +547,8 @@ export const DECISION_COOLDOWN_MS: Record<VillageDecision, number> = {
   ducal_levy: 48 * 3_600_000,
   coronation: 0,
   imperial_reform: 0,
+  grand_project: 0,
+  holy_city: 0,
 }
 
 /** Lever l'impôt : or levé par terre unifiée. */

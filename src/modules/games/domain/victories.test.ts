@@ -84,3 +84,37 @@ describe('Victoires', () => {
     expect(judge(['empire'], lords, 100, {}, T, END).outcome).toBeNull()
   })
 })
+
+describe('Victoires des ères', () => {
+  const lord = (seatId: string, extra: Partial<Standing> = {}): Standing => ({
+    seatId,
+    name: seatId,
+    score: 0,
+    nobility: 0,
+    tiles: 0,
+    placed: true,
+    wonder: false,
+    suzerain: null,
+    allies: [],
+    ...extra,
+  })
+  const T = Date.UTC(2026, 0, 1)
+
+  it('scientifique : le premier Grand Projet ; économique : l’or du commerce', () => {
+    expect(
+      judge(['science'], [lord('a'), lord('b', { project: true })], 100, {}, T, T + 1e9).outcome,
+    ).toMatchObject({ victory: 'science', winners: ['b'] })
+    expect(
+      judge(['economy'], [lord('a', { tradeEarned: 100_000 }), lord('b')], 100, {}, T, T + 1e9)
+        .outcome,
+    ).toMatchObject({ victory: 'economy', winners: ['a'] })
+  })
+
+  it('religieuse : la Sainte Cité tenue 24 h', () => {
+    const lords = [lord('a', { holyCity: true }), lord('b')]
+    const first = judge(['religion'], lords, 100, {}, T, T + 1e9)
+    expect(first.outcome).toBeNull()
+    const later = judge(['religion'], lords, 100, first.claims, T + 25 * 3_600_000, T + 1e9)
+    expect(later.outcome).toMatchObject({ victory: 'religion', winners: ['a'] })
+  })
+})

@@ -57,7 +57,7 @@ export const ExpeditionArrival = z.object({
   /** Carte sur laquelle l'expédition est partie : à l'arrivée sur une autre carte, elle s'efface. */
   world: z.number().int().nonnegative().optional(),
   /** Facteur d'attaque de l'armée (mode de vie de son joueur) ; 1 par défaut. */
-  might: z.number().min(0.5).max(2).optional(),
+  might: z.number().min(0.5).max(4).optional(),
   /** Case où les troupes rentrent : le village ou la colonie d'où elles sont parties. */
   returnTo: z
     .string()

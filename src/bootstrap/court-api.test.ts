@@ -243,4 +243,22 @@ describe('Règles féodales : revendications et guerres', () => {
     view = await viewOf(await call(api, 'GET', '/api/diplomacy', 'bob', game))
     expect(view.treaties[0]).toMatchObject({ status: 'broken', perjury: false })
   })
+
+  it('un traité recalcule les routes commerciales, qui rapportent de l’or', async () => {
+    const { api, game, bob } = await setup()
+    await call(api, 'POST', '/api/diplomacy', 'alice', game, { to: bob, kind: 'commerce' })
+    const offer = (await viewOf(await call(api, 'GET', '/api/diplomacy', 'bob', game))).treaties[0]
+    const view = await viewOf(
+      await call(api, 'POST', `/api/diplomacy/${offer?.id}/accept`, 'bob', game),
+    )
+    // Bob a une capitale et un bourg : au moins une route, intérieure ou vers Alice.
+    expect(view.court?.routes.length).toBeGreaterThan(0)
+    const village = (
+      (await (await call(api, 'GET', '/api/realm/village', 'bob', game)).json()) as {
+        view: VillageView
+      }
+    ).view
+    expect(village.trade?.routes.length).toBeGreaterThan(0)
+    expect(village.trade?.goldPerMinute).toBeGreaterThan(0)
+  })
 })

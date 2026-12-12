@@ -115,6 +115,10 @@ export const SPECIAL_ICONS: Record<Special, IconName> = {
   wine: 'mug',
   silk: 'wisp',
   gems: 'nugget',
+  fish: 'fish',
+  crabs: 'crab',
+  pearls: 'pearl',
+  whales: 'whale',
 }
 
 function MapIcon({ name, x, y, size }: { name: string; x: number; y: number; size: number }) {

@@ -3,7 +3,7 @@
  * Importable par l'interface comme par les autres modules.
  */
 import { z } from 'zod'
-import type { Lifestyle } from '@/modules/realm/contracts'
+import type { Lifestyle, TradeRoute } from '@/modules/realm/contracts'
 
 export const TREATY_KINDS = [
   'non_aggression',
@@ -244,6 +244,9 @@ export interface DemandView {
 
 /** Partie féodale du tableau de la Diplomatie. */
 export interface CourtView {
+  /** Routes commerciales des villes du seigneur, et l'or par minute qu'elles rapportent. */
+  routes: TradeRoute[]
+  tradeGold: number
   rank: number
   prestige: number
   profiles: ProfileView[]

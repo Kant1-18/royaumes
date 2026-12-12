@@ -3,6 +3,7 @@ import { hc } from 'hono/client'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { type FormEvent, useCallback, useEffect, useState } from 'react'
+import { HOLY_CITY_PIETY } from '@/modules/realm/contracts'
 import { Icon } from '@/ui/icons'
 import type { GamesApi } from './api'
 import {
@@ -12,10 +13,13 @@ import {
   LIFESTYLE_TEXTS,
   LIFESTYLES,
   type Lifestyle,
+  MAP_SIZE_TEXTS,
+  type MapSizeName,
   VICTORIES,
   VICTORY_TEXTS,
   type Victory,
 } from './contracts'
+import { ECONOMY_GOLD, EMPEROR_RANK, HEGEMONY_SHARE, type Standing } from './domain/victories'
 
 /** Client HTTP typé du module Parties. */
 const client = hc<GamesApi>('/api/games')
@@ -128,6 +132,7 @@ export function LobbyScreen() {
           victories,
           villageName,
           lifestyle,
+          mapSize: String(form.get('mapSize') ?? 'normal') as MapSizeName,
         },
       }),
     )
@@ -200,7 +205,8 @@ export function LobbyScreen() {
                 <span className="muted">
                   {game.players}/{game.maxPlayers} seigneurs · fin dans{' '}
                   {remaining(game.endsAt - now)} · victoires :{' '}
-                  {game.victories.map((v) => VICTORY_TEXTS[v].name).join(', ')}
+                  {game.victories.map((v) => VICTORY_TEXTS[v].name).join(', ')} · carte{' '}
+                  {MAP_SIZE_TEXTS[game.mapSize].toLowerCase()}
                 </span>
               </span>
               {joining === game.id ? (
@@ -242,6 +248,16 @@ export function LobbyScreen() {
             <label>
               Durée (jours){' '}
               <input name="durationDays" type="number" min={1} max={60} defaultValue={14} />
+            </label>
+            <label>
+              Taille de la carte{' '}
+              <select name="mapSize" defaultValue="normal">
+                {(Object.keys(MAP_SIZE_TEXTS) as MapSizeName[]).map((size) => (
+                  <option key={size} value={size}>
+                    {MAP_SIZE_TEXTS[size]}
+                  </option>
+                ))}
+              </select>
             </label>
             <fieldset className="victories">
               <legend>Victoires possibles</legend>
@@ -330,6 +346,146 @@ export function GameOver({ outcome }: { outcome: GameView['outcome'] }) {
         La partie se consulte encore, sans plus se jouer.{' '}
         <Link href="/parties">Retour au salon</Link>
       </p>
+    </section>
+  )
+}
+
+/** Progression d'une victoire : la valeur et l'objectif de chaque seigneur. */
+interface Track {
+  victory: Victory
+  goal: number
+  unit: string
+  value: (lord: Standing, all: Standing[]) => number
+  note?: (lord: Standing) => string | null
+}
+
+const TRACKS: Track[] = [
+  {
+    victory: 'domination',
+    goal: 1,
+    unit: 'seigneurs soumis',
+    value: (l, all) =>
+      all.filter((o) => o.seatId !== l.seatId && (o.suzerain === l.seatId || !o.placed)).length /
+      Math.max(1, all.length - 1),
+  },
+  {
+    victory: 'hegemony',
+    goal: 1,
+    unit: 'de la moitié des terres',
+    value: () => 0,
+  },
+  { victory: 'empire', goal: EMPEROR_RANK, unit: 'rang', value: (l) => l.nobility },
+  { victory: 'prosperity', goal: 1, unit: 'Merveille', value: (l) => (l.wonder ? 1 : 0) },
+  { victory: 'prestige', goal: 0, unit: 'points', value: (l) => l.score },
+  {
+    victory: 'science',
+    goal: 6,
+    unit: 'ères (puis le Grand Projet)',
+    value: (l) => (l.era ?? 0) + 1,
+    note: (l) => (l.project ? 'Grand Projet achevé' : null),
+  },
+  {
+    victory: 'religion',
+    goal: HOLY_CITY_PIETY,
+    unit: 'piété',
+    value: (l) => l.piety ?? 0,
+    note: (l) => (l.holyCity ? 'Sainte Cité fondée' : null),
+  },
+  {
+    victory: 'economy',
+    goal: ECONOMY_GOLD,
+    unit: 'or du commerce',
+    value: (l) => l.tradeEarned ?? 0,
+  },
+]
+
+/**
+ * Course aux victoires de la partie : pour chaque victoire active, votre progression et celle
+ * du seigneur le plus avancé.
+ */
+export function VictoryProgress({ gameId, seatId }: { gameId: string; seatId: string }) {
+  const [data, setData] = useState<{
+    victories: Victory[]
+    lords: Standing[]
+    land: number
+  } | null>(null)
+  useEffect(() => {
+    let live = true
+    const load = async () => {
+      const res = await client[':id'].progress.$get({ param: { id: gameId } })
+      if (res.ok && live) setData(((await res.json()) as { progress: typeof data }).progress)
+    }
+    load()
+    const timer = setInterval(load, 60_000)
+    return () => {
+      live = false
+      clearInterval(timer)
+    }
+  }, [gameId])
+  if (!data || data.lords.length === 0) return null
+  const me = data.lords.find((l) => l.seatId === seatId)
+  const hegemony = Math.ceil(data.land * HEGEMONY_SHARE)
+  const rows = TRACKS.filter((t) => data.victories.includes(t.victory)).map((track) => {
+    const value =
+      track.victory === 'hegemony'
+        ? (l: Standing) => l.tiles / Math.max(1, hegemony)
+        : (l: Standing) => track.value(l, data.lords)
+    const leader = [...data.lords].sort((a, b) => value(b) - value(a))[0]
+    const best = Math.max(...data.lords.map(value), 1)
+    const goal = track.victory === 'prestige' ? best : track.victory === 'hegemony' ? 1 : track.goal
+    return { track, value, leader, goal }
+  })
+  const show = (track: Track, n: number) =>
+    track.victory === 'domination' || track.victory === 'hegemony'
+      ? `${Math.round(n * 100)} %`
+      : Math.floor(n).toLocaleString('fr-FR')
+  return (
+    <section className="panel victory-progress" aria-label="Course aux victoires">
+      <h2>
+        <Icon name="trophy" /> Course aux victoires
+      </h2>
+      <ul>
+        {rows.map(({ track, value, leader, goal }) => {
+          const mine = me ? value(me) : 0
+          const top = leader ? value(leader) : 0
+          return (
+            <li key={track.victory}>
+              <b title={VICTORY_TEXTS[track.victory].rule}>{VICTORY_TEXTS[track.victory].name}</b>
+              <span className="progress-pair">
+                <span className="progress-bar" data-me>
+                  <span
+                    style={{ width: `${Math.min(100, (mine / Math.max(goal, 1e-9)) * 100)}%` }}
+                  />
+                </span>
+                <small>
+                  Vous : {show(track, mine)}
+                  {goal > 0 &&
+                  track.victory !== 'prestige' &&
+                  track.victory !== 'domination' &&
+                  track.victory !== 'hegemony'
+                    ? ` / ${show(track, goal)}`
+                    : ''}{' '}
+                  {track.unit}
+                  {me && track.note?.(me) ? ` · ${track.note(me)}` : ''}
+                </small>
+                {leader && leader.seatId !== seatId && (
+                  <>
+                    <span className="progress-bar">
+                      <span
+                        style={{ width: `${Math.min(100, (top / Math.max(goal, 1e-9)) * 100)}%` }}
+                      />
+                    </span>
+                    <small className="muted">
+                      En tête : {leader.name} · {show(track, top)}
+                      {track.note?.(leader) ? ` · ${track.note(leader)}` : ''}
+                    </small>
+                  </>
+                )}
+              </span>
+            </li>
+          )
+        })}
+      </ul>
     </section>
   )
 }

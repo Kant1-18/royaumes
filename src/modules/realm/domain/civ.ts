@@ -6,6 +6,7 @@
 import { buildingBonus } from './capital'
 import { type Building, CATALOG, type Stock, type Unit } from './catalog'
 import { CHAPEL_PIETY } from './feudal'
+import { BOUNTY_BONUS, SPECIAL_TEXTS, specialOf } from './resources'
 import {
   type Hex,
   hexDistance,
@@ -90,6 +91,31 @@ export const UNIT_ERA: Record<Unit, number> = {
   warship: 3,
   warlord: 4,
 }
+
+/** Chaque ère franchie renforce les unités de cette part, à l'attaque comme en défense. */
+export const ERA_MIGHT = 0.15
+export const eraMight = (era: number) => 1 + ERA_MIGHT * Math.max(0, era)
+
+/**
+ * Nom des unités à chaque ère (par son rang) : l'armée évolue avec son temps. Une unité
+ * absente, ou une ère sans nom, garde le nom de l'unité.
+ */
+export const UNIT_ERA_NAMES: Partial<Record<Unit, readonly string[]>> = {
+  soldier: ['Guerrier', 'Hoplite', 'Homme d’armes', 'Mousquetaire', 'Fusilier', 'Infanterie'],
+  spearman: ['Lancier', 'Phalangiste', 'Piquier', 'Piquier', 'Grenadier', 'Infanterie mécanisée'],
+  archer: ['Archer', 'Archer composite', 'Arbalétrier', 'Arquebusier', 'Tirailleur', 'Mitrailleur'],
+  berserker: ['Berserker', 'Berserker', 'Berserker', 'Lansquenet', 'Commando', 'Forces spéciales'],
+  knight: ['Cavalier', 'Cavalier', 'Chevalier', 'Cuirassier', 'Cavalerie', 'Blindé'],
+  guardian: ['Gardien', 'Légionnaire', 'Gardien', 'Garde royale', 'Garde', 'Garde mobile'],
+  sapper: ['Sapeur', 'Sapeur', 'Sapeur', 'Artificier', 'Génie', 'Génie'],
+  champion: ['Champion', 'Champion', 'Champion', 'Conquistador', 'Dragon', 'Para'],
+  warlord: ['Seigneur de guerre', 'Général', 'Connétable', 'Maréchal', 'Général', 'Général'],
+  transport: ['Galère', 'Galère', 'Cogue', 'Galion', 'Vapeur', 'Transporteur'],
+  warship: ['Trirème', 'Trirème', 'Caravelle', 'Frégate', 'Cuirassé', 'Destroyer'],
+}
+
+/** Nom d'une unité à une ère ; null si elle garde son nom. */
+export const unitNameAt = (unit: Unit, era: number) => UNIT_ERA_NAMES[unit]?.[era] ?? null
 
 /** Ère (par son rang) qui permet la Merveille. */
 export const WONDER_ERA = 4
@@ -221,7 +247,10 @@ export function improvementOutput(
 ): { resource: keyof Stock | 'science' | 'piety'; amount: number } | null {
   const hex = hexOf(tileId)
   if (!hex) return null
-  const bonus = 1 + buildingBonus(improvement.building, hex, seed)
+  // Une ressource nourricière sur la case (poissons, crabes) majore l'aménagement.
+  const special = specialOf(hex, seed)
+  const bounty = special && SPECIAL_TEXTS[special].kind === 'bounty' ? BOUNTY_BONUS : 0
+  const bonus = 1 + buildingBonus(improvement.building, hex, seed) + bounty
   if (improvement.building === 'library') {
     return { resource: 'science', amount: LIBRARY_SCIENCE * improvement.level * bonus }
   }

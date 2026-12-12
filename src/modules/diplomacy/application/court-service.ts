@@ -1,5 +1,11 @@
 import { gameOf } from '@/modules/games/contracts'
-import { effectsOf, type Lifestyle } from '@/modules/realm/contracts'
+import {
+  effectsOf,
+  type Lifestyle,
+  type TradeCity,
+  type TradeRoute,
+  tradeRoutes,
+} from '@/modules/realm/contracts'
 import {
   CLAIM_MS,
   CLAIM_PRESTIGE,
@@ -38,6 +44,8 @@ export interface LordProfile {
   lifestyle: Lifestyle | null
   capital: { site: string; name: string } | null
   boroughs: { site: string; name: string }[]
+  /** Villes pour le commerce : capitale et colonies, leur port et leurs créneaux. */
+  cities?: TradeCity[]
 }
 
 /** Ce que les règles féodales demandent au Village et aux Parties. */
@@ -56,6 +64,10 @@ export interface FeudalPort {
   cede(from: string, to: string, site: string): Promise<boolean>
   /** Part des ressources d'un seigneur versée à un autre. */
   tribute(from: string, to: string, share: number): Promise<Partial<Record<string, number>>>
+  /** Graine de la carte d'une partie. */
+  seedOf?(game: string): Promise<number | null>
+  /** Annonce au Village les routes commerciales d'un seigneur. */
+  setTradeRoutes?(seat: string, routes: TradeRoute[]): Promise<void>
 }
 
 export interface ClaimRecord {
@@ -261,6 +273,35 @@ export function createCourt({ treaties, court, port, clock, lords, announce, act
     return result
   }
 
+  /** Traités qui ouvrent le commerce entre deux seigneurs. */
+  const OPEN_TREATIES = ['commerce', 'passage', 'alliance', 'vassalage']
+
+  /** Routes commerciales de chaque seigneur d'une partie. */
+  async function routesOf(game: string): Promise<Record<string, TradeRoute[]>> {
+    const seed = port.seedOf ? await port.seedOf(game) : null
+    if (seed === null) return {}
+    const cities: TradeCity[] = []
+    const lordsOf = await lords(game)
+    const opened = new Set<string>()
+    for (const lord of lordsOf) {
+      const p = await port.profile(lord.seatId)
+      cities.push(...(p?.cities ?? []))
+      for (const t of await active(lord.seatId)) {
+        if (OPEN_TREATIES.includes(t.kind)) opened.add([t.fromSeat, t.toSeat].sort().join('|'))
+      }
+    }
+    return tradeRoutes(cities, (a, b) => opened.has([a, b].sort().join('|')), seed)
+  }
+
+  /** Recalcule les routes commerciales d'une partie, et les annonce au Village. */
+  async function refreshTrade(game: string) {
+    if (!port.setTradeRoutes || !(await port.feudalGame(game))) return
+    const all = await routesOf(game)
+    for (const lord of await lords(game)) {
+      await port.setTradeRoutes(lord.seatId, all[lord.seatId] ?? [])
+    }
+  }
+
   /** Tableau féodal d'un seigneur ; null hors des règles féodales. */
   async function view(seat: string): Promise<CourtView | null> {
     const game = gameOf(seat)
@@ -327,7 +368,10 @@ export function createCourt({ treaties, court, port, clock, lords, announce, act
         status: d.status,
       })
     }
+    const routes = (await routesOf(game))[seat] ?? []
     return {
+      routes,
+      tradeGold: Math.round(routes.reduce((sum, r) => sum + r.gold, 0) * 100) / 100,
       rank: me?.rank ?? 0,
       prestige: me?.prestige ?? 0,
       profiles: await profiles(game),
@@ -702,6 +746,7 @@ export function createCourt({ treaties, court, port, clock, lords, announce, act
 
   return {
     view,
+    refreshTrade,
     forgeClaim,
     declare,
     act,

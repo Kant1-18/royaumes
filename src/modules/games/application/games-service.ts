@@ -1,3 +1,4 @@
+import { type MapSizeName, mapSizeNameOf } from '@/modules/realm/contracts'
 import {
   ARCHIVE_GAME,
   type CreateGameInput,
@@ -60,7 +61,7 @@ export interface GamesDeps {
   /** Vrai si le compte a un village dans l'ancienne partie, archivée. */
   hasArchiveVillage?: (userId: string) => Promise<boolean>
   /** Graine d'une nouvelle carte de continents. */
-  newSeed: () => number
+  newSeed: (size?: MapSizeName) => number
   clock?: () => number
   /** État des seigneurs d'une partie et terres de sa carte, pour juger les victoires. */
   standings?: (game: GameRecord) => Promise<{ lords: Standing[]; land: number }>
@@ -99,6 +100,7 @@ export function createGamesService(repo: GamesRepository, deps: GamesDeps) {
       mine: seats.some((seat) => seat.userId === userId),
       outcome: game.outcome,
       seed: game.seed,
+      mapSize: mapSizeNameOf(game.seed),
     }
   }
 
@@ -128,6 +130,7 @@ export function createGamesService(repo: GamesRepository, deps: GamesDeps) {
       mine: true,
       outcome: null,
       seed: 0,
+      mapSize: 'normal',
     }
   }
 
@@ -173,7 +176,7 @@ export function createGamesService(repo: GamesRepository, deps: GamesDeps) {
     const game: GameRecord = {
       id: newGameId(),
       name: input.name,
-      seed: deps.newSeed(),
+      seed: deps.newSeed(input.mapSize ?? 'normal'),
       maxPlayers: input.maxPlayers,
       createdBy: userId,
       createdAt: now,
@@ -264,6 +267,17 @@ export function createGamesService(repo: GamesRepository, deps: GamesDeps) {
         }
       }
       return closed
+    },
+    /**
+     * Progression vers chaque victoire active d'une partie : ce que le juge sait de chaque
+     * seigneur, et depuis quand les conditions durables sont tenues. Null si la partie est
+     * inconnue.
+     */
+    async progress(gameId: string) {
+      const game = await repo.get(gameId)
+      if (!game || !deps.standings) return null
+      const { lords, land } = await deps.standings(game)
+      return { victories: game.victories, lords, land, claims: game.claims ?? {} }
     },
     /** Clôt une partie, avec son issue. */
     end: (gameId: string, outcome: NonNullable<GameView['outcome']>) =>

@@ -24,6 +24,7 @@ import {
 } from '../contracts'
 import type { Army, Lifestyle, Stock, Unit } from '../domain/catalog'
 import { FOUNDING_GROUNDS } from '../domain/civ'
+import { type TradeCity, type TradeRoute, tradeSlots } from '../domain/trade'
 import {
   type DomainError,
   decide,
@@ -41,11 +42,46 @@ import {
   CAPITAL_SPACINGS,
   chooseHome,
   type Hex,
+  hexDistance,
   hexesWithin,
   hexOf,
   tileIdOf,
   VILLAGE_SPACINGS,
 } from '../domain/world'
+
+/**
+ * Villes d'un seigneur pour le commerce : sa capitale et ses colonies ; chacune a un port si
+ * un aménagement de port se rattache à elle (le lieu le plus proche).
+ */
+function tradeCitiesOf(seat: string, state: VillageState): TradeCity[] {
+  if (state.unplaced || !state.home) return []
+  const places = [
+    { site: tileIdOf(state.home), name: state.name, capital: true },
+    ...Object.values(state.colonies).map((c) => ({ site: c.tileId, name: c.name, capital: false })),
+  ]
+  const nearest = (tileId: string) => {
+    const at = hexOf(tileId)
+    let best: string | null = null
+    let distance = Number.POSITIVE_INFINITY
+    for (const place of places) {
+      const there = hexOf(place.site)
+      const d = at && there ? hexDistance(at, there) : Number.POSITIVE_INFINITY
+      if (d < distance) {
+        distance = d
+        best = place.site
+      }
+    }
+    return best
+  }
+  const harbors = Object.entries(state.improvements ?? {})
+    .filter(([, i]) => i.building === 'harbor' && i.level > 0)
+    .map(([tileId]) => nearest(tileId))
+  const era = state.era ?? 0
+  return places.map((place) => {
+    const coastal = harbors.includes(place.site)
+    return { seat, ...place, coastal, slots: tradeSlots(coastal, era) }
+  })
+}
 
 /** Écarts entre capitales : larges dans une partie, ceux d'origine dans l'ancienne partie. */
 const spacingsOf = (game: string) => (game === ARCHIVE_GAME ? VILLAGE_SPACINGS : CAPITAL_SPACINGS)
@@ -820,7 +856,14 @@ export function createVillageService(
       boroughs: Object.values(state.colonies)
         .filter((c) => c.borough)
         .map((c) => ({ site: c.tileId, name: c.name })),
+      era: state.era ?? 0,
+      cities: tradeCitiesOf(userId, state),
     }
+  }
+
+  /** Routes commerciales du seigneur, recalculées par la Diplomatie. */
+  async function setTradeRoutes(userId: string, routes: TradeRoute[]) {
+    await execute(userId, { type: 'SetTradeRoutes', routes })
   }
 
   /**
@@ -859,6 +902,7 @@ export function createVillageService(
     tribute,
     feudalTick,
     adjustStanding,
+    setTradeRoutes,
     profile,
     cede,
     /** Oublie les états de village gardés en mémoire (après une réécriture du journal). */

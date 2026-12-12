@@ -67,6 +67,7 @@ import {
   ERA_NAMES,
   ERAS,
   EXPEDITION_RANGE,
+  eraMight,
   expeditionOrigin,
   FEAST_BONUS,
   FEAST_MS,
@@ -110,6 +111,7 @@ import {
   UNIT_SPECIALS,
   UNITS,
   type Unit,
+  unitNameAt,
   VILLAGE_CONQUEST_FORTIFICATION,
   type VillageDecisionView,
   type VillageStyle,
@@ -1236,6 +1238,18 @@ const DECISION_TEXTS = {
     text: 'Un sacre fastueux : +10 % de production pour de bon, et un grand prestige. Une seule fois.',
     confirm: null,
   },
+  grand_project: {
+    icon: 'star',
+    name: 'Achever le Grand Projet',
+    text: 'À la dernière ère : une œuvre de savoir sans égale. Elle donne la victoire scientifique, si elle compte dans la partie.',
+    confirm: null,
+  },
+  holy_city: {
+    icon: 'cross',
+    name: 'Fonder la Sainte Cité',
+    text: 'Demande 3 000 de piété. Tenue 24 heures avec sa capitale debout, elle donne la victoire religieuse, si elle compte dans la partie.',
+    confirm: null,
+  },
   imperial_reform: {
     icon: 'laurel',
     name: 'Réforme impériale',
@@ -1371,10 +1385,11 @@ function Decisions({
                       <Entity kind="soldier" /> +{recruits}
                     </span>
                   )}
-                  {(['prestige', 'piety'] as const).map((kind) => {
+                  {(['prestige', 'piety', 'science'] as const).map((kind) => {
                     const amount = decision[kind] ?? 0
                     if (amount === 0) return null
-                    const owned = view.feudal?.[kind] ?? 0
+                    const owned =
+                      kind === 'science' ? (view.civ?.science ?? 0) : (view.feudal?.[kind] ?? 0)
                     return (
                       <span
                         key={kind}
@@ -1681,8 +1696,15 @@ function Barracks({
                   <Icon name={look(unit).icon} />
                 </span>
                 <span>
-                  <span className="b-name">{look(unit).label}</span>
-                  <p className="b-desc">{UNIT_DESCRIPTIONS[unit]}</p>
+                  <span className="b-name">
+                    {(view.civ && unitNameAt(unit, view.civ.era)) || look(unit).label}
+                  </span>
+                  <p className="b-desc">
+                    {UNIT_DESCRIPTIONS[unit]}
+                    {view.civ && view.civ.era > 0 && (
+                      <> · +{Math.round((eraMight(view.civ.era) - 1) * 100)} % (ère)</>
+                    )}
+                  </p>
                 </span>
               </header>
               {item && (

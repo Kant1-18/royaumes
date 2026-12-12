@@ -86,6 +86,8 @@ export function createRealmModule({
     profile: service.profile,
     /** Paix imposée : un bourg passe d'un seigneur à l'autre. */
     cede: service.cede,
+    /** Routes commerciales d'un seigneur, recalculées par la Diplomatie. */
+    setTradeRoutes: service.setTradeRoutes,
     /** Ce que le juge des victoires sait d'un village : capitale debout, Merveille achevée. */
     async standing(seatId: string) {
       const view = await service.getView(seatId)
@@ -93,6 +95,11 @@ export function createRealmModule({
         placed: view !== null && !view.unplaced,
         wonder: view?.wonder.builtAt != null,
         prestige: view?.feudal?.prestige ?? 0,
+        era: view?.civ?.era ?? 0,
+        project: view?.civ?.projectAt != null,
+        holyCity: view?.civ?.holyCityAt != null,
+        piety: view?.feudal?.piety ?? 0,
+        tradeEarned: view?.trade?.earned ?? 0,
       }
     },
     /** Vrai si le compte a un village dans l'ancienne partie. */

@@ -57,6 +57,38 @@ export function CourtSection({
 
   return (
     <>
+      <section className="panel" aria-label="Routes commerciales">
+        <h2>
+          <Icon name="coin" /> Routes commerciales · +{court.tradeGold.toFixed(1).replace('.', ',')}{' '}
+          or/min
+        </h2>
+        <p className="muted">
+          Chaque ville (capitale, colonie, bourg) ouvre une route, deux avec un port, puis une de
+          plus à la Renaissance et à l’ère industrielle. Les routes se tracent d’elles-mêmes vers
+          les villes les plus rentables : plus loin rapporte plus, une capitale ×1,5, une ville
+          étrangère ×2 (avec un traité de commerce, de passage, d’alliance ou de vassalité), et d’un
+          continent à l’autre, entre deux ports, ×1,5 encore.
+        </p>
+        {court.routes.length === 0 ? (
+          <p className="muted">Aucune route pour le moment.</p>
+        ) : (
+          <ul className="games">
+            {court.routes.map((r) => (
+              <li key={`${r.from}-${r.to}`} className="game">
+                <span>
+                  <b>{r.fromName}</b> → {r.toName}
+                  <span className="muted">
+                    {r.foreign ? ` · ${name(r.partner)}` : ' · intérieure'}
+                    {r.overseas ? ' · outre-mer' : ''}
+                  </span>
+                </span>
+                <span className="cost">+{r.gold.toFixed(2).replace('.', ',')} or/min</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
       <section className="panel" aria-label="Guerres">
         <h2>
           <Icon name="swords" /> Guerres

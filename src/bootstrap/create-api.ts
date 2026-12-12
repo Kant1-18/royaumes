@@ -10,7 +10,7 @@ import { createMapModule } from '@/modules/map'
 import { createMarketModule } from '@/modules/market'
 import { createRankingModule } from '@/modules/ranking'
 import { createRealmModule, createRemoteRealmModule } from '@/modules/realm'
-import { CONTINENT_SEED_BASE, MAP_SIZE, terrainOf } from '@/modules/realm/contracts'
+import { mapSizeOf, seedForSize, terrainOf } from '@/modules/realm/contracts'
 import { createSystemModule } from '@/modules/system'
 import { createTerritoryModule } from '@/modules/territory'
 import { createAdminApi } from '@/platform/admin/admin-api'
@@ -80,8 +80,9 @@ function landOf(seed: number) {
   let count = lands.get(seed)
   if (count === undefined) {
     count = 0
-    for (let y = 0; y < MAP_SIZE; y++) {
-      for (let x = 0; x < MAP_SIZE; x++) if (terrainOf({ x, y }, seed) !== 'water') count++
+    const size = mapSizeOf(seed)
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) if (terrainOf({ x, y }, seed) !== 'water') count++
     }
     lands.set(seed, count)
   }
@@ -139,7 +140,7 @@ export function createApi({
   const games = createGamesModule({
     db,
     clock,
-    newSeed: () => CONTINENT_SEED_BASE + 1 + Math.floor(Math.random() * 1_000_000),
+    newSeed: (size = 'normal') => seedForSize(size, Math.floor(Math.random() * 1_000_000)),
     foundVillage: 'foundVillage' in realm ? realm.foundVillage : undefined,
     standings: async (game) => {
       const seats = await games.service.seats(game.id)
@@ -188,6 +189,8 @@ export function createApi({
             profile: realm.profile,
             adjust: realm.adjustStanding,
             cede: realm.cede,
+            seedOf,
+            setTradeRoutes: realm.setTradeRoutes,
           },
         }
       : {}),
@@ -200,6 +203,12 @@ export function createApi({
     if (!('feudalTick' in realm)) return
     for (const game of await games.service.running()) {
       if (!game.civ) continue
+      // Routes commerciales : recalculées à chaque battement (villes, ports et ères changent).
+      try {
+        await diplomacy.service.court?.refreshTrade(game.id)
+      } catch (error) {
+        console.error(error)
+      }
       for (const seat of await games.service.seats(game.id)) {
         try {
           await realm.feudalTick(seat.seatId)

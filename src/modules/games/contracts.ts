@@ -49,6 +49,9 @@ export const VICTORIES = [
   'prosperity',
   'alliance',
   'prestige',
+  'science',
+  'religion',
+  'economy',
 ] as const
 export type Victory = (typeof VICTORIES)[number]
 
@@ -58,7 +61,17 @@ export const DEFAULT_VICTORIES: Victory[] = ['domination', 'empire', 'alliance',
 /** Modes de vie, à la manière de CK3 : choisis à l'entrée dans la partie (voir le Village). */
 export { LIFESTYLE_TEXTS, LIFESTYLES, type Lifestyle } from '@/modules/realm/contracts'
 
-import { LIFESTYLES, type Lifestyle } from '@/modules/realm/contracts'
+import { LIFESTYLES, type Lifestyle, type MapSizeName } from '@/modules/realm/contracts'
+
+export type { MapSizeName }
+
+/** Tailles de carte, et leur nom. */
+export const MAP_SIZE_TEXTS: Record<MapSizeName, string> = {
+  small: 'Petite (48)',
+  normal: 'Normale (64)',
+  large: 'Grande (80)',
+  huge: 'Immense (96)',
+}
 
 /** Corps attendu pour créer une partie. */
 export const CreateGameInput = z.object({
@@ -68,6 +81,8 @@ export const CreateGameInput = z.object({
   victories: z.array(z.enum(VICTORIES)).min(1),
   villageName: z.string().trim().min(2).max(30),
   lifestyle: z.enum(LIFESTYLES),
+  /** Taille de la carte ; normale par défaut. */
+  mapSize: z.enum(['small', 'normal', 'large', 'huge']).default('normal'),
 })
 export type CreateGameInput = z.infer<typeof CreateGameInput>
 
@@ -97,6 +112,8 @@ export interface GameView {
   outcome: { victory: Victory | 'time'; winners: string[] } | null
   /** Graine de la carte. */
   seed: number
+  /** Taille de la carte. */
+  mapSize: MapSizeName
 }
 
 /** Siège d'un joueur, tel que le jeu le connaît. */
@@ -124,4 +141,16 @@ export const VICTORY_TEXTS: Record<Victory, { name: string; rule: string }> = {
     rule: 'Une alliance totale tient les trois quarts des capitales : ses membres gagnent.',
   },
   prestige: { name: 'Prestige', rule: 'Au terme de la partie, le meilleur score l’emporte.' },
+  science: {
+    name: 'Scientifique',
+    rule: 'Atteindre la dernière ère, puis achever le Grand Projet (décision).',
+  },
+  religion: {
+    name: 'Religieuse',
+    rule: 'Réunir 3 000 de piété, fonder la Sainte Cité (décision), et la tenir 24 h.',
+  },
+  economy: {
+    name: 'Économique',
+    rule: 'Gagner 100 000 or par les routes commerciales.',
+  },
 }

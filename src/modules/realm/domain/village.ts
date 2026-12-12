@@ -40,6 +40,11 @@ import {
   FEUDAL_DECISIONS,
   GOLD_EXCHANGE,
   GOLD_PER_TRAINING_MINUTE,
+  GRAND_PROJECT_COST,
+  GRAND_PROJECT_SCIENCE,
+  HOLY_CITY_COST,
+  HOLY_CITY_GOLD,
+  HOLY_CITY_PIETY,
   INSTANT_PRICE_GROWTH,
   LEVY_FOOD_PER_SOLDIER,
   LEVY_SOLDIERS_PER_LAND,
@@ -79,6 +84,7 @@ import {
   ERA_COSTS,
   ERA_LEVEL_CAP,
   ERAS,
+  eraMight,
   IMPROVEMENTS,
   type Improvement,
   improvementCost,
@@ -137,6 +143,7 @@ import {
 } from './feudal'
 import { effectsOf } from './lifestyle'
 import { LUXURY_BONUS, SPECIAL_TEXTS, type Special, specialOf, UNIT_SPECIALS } from './resources'
+import type { TradeRoute } from './trade'
 import {
   addUnits,
   coordinatesOf,
@@ -294,6 +301,12 @@ export interface VillageState {
   card?: PendingCard
   lastCardAt?: number
   lastCardKind?: CardKind
+  /** Routes commerciales de ses villes, annoncées par la Diplomatie, et l'or qu'elles ont rapporté. */
+  routes?: TradeRoute[]
+  tradeEarned?: number
+  /** Victoires des ères : Grand Projet achevé, Sainte Cité fondée (leurs instants). */
+  projectAt?: number
+  holyCityAt?: number
 }
 
 /** Village secondaire, aux bâtiments de production plafonnés par ceux du village principal. */
@@ -573,6 +586,8 @@ export type VillageEvent =
       }
     }
   | { type: 'CardDrawn'; data: PendingCard }
+  /** Routes commerciales recalculées par la Diplomatie. */
+  | { type: 'TradeRoutesChanged'; data: { routes: TradeRoute[]; at: number } }
   | {
       type: 'CardResolved'
       data: {
@@ -599,6 +614,8 @@ export type VillageEvent =
         /** Règles féodales : prestige et piété gagnés (positifs) ou dépensés (négatifs). */
         prestige?: number
         piety?: number
+        /** Savoir dépensé (négatif). */
+        science?: number
         /** Grand festin : fin de la production majorée. */
         until?: number
         at: number
@@ -962,6 +979,8 @@ export type VillageCommand =
   /** Battement féodal : sécessions, événements. rolls : tirages au sort, entre 0 et 1. */
   | { type: 'FeudalTick'; rolls: number[]; cardId: string }
   | { type: 'ResolveCard'; cardId: string; choice: number }
+  /** Routes commerciales des villes du seigneur, annoncées par la Diplomatie. */
+  | { type: 'SetTradeRoutes'; routes: TradeRoute[] }
   /** Paix imposée : le bourg passe au vainqueur (le vaincu le cède, le vainqueur le reçoit). */
   | { type: 'CedeBorough'; site: string; to: string }
   | { type: 'ReceiveBorough'; cessionId: string; site: string; name: string }
@@ -1330,8 +1349,13 @@ export function ratesOf(state: VillageState): Stock {
     luxuryFactor(state) *
     feudalFactor(state)
   if (factor !== 1) for (const resource of RESOURCES) rates[resource] *= factor
+  rates.gold += tradeGold(state)
   return rates
 }
+
+/** Or par minute des routes commerciales. */
+export const tradeGold = (state: VillageState) =>
+  (state.routes ?? []).reduce((sum, route) => sum + route.gold, 0)
 
 /** Production par minute, hors mode de vie. */
 function baseRatesOf(state: VillageState): Stock {
@@ -1374,6 +1398,9 @@ export function accrue(state: VillageState, at: number): VillageState {
     if (state.civ) {
       current.science = (state.science ?? 0) + scienceRate(state) * minutes
       current.piety = (state.piety ?? 0) + pietyRate(state) * minutes
+      if (state.routes && state.routes.length > 0) {
+        current.tradeEarned = (state.tradeEarned ?? 0) + tradeGold(state) * minutes
+      }
       const modifiers = state.modifiers?.filter((m) => m.until > at)
       if (state.modifiers && modifiers?.length !== state.modifiers.length) {
         if (modifiers && modifiers.length > 0) current.modifiers = modifiers
@@ -1849,6 +1876,14 @@ function evolveCore(state: VillageState, event: VillageEvent): VillageState {
           return { ...taken, crowned: true }
         case 'imperial_reform':
           return { ...taken, reformed: true }
+        case 'grand_project':
+          return {
+            ...taken,
+            projectAt: at,
+            science: (taken.science ?? 0) + (event.data.science ?? 0),
+          }
+        case 'holy_city':
+          return { ...taken, holyCityAt: at }
         default:
           return taken
       }
@@ -1933,6 +1968,11 @@ function evolveCore(state: VillageState, event: VillageEvent): VillageState {
           },
         },
       }
+    }
+
+    case 'TradeRoutesChanged': {
+      const current = accrue(state, event.data.at)
+      return { ...current, routes: event.data.routes }
     }
 
     case 'CardDrawn':
@@ -2232,7 +2272,11 @@ function wonderCost(state: VillageState): Partial<Stock> {
 
 /** Effets du mode de vie du village. */
 export function traits(state: Pick<VillageState, 'lifestyle'> & Partial<VillageState>) {
-  const base = effectsOf(state.lifestyle)
+  const lifestyle = effectsOf(state.lifestyle)
+  // Règles des ères : l'armée se renforce à chaque ère franchie.
+  const base = state.civ
+    ? { ...lifestyle, attack: lifestyle.attack * eraMight(state.era ?? 0) }
+    : lifestyle
   if (!state.civ || !state.council || !state.colonies) return base
   const council = councilEffects(councilMembers(state as VillageState))
   return {
@@ -2471,6 +2515,8 @@ const DECISION_NAMES: Record<VillageDecision, string> = {
   ducal_levy: 'Ban ducal',
   coronation: 'Couronnement',
   imperial_reform: 'Réforme impériale',
+  grand_project: 'Grand Projet',
+  holy_city: 'Sainte Cité',
 }
 
 /** Applique au nouvel état le prestige et la piété qu'un événement rapporte. */
@@ -2739,6 +2785,7 @@ interface Offer {
   units: Partial<Army>
   prestige?: number
   piety?: number
+  science?: number
 }
 
 function decisionOffer(state: VillageState, decision: VillageDecision, now: number): Offer {
@@ -2808,6 +2855,10 @@ function baseOffer(state: VillageState, decision: VillageDecision): Offer {
       }
     case 'imperial_reform':
       return { cost: {}, gain: {}, units: {}, prestige: -REFORM_PRESTIGE }
+    case 'grand_project':
+      return { cost: GRAND_PROJECT_COST, gain: {}, units: {}, science: -GRAND_PROJECT_SCIENCE }
+    case 'holy_city':
+      return { cost: { gold: HOLY_CITY_GOLD }, gain: {}, units: {}, piety: -HOLY_CITY_COST }
   }
 }
 
@@ -2825,6 +2876,8 @@ export interface VillageDecisionView {
   /** Règles féodales : prestige et piété gagnés (positifs) ou dépensés (négatifs). */
   prestige?: number
   piety?: number
+  /** Savoir dépensé (négatif). */
+  science?: number
   /** Décision unique déjà prise. */
   done?: boolean
   /** Grand festin en cours : sa fin. */
@@ -3530,6 +3583,32 @@ export function decide(state: VillageState, command: VillageCommand, now: number
       }
       const lacking = standingError(current, offer.prestige, offer.piety)
       if (lacking) return { ok: false, error: lacking }
+      // Victoires des ères : le Grand Projet à la dernière ère, avec son Savoir ; la Sainte
+      // Cité, avec assez de piété.
+      if (decision === 'grand_project') {
+        const last = ERAS.length - 1
+        if ((current.era ?? 0) < last)
+          return { ok: false, error: { code: 'ERA_REQUIRED', era: last } }
+        const science = current.science ?? 0
+        if (science < GRAND_PROJECT_SCIENCE) {
+          return {
+            ok: false,
+            error: {
+              code: 'SCIENCE_REQUIRED',
+              missing: Math.ceil(GRAND_PROJECT_SCIENCE - science),
+            },
+          }
+        }
+      }
+      if (decision === 'holy_city' && (current.piety ?? 0) < HOLY_CITY_PIETY) {
+        return {
+          ok: false,
+          error: {
+            code: 'NOT_ENOUGH_PIETY',
+            missing: Math.ceil(HOLY_CITY_PIETY - (current.piety ?? 0)),
+          },
+        }
+      }
       return {
         ok: true,
         events: [
@@ -3719,6 +3798,15 @@ export function decide(state: VillageState, command: VillageCommand, now: number
         }
       }
       return { ok: true, events }
+    }
+
+    case 'SetTradeRoutes': {
+      if (!state.founded || !state.civ) return { ok: true, events: [] }
+      const routes = command.routes
+      if (JSON.stringify(routes) === JSON.stringify(state.routes ?? [])) {
+        return { ok: true, events: [] }
+      }
+      return { ok: true, events: [{ type: 'TradeRoutesChanged', data: { routes, at: now } }] }
     }
 
     case 'ResolveCard': {
@@ -4059,7 +4147,9 @@ export function decide(state: VillageState, command: VillageCommand, now: number
         loot: command.attackerLoot ?? lifestyle.loot,
       }
       const guard =
-        (1 + ALLY_DEFENSE_BONUS * (command.allies ?? 0)) * (state.castle ? CASTLE_DEFENSE : 1)
+        (1 + ALLY_DEFENSE_BONUS * (command.allies ?? 0)) *
+        (state.castle ? CASTLE_DEFENSE : 1) *
+        (state.civ ? eraMight(state.era ?? 0) : 1)
       const current = accrue(state, now)
       const battle0 = {
         raidId: command.raidId,
@@ -4282,6 +4372,8 @@ export interface VillageView {
   decisions: VillageDecisionView[]
   /** Règles féodales : prestige, piété, gouverneurs, conseil, événement ; null sinon. */
   feudal: FeudalView | null
+  /** Routes commerciales : chacune, l'or par minute, et l'or déjà gagné ; null sans règles des ères. */
+  trade: { routes: TradeRoute[]; goldPerMinute: number; earned: number } | null
   /** Instant auquel la vue a été calculée. */
   asOf: number
 }
@@ -4479,6 +4571,9 @@ export interface CivView {
   specials: Special[]
   /** Majoration de la production par les ressources de luxe. */
   luxuryBonus: number
+  /** Victoires des ères : Grand Projet achevé, Sainte Cité fondée (instants, ou null). */
+  projectAt: number | null
+  holyCityAt: number | null
 }
 
 function civView(state: VillageState): CivView {
@@ -4522,6 +4617,8 @@ function civView(state: VillageState): CivView {
     heldOnly: state.heldOnly === true,
     specials: [...exploitedSpecials(state)],
     luxuryBonus: luxuryFactor(state) - 1,
+    projectAt: state.projectAt ?? null,
+    holyCityAt: state.holyCityAt ?? null,
   }
 }
 
@@ -4611,6 +4708,13 @@ export function toView(state: VillageState, now: number): VillageView {
       }),
     ),
     feudal: current.civ ? feudalView(settleGovernors(current, now), now) : null,
+    trade: current.civ
+      ? {
+          routes: current.routes ?? [],
+          goldPerMinute: tradeGold(current),
+          earned: Math.floor(current.tradeEarned ?? 0),
+        }
+      : null,
     asOf: now,
   }
 }

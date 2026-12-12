@@ -59,6 +59,17 @@ export function createGamesApi(service: GamesService) {
         return c.json({ seat: result.value }, 201)
       })
 
+      // Progression vers les victoires de la partie : réservée à ses seigneurs.
+      .get('/:id/progress', async (c) => {
+        const id = c.req.param('id')
+        if (!(await service.seat(c.var.userId, id))) {
+          return c.json({ error: { code: 'NOT_FOUND' as const } }, 404)
+        }
+        const progress = await service.progress(id)
+        if (!progress) return c.json({ error: { code: 'NOT_FOUND' as const } }, 404)
+        return c.json({ progress })
+      })
+
       // Ouvre une partie où le joueur a un siège : les pages du jeu la montrent désormais.
       .post('/:id/enter', async (c) => {
         const seat = await service.seat(c.var.userId, c.req.param('id'))
