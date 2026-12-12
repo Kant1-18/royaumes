@@ -5,7 +5,7 @@ import { createAchievementsModule } from '@/modules/achievements'
 import { createDiplomacyModule } from '@/modules/diplomacy'
 import { createForgeModule } from '@/modules/forge'
 import { createGamesModule, type Standing } from '@/modules/games'
-import { ARCHIVE_GAME, GAME_COOKIE } from '@/modules/games/contracts'
+import { ARCHIVE_GAME, ConfigureGameInput, GAME_COOKIE } from '@/modules/games/contracts'
 import { createMapModule } from '@/modules/map'
 import { createMarketModule } from '@/modules/market'
 import { createRankingModule } from '@/modules/ranking'
@@ -457,6 +457,18 @@ export function createApi({
         privacy,
         (gameId) => games.service.close(gameId),
         (gameId, site) => territory.repairConquest(gameId, site),
+        {
+          configure: async (gameId, input) => {
+            const parsed = ConfigureGameInput.safeParse(input)
+            if (!parsed.success) return { ok: false, error: { code: 'INVALID_INPUT' } }
+            const result = await games.service.configure(gameId, parsed.data)
+            return result.ok ? { ok: true } : result
+          },
+          remove: async (gameId) => {
+            const result = await games.service.remove(gameId)
+            return result.ok ? { ok: true } : result
+          },
+        },
       ),
     )
     .route('/games', games.api)

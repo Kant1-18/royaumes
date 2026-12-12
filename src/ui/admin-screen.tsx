@@ -1,5 +1,6 @@
 'use client'
 import { type FormEvent, useCallback, useEffect, useState } from 'react'
+import { VICTORIES, VICTORY_TEXTS, type Victory } from '@/modules/games/contracts'
 import type { AccountSummary } from '@/platform/auth/port'
 
 /** Caractères des mots de passe générés : sans ceux qui se confondent (0/O, 1/l/I). */
@@ -39,12 +40,107 @@ interface AdminGame {
   players: number
   maxPlayers: number
   endsAt: number
+  victories: Victory[]
+}
+
+/** Date au format d'un champ datetime-local, à l'heure locale. */
+const localInput = (at: number) => {
+  const d = new Date(at)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+/** Réglages d'une partie en cours : nom, seigneurs au plus, fin prévue, victoires. */
+function GameSettings({ game, onDone }: { game: AdminGame; onDone: (message: string) => void }) {
+  const [name, setName] = useState(game.name)
+  const [maxPlayers, setMaxPlayers] = useState(game.maxPlayers)
+  const [endsAt, setEndsAt] = useState(localInput(game.endsAt))
+  const [victories, setVictories] = useState<Victory[]>(game.victories)
+  const [error, setError] = useState<string | null>(null)
+
+  async function save(event: FormEvent) {
+    event.preventDefault()
+    const res = await fetch(`/api/admin/games/${encodeURIComponent(game.id)}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name, maxPlayers, endsAt: new Date(endsAt).getTime(), victories }),
+    })
+    if (res.ok) onDone(`Réglages de « ${name} » enregistrés.`)
+    else {
+      const body = (await res.json().catch(() => ({}))) as { error?: { code?: string } }
+      setError(
+        {
+          FULL: 'Plus de seigneurs jouent déjà que ce nombre.',
+          INVALID: 'La fin prévue doit être dans le futur.',
+          ENDED: 'La partie est terminée.',
+          INVALID_INPUT: 'Saisie invalide.',
+        }[body.error?.code ?? ''] ?? 'Réglage refusé.',
+      )
+    }
+  }
+
+  return (
+    <form className="create-form game-settings" onSubmit={save}>
+      <label>
+        Nom{' '}
+        <input
+          value={name}
+          minLength={2}
+          maxLength={40}
+          onChange={(e) => setName(e.target.value)}
+        />
+      </label>
+      <label>
+        Seigneurs au plus{' '}
+        <input
+          type="number"
+          min={Math.max(2, game.players)}
+          max={16}
+          value={maxPlayers}
+          onChange={(e) => setMaxPlayers(Number(e.target.value))}
+        />
+      </label>
+      <label>
+        Fin prévue{' '}
+        <input type="datetime-local" value={endsAt} onChange={(e) => setEndsAt(e.target.value)} />
+      </label>
+      <fieldset className="victories">
+        <legend>Victoires possibles</legend>
+        {VICTORIES.map((victory) => (
+          <label key={victory} title={VICTORY_TEXTS[victory].rule}>
+            <input
+              type="checkbox"
+              checked={victories.includes(victory)}
+              onChange={(e) =>
+                setVictories(
+                  e.target.checked
+                    ? [...victories, victory]
+                    : victories.filter((v) => v !== victory),
+                )
+              }
+            />{' '}
+            <b>{VICTORY_TEXTS[victory].name}</b>{' '}
+            <span className="muted">{VICTORY_TEXTS[victory].rule}</span>
+          </label>
+        ))}
+      </fieldset>
+      <button type="submit" disabled={victories.length === 0 || name.trim().length < 2}>
+        Enregistrer
+      </button>
+      {error && (
+        <p className="error" role="status">
+          {error}
+        </p>
+      )}
+    </form>
+  )
 }
 
 /** Parties : leur état, et leur clôture par un administrateur. */
 function GamesSection() {
   const [games, setGames] = useState<AdminGame[] | null>(null)
   const [message, setMessage] = useState<string | null>(null)
+  const [editing, setEditing] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     const res = await fetch('/api/games')
@@ -63,6 +159,18 @@ function GamesSection() {
       method: 'POST',
     })
     setMessage(res.ok ? `Partie « ${game.name} » close.` : await errorOf(res))
+    load()
+  }
+
+  async function remove(game: AdminGame) {
+    const sure = window.confirm(
+      `Supprimer la partie terminée « ${game.name} » ?\n\nElle disparaîtra du salon et des archives des joueurs. C'est définitif.`,
+    )
+    if (!sure) return
+    const res = await fetch(`/api/admin/games/${encodeURIComponent(game.id)}`, {
+      method: 'DELETE',
+    })
+    setMessage(res.ok ? `Partie « ${game.name} » supprimée.` : await errorOf(res))
     load()
   }
 
@@ -101,8 +209,16 @@ function GamesSection() {
                     {new Date(game.endsAt).toLocaleString('fr-FR')}
                   </span>
                 </span>
-                {game.status !== 'ended' && (
+                {game.status !== 'ended' ? (
                   <span className="row">
+                    <button
+                      type="button"
+                      className="ghost"
+                      aria-expanded={editing === game.id}
+                      onClick={() => setEditing(editing === game.id ? null : game.id)}
+                    >
+                      Modifier
+                    </button>
                     <button type="button" className="ghost" onClick={() => repair(game)}>
                       Réparer une conquête
                     </button>
@@ -110,8 +226,24 @@ function GamesSection() {
                       Clore
                     </button>
                   </span>
+                ) : (
+                  <span className="row">
+                    <button type="button" className="danger" onClick={() => remove(game)}>
+                      Supprimer
+                    </button>
+                  </span>
                 )}
               </div>
+              {editing === game.id && game.status !== 'ended' && (
+                <GameSettings
+                  game={game}
+                  onDone={(text) => {
+                    setEditing(null)
+                    setMessage(text)
+                    load()
+                  }}
+                />
+              )}
             </li>
           ))}
       </ul>

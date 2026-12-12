@@ -86,6 +86,16 @@ export const CreateGameInput = z.object({
 })
 export type CreateGameInput = z.infer<typeof CreateGameInput>
 
+/** Réglages d'une partie modifiables par un administrateur (chacun facultatif). */
+export const ConfigureGameInput = z.object({
+  name: z.string().trim().min(2).max(40).optional(),
+  maxPlayers: z.number().int().min(2).max(16).optional(),
+  /** Nouvelle fin prévue, en millisecondes. */
+  endsAt: z.number().int().positive().optional(),
+  victories: z.array(z.enum(VICTORIES)).min(1).optional(),
+})
+export type ConfigureGameInput = z.infer<typeof ConfigureGameInput>
+
 /** Corps attendu pour rejoindre une partie. */
 export const JoinGameInput = z.object({
   villageName: z.string().trim().min(2).max(30),

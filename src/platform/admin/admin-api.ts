@@ -33,6 +33,14 @@ export function createAdminApi(
   endGame?: (gameId: string) => Promise<boolean>,
   /** Transfère au seigneur d'un lieu conquis ses terres restées à l'ancien ; null sans lieu. */
   repairConquest?: (gameId: string, site: string) => Promise<number | null>,
+  /** Réglages et suppression des parties, fournis par le module Parties. */
+  games?: {
+    configure: (
+      gameId: string,
+      input: Record<string, unknown>,
+    ) => Promise<{ ok: true } | { ok: false; error: { code: string } }>
+    remove: (gameId: string) => Promise<{ ok: true } | { ok: false; error: { code: string } }>
+  },
 ) {
   const unavailable = { error: { code: 'UNAVAILABLE', message: 'Back-office indisponible' } }
   return (
@@ -80,6 +88,43 @@ export function createAdminApi(
           return c.json({ error: { code: 'NOT_FOUND', message: 'Partie inconnue' } }, 404)
         }
         console.info(`Back-office : partie ${id} close par ${c.var.userId}`)
+        return c.json({ ok: true })
+      })
+
+      // Réglages d'une partie en cours : nom, seigneurs au plus, fin prévue, victoires.
+      .patch('/games/:id', async (c) => {
+        if (!games) return c.json(unavailable, 501)
+        const id = c.req.param('id')
+        const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
+        if (!body)
+          return c.json({ error: { code: 'INVALID_INPUT', message: 'Saisie invalide' } }, 422)
+        const result = await games.configure(id, body)
+        if (!result.ok) {
+          const status =
+            result.error.code === 'NOT_FOUND'
+              ? 404
+              : result.error.code === 'INVALID_INPUT' || result.error.code === 'INVALID'
+                ? 422
+                : 409
+          return c.json({ error: { code: result.error.code, message: 'Réglage refusé' } }, status)
+        }
+        console.info(`Back-office : réglages de la partie ${id} changés par ${c.var.userId}`)
+        return c.json({ ok: true })
+      })
+
+      // Suppression d'une partie terminée.
+      .delete('/games/:id', async (c) => {
+        if (!games) return c.json(unavailable, 501)
+        const id = c.req.param('id')
+        const result = await games.remove(id)
+        if (!result.ok) {
+          const status = result.error.code === 'NOT_FOUND' ? 404 : 409
+          return c.json(
+            { error: { code: result.error.code, message: 'Suppression refusée' } },
+            status,
+          )
+        }
+        console.info(`Back-office : partie ${id} supprimée par ${c.var.userId}`)
         return c.json({ ok: true })
       })
 

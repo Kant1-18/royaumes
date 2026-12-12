@@ -50,6 +50,13 @@ export function createDrizzleGamesRepository(db: Db): GamesRepository {
     async setClaims(gameId, claims) {
       await db.update(gamesTable).set({ claims }).where(eq(gamesTable.id, gameId))
     },
+    async update(gameId, patch) {
+      await db.update(gamesTable).set(patch).where(eq(gamesTable.id, gameId))
+    },
+    async remove(gameId) {
+      await db.delete(seats).where(eq(seats.gameId, gameId))
+      await db.delete(gamesTable).where(eq(gamesTable.id, gameId))
+    },
     async end(gameId, at, outcome) {
       await db.update(gamesTable).set({ endedAt: at, outcome }).where(eq(gamesTable.id, gameId))
     },

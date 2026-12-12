@@ -19,7 +19,13 @@ import {
   VICTORY_TEXTS,
   type Victory,
 } from './contracts'
-import { ECONOMY_GOLD, EMPEROR_RANK, HEGEMONY_SHARE, type Standing } from './domain/victories'
+import {
+  ALLIANCE_SHARE,
+  ECONOMY_GOLD,
+  EMPEROR_RANK,
+  HEGEMONY_SHARE,
+  type Standing,
+} from './domain/victories'
 
 /** Client HTTP typé du module Parties. */
 const client = hc<GamesApi>('/api/games')
@@ -180,8 +186,10 @@ export function LobbyScreen() {
                 <br />
                 <span className="muted">
                   {game.players}/{game.maxPlayers} seigneurs · fin dans{' '}
-                  {remaining(game.endsAt - now)}
+                  {remaining(game.endsAt - now)} · carte{' '}
+                  {MAP_SIZE_TEXTS[game.mapSize].toLowerCase()}
                 </span>
+                <VictoryRules victories={game.victories} />
               </span>
               <button type="button" onClick={() => enter(game.id)}>
                 Jouer
@@ -208,6 +216,7 @@ export function LobbyScreen() {
                   {game.victories.map((v) => VICTORY_TEXTS[v].name).join(', ')} · carte{' '}
                   {MAP_SIZE_TEXTS[game.mapSize].toLowerCase()}
                 </span>
+                <VictoryRules victories={game.victories} />
               </span>
               {joining === game.id ? (
                 <form className="join-form" onSubmit={(e) => join(e, game.id)}>
@@ -376,6 +385,12 @@ const TRACKS: Track[] = [
   },
   { victory: 'empire', goal: EMPEROR_RANK, unit: 'rang', value: (l) => l.nobility },
   { victory: 'prosperity', goal: 1, unit: 'Merveille', value: (l) => (l.wonder ? 1 : 0) },
+  {
+    victory: 'alliance',
+    goal: 1,
+    unit: 'des capitales requises (alliance complète)',
+    value: (l, all) => (l.allies.length + 1) / Math.max(1, Math.ceil(all.length * ALLIANCE_SHARE)),
+  },
   { victory: 'prestige', goal: 0, unit: 'points', value: (l) => l.score },
   {
     victory: 'science',
@@ -406,6 +421,7 @@ const TRACKS: Track[] = [
 export function VictoryProgress({ gameId, seatId }: { gameId: string; seatId: string }) {
   const [data, setData] = useState<{
     victories: Victory[]
+    endsAt: number
     lords: Standing[]
     land: number
   } | null>(null)
@@ -422,7 +438,7 @@ export function VictoryProgress({ gameId, seatId }: { gameId: string; seatId: st
       clearInterval(timer)
     }
   }, [gameId])
-  if (!data || data.lords.length === 0) return null
+  if (!data) return null
   const me = data.lords.find((l) => l.seatId === seatId)
   const hegemony = Math.ceil(data.land * HEGEMONY_SHARE)
   const rows = TRACKS.filter((t) => data.victories.includes(t.victory)).map((track) => {
@@ -436,21 +452,31 @@ export function VictoryProgress({ gameId, seatId }: { gameId: string; seatId: st
     return { track, value, leader, goal }
   })
   const show = (track: Track, n: number) =>
-    track.victory === 'domination' || track.victory === 'hegemony'
+    track.victory === 'domination' || track.victory === 'hegemony' || track.victory === 'alliance'
       ? `${Math.round(n * 100)} %`
       : Math.floor(n).toLocaleString('fr-FR')
   return (
     <section className="panel victory-progress" aria-label="Course aux victoires">
       <h2>
-        <Icon name="trophy" /> Course aux victoires
+        <Icon name="trophy" /> Conditions de victoire
       </h2>
+      <p className="muted">
+        Première victoire atteinte, la partie s’arrête. Sans vainqueur, elle se termine le{' '}
+        {new Date(data.endsAt).toLocaleString('fr-FR', { dateStyle: 'long', timeStyle: 'short' })}
+        {data.victories.includes('prestige')
+          ? ' : le meilleur score l’emporte alors (victoire de Prestige).'
+          : ', sans vainqueur.'}
+      </p>
       <ul>
         {rows.map(({ track, value, leader, goal }) => {
           const mine = me ? value(me) : 0
           const top = leader ? value(leader) : 0
           return (
             <li key={track.victory}>
-              <b title={VICTORY_TEXTS[track.victory].rule}>{VICTORY_TEXTS[track.victory].name}</b>
+              <span className="victory-name">
+                <b>{VICTORY_TEXTS[track.victory].name}</b>
+                <small className="muted">{VICTORY_TEXTS[track.victory].rule}</small>
+              </span>
               <span className="progress-pair">
                 <span className="progress-bar" data-me>
                   <span
@@ -487,5 +513,22 @@ export function VictoryProgress({ gameId, seatId }: { gameId: string; seatId: st
         })}
       </ul>
     </section>
+  )
+}
+
+/** Conditions de victoire d'une partie, dépliables. */
+function VictoryRules({ victories }: { victories: readonly Victory[] }) {
+  if (victories.length === 0) return null
+  return (
+    <details className="victory-rules">
+      <summary>Conditions de victoire</summary>
+      <ul>
+        {victories.map((v) => (
+          <li key={v}>
+            <b>{VICTORY_TEXTS[v].name}</b> : {VICTORY_TEXTS[v].rule}
+          </li>
+        ))}
+      </ul>
+    </details>
   )
 }

@@ -1175,9 +1175,15 @@ kbd { font-family: var(--font-body); }
 
 /* Course aux victoires. */
 .victory-progress ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
-.victory-progress li { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 10px; align-items: start; }
+.victory-progress li { display: grid; grid-template-columns: minmax(180px, 32%) minmax(0, 1fr); gap: 10px; align-items: start; }
 .progress-pair { display: grid; gap: 3px; }
 .progress-bar { display: block; height: 7px; border-radius: 999px; background: rgb(255 255 255 / 0.07); overflow: hidden; }
 .progress-bar > span { display: block; height: 100%; border-radius: 999px; background: var(--mana); }
 .progress-bar[data-me] > span { background: linear-gradient(90deg, var(--accent), var(--accent-2)); }
 @media (max-width: 560px) { .victory-progress li { grid-template-columns: 1fr; } }
+.victory-name { display: grid; gap: 2px; }
+.victory-name small { font-size: 0.78rem; line-height: 1.35; }
+.victory-rules { margin-top: 4px; font-size: 0.88rem; }
+.victory-rules summary { cursor: pointer; color: var(--accent-2); }
+.victory-rules ul { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 4px; }
+.game-settings { margin-top: 10px; }

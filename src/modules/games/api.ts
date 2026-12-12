@@ -6,12 +6,14 @@ import type { GameError, GamesService } from './application/games-service'
 import { CreateGameInput, GAME_COOKIE, JoinGameInput } from './contracts'
 
 /** Code HTTP de chaque refus. */
-const STATUS: Record<GameError, 404 | 409> = {
+const STATUS: Record<GameError, 404 | 409 | 422> = {
   NOT_FOUND: 404,
   CLOSED: 409,
   FULL: 409,
   ALREADY_JOINED: 409,
   ENDED: 409,
+  NOT_ENDED: 409,
+  INVALID: 422,
 }
 
 /**

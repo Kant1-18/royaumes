@@ -1,6 +1,7 @@
 import { type MapSizeName, mapSizeNameOf } from '@/modules/realm/contracts'
 import {
   ARCHIVE_GAME,
+  type ConfigureGameInput,
   type CreateGameInput,
   type GameStatus,
   type GameView,
@@ -52,6 +53,13 @@ export interface GamesRepository {
   addSeat(seat: SeatRecord): Promise<boolean>
   end(gameId: string, at: number, outcome: NonNullable<GameView['outcome']>): Promise<void>
   setClaims(gameId: string, claims: Claims): Promise<void>
+  /** Réglages modifiés par un administrateur. */
+  update(
+    gameId: string,
+    patch: Partial<Pick<GameRecord, 'name' | 'maxPlayers' | 'endsAt' | 'victories'>>,
+  ): Promise<void>
+  /** Supprime une partie et ses sièges. */
+  remove(gameId: string): Promise<void>
 }
 
 /** Ce que les autres modules fournissent au module Parties. */
@@ -68,7 +76,14 @@ export interface GamesDeps {
 }
 
 export type GameResult<T> = { ok: true; value: T } | { ok: false; error: { code: GameError } }
-export type GameError = 'NOT_FOUND' | 'CLOSED' | 'FULL' | 'ALREADY_JOINED' | 'ENDED'
+export type GameError =
+  | 'NOT_FOUND'
+  | 'CLOSED'
+  | 'FULL'
+  | 'ALREADY_JOINED'
+  | 'ENDED'
+  | 'NOT_ENDED'
+  | 'INVALID'
 
 /** Identifiant d'une nouvelle partie : court, et sans caractère réservé. */
 function newGameId() {
@@ -277,7 +292,50 @@ export function createGamesService(repo: GamesRepository, deps: GamesDeps) {
       const game = await repo.get(gameId)
       if (!game || !deps.standings) return null
       const { lords, land } = await deps.standings(game)
-      return { victories: game.victories, lords, land, claims: game.claims ?? {} }
+      return {
+        victories: game.victories,
+        endsAt: game.endsAt,
+        lords,
+        land,
+        claims: game.claims ?? {},
+      }
+    },
+    /**
+     * Réglages d'une partie en cours, modifiés par un administrateur : nom, nombre de
+     * seigneurs (jamais moins que ceux qui jouent), fin prévue (dans le futur) et victoires.
+     */
+    async configure(gameId: string, input: ConfigureGameInput): Promise<GameResult<GameView>> {
+      const game = await repo.get(gameId)
+      if (!game || gameId === ARCHIVE_GAME) return { ok: false, error: { code: 'NOT_FOUND' } }
+      const now = clock()
+      if (game.endedAt !== null || now >= game.endsAt) {
+        return { ok: false, error: { code: 'ENDED' } }
+      }
+      const players = (await repo.seats(gameId)).length
+      if (input.maxPlayers !== undefined && input.maxPlayers < players) {
+        return { ok: false, error: { code: 'FULL' } }
+      }
+      if (input.endsAt !== undefined && input.endsAt <= now) {
+        return { ok: false, error: { code: 'INVALID' } }
+      }
+      await repo.update(gameId, {
+        ...(input.name !== undefined ? { name: input.name } : {}),
+        ...(input.maxPlayers !== undefined ? { maxPlayers: input.maxPlayers } : {}),
+        ...(input.endsAt !== undefined ? { endsAt: input.endsAt } : {}),
+        ...(input.victories !== undefined ? { victories: input.victories } : {}),
+      })
+      const updated = (await get(gameId)) as GameView
+      return { ok: true, value: updated }
+    },
+    /** Supprime une partie terminée, et ses sièges ; ses données de jeu restent archivées. */
+    async remove(gameId: string): Promise<GameResult<null>> {
+      const game = await repo.get(gameId)
+      if (!game || gameId === ARCHIVE_GAME) return { ok: false, error: { code: 'NOT_FOUND' } }
+      if (game.endedAt === null && clock() < game.endsAt) {
+        return { ok: false, error: { code: 'NOT_ENDED' } }
+      }
+      await repo.remove(gameId)
+      return { ok: true, value: null }
     },
     /** Clôt une partie, avec son issue. */
     end: (gameId: string, outcome: NonNullable<GameView['outcome']>) =>

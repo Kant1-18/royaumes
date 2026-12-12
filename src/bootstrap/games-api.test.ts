@@ -283,6 +283,55 @@ describe('Parties', () => {
     })
   })
 
+  it('un administrateur règle une partie en cours, puis supprime la partie terminée', async () => {
+    const api = await createTestApi()
+    const seat = await createGame(api, 'admin', 'Réglée')
+    const path = `/api/admin/games/${seat.gameId}`
+    // Réservé aux administrateurs.
+    expect((await call(api, 'PATCH', path, 'alice', undefined, { name: 'X' })).status).toBe(403)
+    const endsAt = Date.UTC(2026, 0, 20)
+    const set = await call(api, 'PATCH', path, 'admin', undefined, {
+      name: 'Grande guerre',
+      maxPlayers: 6,
+      endsAt,
+      victories: ['science', 'economy'],
+    })
+    expect(set.status).toBe(200)
+    const games = (await (await call(api, 'GET', '/api/games', 'alice')).json()) as {
+      games: GameView[]
+    }
+    expect(games.games.find((g) => g.id === seat.gameId)).toMatchObject({
+      name: 'Grande guerre',
+      maxPlayers: 6,
+      endsAt,
+      victories: ['science', 'economy'],
+    })
+    // Une fin dans le passé est refusée ; une partie en cours ne se supprime pas.
+    const past = await call(api, 'PATCH', path, 'admin', undefined, { endsAt: 1 })
+    expect(past.status).toBe(422)
+    expect((await call(api, 'DELETE', path, 'admin')).status).toBe(409)
+    await call(api, 'POST', `${path}/end`, 'admin')
+    expect((await call(api, 'DELETE', path, 'admin')).status).toBe(200)
+    const after = (await (await call(api, 'GET', '/api/games', 'admin')).json()) as {
+      games: GameView[]
+    }
+    expect(after.games.some((g) => g.id === seat.gameId)).toBe(false)
+  })
+
+  it('montre aux seigneurs les conditions de victoire et leur course', async () => {
+    const api = await createTestApi()
+    const seat = await createGame(api, 'alice', 'Course')
+    const res = await call(api, 'GET', `/api/games/${seat.gameId}/progress`, 'alice')
+    expect(res.status).toBe(200)
+    const { progress } = (await res.json()) as {
+      progress: { victories: string[]; endsAt: number; lords: { seatId: string }[] }
+    }
+    expect(progress.victories).toEqual(['prestige'])
+    expect(progress.lords.map((l) => l.seatId)).toContain(seat.seatId)
+    // Un joueur hors de la partie ne la voit pas.
+    expect((await call(api, 'GET', `/api/games/${seat.gameId}/progress`, 'bob')).status).toBe(404)
+  })
+
   it('passe une partie close en consultation seule', async () => {
     const api = await createTestApi()
     const seat = await createGame(api, 'admin', 'Close')
