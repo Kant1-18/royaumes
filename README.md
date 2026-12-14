@@ -1,259 +1,172 @@
-# Royaumes
+<div align="center">
 
-Jeu web multijoueur servant de support au module Architecture et pilotage technique.
-Le projet est organisé en monolithe modulaire : une application Next.js unique, découpée
-en une plateforme technique et en modules métier aux frontières vérifiées automatiquement.
+# ⚔️ ROYAUMES
 
-## Prérequis
+### Bâtis. Unifie. Couronne-toi.
 
-- Node.js 22 ou supérieur
-- pnpm 10
+**Un jeu de stratégie médiévale multijoueur, dans le navigateur.**
+Le grand terrain de jeu d’un *Civilization*, l’ambition dynastique d’un *Crusader Kings*,
+et des parties qui se jouent en quelques semaines, à plusieurs, à ton rythme.
 
-## Démarrage
+*Ordinateur ou téléphone, sans rien installer.*
+
+<br>
+
+![La carte du royaume](.github/readme/carte.jpg)
+
+</div>
+
+---
+
+## 🏰 Le pitch
+
+Tu débarques sur une carte de continents avec une poignée de terres, une scierie et une
+carrière offertes, et un blason tiré au sort. Autour de toi, d’autres seigneurs, de vrais
+joueurs, font exactement la même chose.
+
+Défriche tes terres. Bâtis tes fermes, tes mines, tes ports. Franchis les **six ères**, de
+l’Antiquité à l’ère moderne. Unifie ton territoire pour monter de **Baron** à **Empereur**.
+Fonde des colonies, nomme leurs gouverneurs, trace tes routes commerciales.
+Puis déclare la guerre au voisin qui te gêne, ou signe avec lui une alliance qui vous mènera
+ensemble à la victoire.
+
+**Neuf façons de gagner. Une seule couronne.**
+
+---
+
+## 🗺️ Une carte vivante, où tout se joue
+
+![Fiche de la capitale sur la carte](.github/readme/fiche-batiments.jpg)
+
+- **Des cartes de continents générées** : forêts, champs, collines, filons d’or et de fer,
+  ruines, montagnes infranchissables, mers à traverser en flotte. Quatre tailles, de la
+  petite carte pour un duel à l’immense pour seize seigneurs.
+- **Des ressources rares** à exploiter : chevaux, cuivre, salpêtre pour tes troupes d’élite ;
+  épices, vin, soie, pierres précieuses pour ta prospérité ; et en mer, poissons, crabes,
+  perles et baleines, de quoi donner envie de prendre le large.
+- **Clique sur une ville, une colonie, une case** : une fiche s’ouvre, comme dans un vrai jeu
+  de stratégie. Bâtiments, gouverneur, garnison, attaque, diplomatie, tout est à portée de
+  clic, sans quitter la carte.
+- **Les armées marchent case par case**, tu vois celles des autres avancer, tu traces ta
+  route, tu rappelles tes troupes si le vent tourne.
+
+---
+
+## 👑 Une cour, des vassaux, des intrigues
+
+![La Cour](.github/readme/cour.jpg)
+
+- **Prestige et piété** : gagnés par les armes, les festins, les tournois et les chapelles ;
+  perdus par la défaite et le parjure. Ils paient tes grandes décisions.
+- **Des décisions de souverain** : bâtir un château, convoquer le ban ducal, te faire
+  couronner, lancer la réforme impériale, partir en pèlerinage…
+- **Des gouverneurs avec du caractère** : loyaux, avides, ambitieux, bâtisseurs, rusés.
+  Leur loyauté monte et descend ; sous 20, ils font sécession et il faut mater la révolte.
+- **Un conseil du royaume** : chancelier, maréchal, intendant, maître-espion, érudit.
+  Le bon homme au bon poste, et ton royaume s’envole.
+- **Des événements imprévus** : épidémie, comète, complot, tournoi, relique sainte…
+  Chaque choix a son prix.
+
+---
+
+## 🤝 Diplomatie, commerce et guerre
+
+![La Diplomatie](.github/readme/diplomatie.jpg)
+
+- **Traités** : non-agression, passage, commerce, alliance défensive ou complète, vassalité
+  aux clauses négociées (tribut, ost, protection). Romps-les trop tôt, et te voilà parjure.
+- **Routes commerciales** à la *Civilization IV* : chaque ville ouvre ses routes vers les
+  partenaires les plus rentables, et l’or afflue d’autant plus que la route est longue,
+  étrangère ou d’outre-mer.
+- **Guerres déclarées** : forge une revendication, déclare la guerre, et fais monter le score
+  bataille après bataille. Impose la paix, accepte la paix blanche… ou capitule.
+- **Révoltes de vassaux, tributs exigés, trêves** : la politique ne s’arrête jamais.
+
+---
+
+## 🛡️ Des armées qui traversent les âges
+
+![La Caserne](.github/readme/caserne.jpg)
+
+Tes troupes évoluent avec ton époque : le **Guerrier** devient **Hoplite**, **Homme
+d’armes**, **Mousquetaire**, **Fusilier**. La trirème cède la place à la caravelle, puis au
+cuirassé. À chaque ère, **+15 %** de force. Sapeurs pour abattre les remparts, navires pour
+franchir les mers, seigneurs de guerre pour galvaniser l’armée : à toi de composer.
+
+---
+
+## 🏆 Neuf chemins vers la victoire
+
+![Les conditions de victoire](.github/readme/victoires.jpg)
+
+| Victoire | Comment l’emporter |
+| --- | --- |
+| ⚔️ **Domination** | Soumettre ou faire tomber toutes les autres capitales |
+| 🗺️ **Hégémonie** | Tenir la moitié des terres de la carte pendant 24 h |
+| 👑 **Empire** | Devenir Empereur et le rester 24 h |
+| 🏛️ **Prospérité** | Achever une Merveille |
+| 🤝 **Alliance** | Réunir les trois quarts des capitales dans une alliance |
+| 🔬 **Scientifique** | Atteindre l’ère moderne et achever le Grand Projet |
+| ✝️ **Religieuse** | Fonder la Sainte Cité et la tenir 24 h |
+| 💰 **Économique** | Gagner 100 000 or par le commerce |
+| ⭐ **Prestige** | Avoir le meilleur score à la fin de la partie |
+
+Le créateur de la partie choisit lesquelles comptent. Une course aux victoires montre à
+chacun où il en est… et qui est en tête.
+
+---
+
+## 📱 Pensé pour l’ordinateur comme pour le téléphone
+
+<div align="center">
+
+![Royaumes sur téléphone](.github/readme/mobile.jpg)
+
+</div>
+
+Sur ordinateur, la carte remplit l’écran et les menus s’ouvrent par-dessus, avec leurs
+raccourcis clavier (**1** à **8** pour les écrans, **Échap** pour revenir à la carte).
+Sur téléphone, tout se replie en feuilles et en dock, au pouce. Le temps réel suit partout :
+tes ressources montent sous tes yeux, les armées arrivent, les batailles se livrent.
+
+---
+
+## 🎲 Des parties sur mesure
+
+![Créer une partie](.github/readme/salon.jpg)
+
+Crée ta partie depuis le salon : nombre de seigneurs, durée (de 1 à 60 jours), taille de la
+carte, victoires en jeu. Choisis ton **mode de vie** (Martial, Intendance, Diplomatie,
+Intrigue, Érudition), nomme ton village, et c’est parti. Les autres rejoignent en un clic.
+
+---
+
+## 🚀 Lancer le jeu en local
+
+Il faut **Node.js 22** et **pnpm 10**.
 
 ```bash
 pnpm install
 pnpm dev
 ```
 
-L'application est disponible à l'adresse http://localhost:3000.
+Ouvre http://localhost:3000, crée un compte, puis une partie. Aucune base à installer : en
+local, le jeu tourne sur une base PostgreSQL embarquée (PGlite).
 
-## Comptes et configuration
+Avant d’envoyer du code : `pnpm verify` (formatage, types, règles d’architecture et tests).
 
-L'espace de jeu est réservé aux joueurs connectés. Créez un compte depuis la page
-http://localhost:3000/login.
+---
 
-Les variables d'environnement sont documentées dans le fichier `.env.example`. En local,
-aucune n'est obligatoire. Pour définir vos propres valeurs, copiez ce fichier en
-`.env.local`, qui n'est jamais versionné.
+## 🧰 Sous le capot
 
-## Commandes
+Next.js 16, React 19, Hono, Drizzle et PostgreSQL ; un monolithe modulaire en *event
+sourcing*, avec temps réel par flux serveur. Pour l’architecture, les décisions techniques,
+la sécurité et la conformité, tout est dans le dossier [`docs/`](docs/architecture.md).
 
-| Commande | Rôle |
-| --- | --- |
-| `pnpm dev` | Serveur de développement |
-| `pnpm build` | Construction de la version de production |
-| `pnpm start` | Serveur de production (après `pnpm build`) |
-| `pnpm lint` | Formatage et analyse statique (Biome), sans modification |
-| `pnpm lint:fix` | Application des corrections automatiques de Biome |
-| `pnpm lint:archi` | Vérification des règles d'architecture (dependency-cruiser) |
-| `pnpm typecheck` | Vérification des types (TypeScript) |
-| `pnpm test` | Exécution des tests (Vitest) |
-| `pnpm test:coverage` | Exécution des tests et mesure de la couverture (rapport dans `coverage/`) |
-| `pnpm verify` | Ensemble des contrôles, à exécuter avant toute publication |
-| `pnpm db:generate --name <nom>` | Production d'une migration après la modification d'un fichier `schema.ts` |
-| `pnpm exec tsx scripts/simulate-dungeon.ts` | Mesure de l'équilibre du Donjon par la simulation d'expéditions |
-| `pnpm db:migrate` | Application des migrations à la base désignée par `DATABASE_URL_UNPOOLED` ou `DATABASE_URL` |
-| `pnpm vercel-build` | Construction exécutée par Vercel : contrôles, migrations, puis construction |
-| `pnpm exec tsx scripts/load-test.ts <étiquette>` | Test de charge, application de production démarrée ; résultats dans `perf/<étiquette>.json` |
-| `pnpm exec tsx scripts/dead-letters.ts` | Liste des messages abandonnés de la boîte d'envoi ; `retry <id>` en relance un |
-| `SERVICE_SECRET=<secret> pnpm exec tsx scripts/village-service.ts` | Démarrage du service Village extrait, sur le port 4000 |
+<div align="center">
 
-## Architecture
+<br>
 
-```
-app/                  Pages et route unique de l'API (Next.js)
-src/
-  platform/           Plateforme technique, générique
-  modules/            Modules métier, un répertoire par contexte délimité
-  bootstrap/          Racine de composition de l'application
-  services/           Racines de composition des services extraits
-  ui/                 Thème et composants d'interface partagés
-scripts/              Scripts d'exploitation, de mesure et de démarrage du service extrait
-drizzle/              Migrations de la base de données
-perf/                 Budget de performance et résultats des tests de charge
-docs/
-  adr/                Décisions d'architecture
-  qualite/            Dette technique et revues
-  rgpd/               Registre des traitements et revue de conformité
-  architecture.md     Description de l'architecture (modèle C4)
-  bilan-technique.md  Bilan technique du projet
-```
+**Ton royaume t’attend. Il ne se conquerra pas tout seul.**
 
-Un module n'est accessible depuis l'extérieur que par ses entrées publiques : `index.ts`
-(serveur), `contracts.ts` (types partagés) et `ui.tsx` (interface).
-
-| Module | Rôle | Adresse de l'API |
-| --- | --- | --- |
-| `system` | Route de santé | `/api/system` |
-| `realm` | Village : fondation, production de ressources, amélioration des bâtiments | `/api/realm` |
-| `dungeon` | Donjon : expéditions de un à quatre héros, compagnons pilotés par l'ordinateur, deux niveaux de difficulté, combats en manches simultanées | `/api/dungeon` |
-| `ranking` | Classement des joueurs, construit à partir des événements du Village et du Donjon | `/api/ranking` |
-| `market` | Marché : échanges de ressources et d'objets forgés entre joueurs, par une saga orchestrée | `/api/market` |
-| `forge` | Forge : fabrication d'objets payés par le Village, dans la limite du niveau de la forge du village, et annulation remboursée pour moitié ; inventaire d'objets échangeables au Marché | `/api/forge` |
-| `tavern` | Taverne : salon de discussion commun et présence des joueurs, sans Event Sourcing | `/api/tavern` |
-
-## Temps réel
-
-Les changements sont diffusés aux navigateurs par des Server-Sent Events, à l'adresse
-`/api/stream/<canal>`. Chaque canal n'est accessible qu'aux joueurs connectés autorisés par
-la règle du module concerné. Le canal `village-<joueur>` n'est ainsi accessible qu'au
-propriétaire du village, et le canal `dungeon-<expédition>` aux seuls membres de l'expédition.
-
-La plupart des canaux correspondent à un flux du journal d'événements. Les canaux `ranking`
-et `market` sont des canaux globaux : ils suivent, dans tout le journal, les événements qui
-modifient le classement ou la liste des offres, et ne transmettent que ceux qui sont
-enregistrés après leur ouverture.
-
-Le canal `tavern` ne lit pas le journal, mais la table des messages de la Taverne : il
-transmet chaque nouveau message, avec son contenu, à tous les joueurs connectés.
-
-Les canaux du Donjon, du Classement, du Marché et de la Forge sont discrets : ils ne transmettent
-que la position, le type et la version des événements, et chaque navigateur relit sa propre vue,
-filtrée par le serveur.
-
-Le canal `forge-<joueur>` n'est accessible qu'au propriétaire de l'atelier. L'écran du Marché
-l'écoute aussi, pour tenir à jour la liste des objets que le joueur peut céder (ADR 0014).
-
-Un flux se ferme de lui-même au bout de 240 secondes, et le navigateur s'y reconnecte
-sans perte d'événement. En développement, la variable `STREAM_MAX_SECONDS` permet de
-raccourcir cette durée pour observer la reconnexion.
-
-## Échanges entre modules
-
-Une opération qui modifie les données de plusieurs modules, comme un échange du Marché ou le
-paiement d'une commande de la Forge, est une saga (ADR 0007, 0012, 0013 et 0014) : chaque étape est une
-transaction locale à un module, et les modules communiquent par des messages enregistrés dans la
-boîte d'envoi (`platform.outbox`), dans la même transaction que leurs événements. Les messages sont
-distribués après chaque commande et chaque consultation du Marché et de la Forge, et chaque jour
-par la tâche planifiée `/api/cron/daily`. Leur livraison est garantie au moins une fois : les
-gestionnaires de messages sont idempotents. Un message qui échoue dix fois est abandonné : la
-tâche quotidienne le signale, et le script `scripts/dead-letters.ts` permet de l'examiner, puis
-de le relancer une fois sa cause corrigée.
-
-| Sujet | Destinataire | Rôle |
-| --- | --- | --- |
-| `realm.withdraw` / `realm.deposit` | Village | Prélever ou verser des ressources |
-| `forge.withdraw-items` / `forge.deposit-items` | Forge | Retirer ou verser des objets |
-| `market.transfer-result` | Marché | Réponse du Village ou de la Forge à un mouvement de l'échange |
-| `market.expire` | Marché | Rappel différé d'une offre, à son échéance |
-| `forge.transfer-result` | Forge | Réponse du Village au paiement d'une commande |
-
-Le Village et la Forge répondent de la même façon (identifiant du mouvement, issue, quantités
-manquantes) : le Marché adresse chaque mouvement à l'un ou à l'autre selon les biens concernés,
-sans que sa saga change.
-
-La Forge verse aussi des ressources au village par `realm.deposit` : la moitié du coût d'une
-fabrication annulée, ou la totalité du coût d'une commande payée après son délai (ADR 0014).
-
-## Service Village extrait
-
-Le module Village peut s'exécuter dans un service autonome, avec sa propre base (ADR 0009).
-Cette configuration sert à vérifier les frontières du module ; elle n'est pas déployée. En
-local, démarrez le service, puis l'application, dans deux terminaux, avec le même secret :
-
-```bash
-SERVICE_SECRET=<secret> pnpm exec tsx scripts/village-service.ts
-REALM_SERVICE_URL=http://localhost:4000 SERVICE_SECRET=<secret> pnpm dev
-```
-
-Le service conserve ses données dans `.data/village`. Sans ces deux variables, le Village
-s'exécute dans l'application, comme en production.
-
-## Données personnelles
-
-Le jeu traite des données personnelles, recensées dans le
-[registre des traitements](docs/rgpd/registre-traitements.md). Chaque joueur peut, depuis la
-page « Mes données » :
-
-- télécharger l'ensemble de ses données au format JSON (`GET /api/account/export`) ;
-- supprimer son compte (`DELETE /api/account`) : ses données sont supprimées des tables de
-  tous les modules, et son nom est remplacé par une mention neutre dans le journal
-  d'événements (ADR 0008). Chaque effacement est consigné dans `platform.erasures`.
-
-La Forge n'a pas de table personnelle à vider : ses commandes et ses mouvements d'objets sont
-dans le journal, sans nom ni texte libre. Sa table `forge.workshops`, qui associe un joueur au
-niveau de sa forge, est un modèle de lecture : après l'effacement, elle ne garde que
-l'identifiant pseudonymisé, comme le journal.
-
-Les messages de la Taverne sont conservés trente jours, et la présence d'un joueur deux
-minutes après son dernier signal. Ces durées sont appliquées à chaque lecture, et chaque jour
-par la tâche planifiée `/api/cron/daily`.
-
-## Base de données
-
-En développement, la base PostgreSQL est fournie par PGlite et conservée dans le répertoire
-`.data/`, exclu du dépôt. Les migrations du répertoire `drizzle/` y sont appliquées au
-démarrage. Pour repartir d'une base vide, arrêtez le serveur et supprimez le répertoire `.data/`.
-
-Les tests utilisent une base PGlite en mémoire, recréée pour chaque fichier de test.
-
-Le classement et la liste des expéditions ouvertes sont des modèles de lecture, tenus à jour
-par des projections à partir du journal d'événements (ADR 0006). Chaque projection est
-rattrapée à la consultation, et reconstruite automatiquement lorsque sa version change :
-une modification qui change le contenu de ses tables doit donc augmenter sa version.
-
-En production, la base est hébergée par Neon. Les migrations y sont appliquées lors de
-chaque déploiement, après les contrôles et avant la construction de l'application.
-
-## Performance
-
-Le script `scripts/load-test.ts` mesure le débit et les latences des principales lectures,
-sous une charge de vingt connexions simultanées, et confronte les résultats au budget de
-performance de `perf/budget.json` : 99 % des lectures servies en moins de 500 ms, sans
-erreur. Il est exécuté sur la construction de production, base recréée, avec
-`AUTH_RATE_LIMIT=off`, avant chaque publication qui touche aux performances.
-
-## Déploiement
-
-L'application est déployée sur Vercel, dans la région de Francfort ; son adresse est
-indiquée dans la rubrique « About » du dépôt GitHub. Chaque envoi sur la branche `main`
-déclenche un déploiement, qui n'aboutit que si `pnpm verify` réussit.
-
-Les variables `DATABASE_URL` et `DATABASE_URL_UNPOOLED` sont fournies par l'intégration
-Neon de Vercel. Les variables `BETTER_AUTH_SECRET` et `CRON_SECRET` sont définies dans les
-réglages du projet Vercel ; elles ne sont jamais versionnées. L'application refuse de démarrer
-sans la première ; sans la seconde, la route des tâches quotidiennes reste fermée.
-
-## Documentation
-
-- [Architecture](docs/architecture.md)
-- [Décisions d'architecture](docs/adr/README.md)
-- [Registre de la dette technique](docs/qualite/dette-technique.md)
-- [Revue de sécurité de l'authentification](docs/qualite/revue-securite-authentification.md)
-- [Revue de sécurité du Donjon](docs/qualite/revue-securite-donjon.md)
-- [Revue de sécurité du Marché](docs/qualite/revue-securite-marche.md)
-- [Revue de sécurité de la Forge](docs/qualite/revue-securite-forge.md)
-- [Registre des traitements](docs/rgpd/registre-traitements.md)
-- [Revue de conformité au RGPD](docs/rgpd/revue-conformite.md)
-- [Bilan technique](docs/bilan-technique.md)
-- [Fiche de cadrage de l'évaluation](docs/evaluation/fiche-cadrage.md)
-- [Rendu de l'évaluation](docs/evaluation/rendu.md)
-
-## Conventions
-
-- Messages de commit conformes à Conventional Commits.
-- `pnpm verify` doit réussir avant tout envoi sur la branche `main`.
-
-## Limites actuelles
-
-Chaque flux temps réel relit le journal d'événements deux fois par seconde : la charge de
-la base croît avec le nombre de joueurs connectés. Ce compromis, acceptable pour le nombre
-de joueurs du projet, est décrit dans l'ADR 0003.
-
-Une échéance du Donjon, de manche ou d'exploration, n'est enregistrée qu'à la commande
-suivante d'un membre de l'expédition ; toute lecture l'affiche néanmoins comme passée
-(ADR 0004). Les expéditions de quatre joueurs restent faciles, même au niveau difficile :
-le script de simulation permet de le mesurer.
-
-Le classement et la liste des expéditions ouvertes peuvent présenter, pendant quelques
-secondes, un état qui ne tient pas encore compte des derniers événements. La reconstruction
-d'une projection a lieu pendant une consultation : sa durée croît avec la taille du journal
-(ADR 0006).
-
-Une offre échue n'est plus proposée ni acceptée, mais ses ressources ne sont restituées au
-vendeur qu'à la consultation suivante du Marché, ou au plus tard lors de la tâche planifiée
-quotidienne.
-
-Une commande de la Forge dont le paiement reste sans réponse expire au bout de dix minutes : si
-le paiement arrive ensuite, son coût est restitué en entier, mais le joueur doit recommander
-(ADR 0014). Une offre du Marché porte sur un seul type de bien de chaque côté : des ressources
-ou des objets, jamais les deux (ADR 0013).
-
-L'effacement d'un compte parcourt tout le journal d'événements : sa durée croît avec la taille
-du journal. L'identifiant d'un joueur effacé reste dans le journal, sous une forme
-pseudonymisée : plus aucune table ne le relie à une personne (ADR 0008).
-
-Le service Village extrait n'est pas prêt pour la production : ses migrations, la pagination
-de son flux publié et la distribution de sa boîte d'envoi restent à traiter. Ces limites, et
-les autres limites connues, sont recensées dans le registre de la dette technique.
+</div>
