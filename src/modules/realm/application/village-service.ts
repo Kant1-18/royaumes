@@ -22,7 +22,7 @@ import {
   type TransferResult,
   type UnitsReturnRequest,
 } from '../contracts'
-import type { Army, Lifestyle, Stock, Unit } from '../domain/catalog'
+import { type Army, type Lifestyle, randomStyle, type Stock, type Unit } from '../domain/catalog'
 import { FOUNDING_GROUNDS } from '../domain/civ'
 import { type TradeCity, type TradeRoute, tradeSlots } from '../domain/trade'
 import {
@@ -609,6 +609,8 @@ export function createVillageService(
       seed,
       ...(lifestyle ? { lifestyle } : {}),
       ...(civ ? { civ: true } : {}),
+      // Chaque seigneur arrive avec son propre blason, tiré au sort.
+      style: randomStyle(Math.random),
     }
     if (!civ || !home) return execute(userId, command)
     return withGrounds(userId, command, home, name)

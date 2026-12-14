@@ -318,6 +318,21 @@ describe('Parties', () => {
     expect(after.games.some((g) => g.id === seat.gameId)).toBe(false)
   })
 
+  it('chaque seigneur arrive avec un blason tiré au sort, que la carte montre', async () => {
+    const api = await createTestApi()
+    const seat = await createGame(api, 'alice', 'Blasons')
+    const village = (
+      (await (await call(api, 'GET', '/api/realm/village', 'alice', seat.gameId)).json()) as {
+        view: { style: { banner: string; emblem: string } }
+      }
+    ).view
+    const map = (await (await call(api, 'GET', '/api/map', 'alice', seat.gameId)).json()) as {
+      villages: { me: boolean; banner: string; emblem: string }[]
+    }
+    const mine = map.villages.find((v) => v.me)
+    expect(mine).toMatchObject({ banner: village.style.banner, emblem: village.style.emblem })
+  })
+
   it('montre aux seigneurs les conditions de victoire et leur course', async () => {
     const api = await createTestApi()
     const seat = await createGame(api, 'alice', 'Course')

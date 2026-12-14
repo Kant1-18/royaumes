@@ -11,6 +11,8 @@ import { colonies, villages } from './schema'
 interface VillageFoundedData {
   name: string
   home?: { x: number; y: number }
+  /** Blason tiré au sort à la fondation (absent des fondations plus anciennes). */
+  style?: { banner: string; emblem: string }
 }
 interface VillageRelocatedData {
   /** Absente : le village attend que son joueur rejoigne la nouvelle carte. */
@@ -66,12 +68,13 @@ export const mapProjection: Projection = {
     switch (event.type) {
       case 'VillageFounded': {
         // Les niveaux de départ (scierie et carrière au niveau 1) comptent pour deux.
-        const { name, home } = event.data as unknown as VillageFoundedData
+        const { name, home, style } = event.data as unknown as VillageFoundedData
         const at = { x: home?.x ?? null, y: home?.y ?? null }
+        const look = style ? { banner: style.banner, emblem: style.emblem } : {}
         await tx
           .insert(villages)
-          .values({ playerId, name, levels: 2, ...at })
-          .onConflictDoUpdate({ target: villages.playerId, set: { name, ...at } })
+          .values({ playerId, name, levels: 2, ...at, ...look })
+          .onConflictDoUpdate({ target: villages.playerId, set: { name, ...at, ...look } })
         return
       }
       case 'VillageRelocated': {

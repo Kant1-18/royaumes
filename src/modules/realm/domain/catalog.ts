@@ -437,6 +437,24 @@ export const DEFAULT_STYLE: VillageStyle = {
 }
 
 /**
+ * Blason tiré au sort pour un nouveau seigneur : sa couleur, son emblème et ses toits. Les
+ * seigneurs se distinguent ainsi sur la carte dès leur arrivée ; chacun le change ensuite à
+ * son gré. rand rend un nombre de [0, 1).
+ */
+export function randomStyle(rand: () => number): VillageStyle {
+  const pick = <T>(list: readonly T[]) => list[Math.floor(rand() * list.length)] as T
+  const roofs = Object.keys(ROOF_COLORS) as RoofColor[]
+  const roof = pick(roofs)
+  return {
+    ...DEFAULT_STYLE,
+    banner: pick(Object.keys(BANNER_COLORS) as BannerColor[]),
+    emblem: pick(Object.keys(EMBLEMS) as Emblem[]),
+    roof,
+    roof2: pick(roofs.filter((r) => r !== roof)),
+  }
+}
+
+/**
  * Colonies : villages secondaires, fondés sur une case tenue. Elles bâtissent les bâtiments
  * de production du village principal, en proportion de celui-ci : chaque bâtiment d'une
  * colonie plafonne à la moitié du niveau du même bâtiment au village principal.

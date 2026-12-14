@@ -538,6 +538,8 @@ export type VillageEvent =
         improvements?: Record<string, Improvement>
         /** Règles Civ, depuis : bâtir sur ses seules cases contrôlées, premiers bâtiments offerts. */
         heldOnly?: true
+        /** Blason tiré au sort à l'arrivée du seigneur ; à défaut, le blason de départ. */
+        style?: VillageStyle
       }
     }
   /** Passage à l'ère suivante, contre du Savoir et des ressources. */
@@ -889,6 +891,8 @@ export type VillageCommand =
       lifestyle?: Lifestyle
       /** Règles Civ : partie fondée après leur arrivée. */
       civ?: boolean
+      /** Blason tiré au sort par le service. */
+      style?: VillageStyle
     }
   /** Règles Civ : bâtit un aménagement sur une case du territoire. */
   | { type: 'BuildImprovement'; building: Building; tileId: string }
@@ -1473,6 +1477,7 @@ function evolveCore(state: VillageState, event: VillageEvent): VillageState {
           ? { civ: true as const, improvements: event.data.improvements ?? {}, era: 0, science: 0 }
           : {}),
         ...(event.data.heldOnly ? { heldOnly: true as const } : {}),
+        ...(event.data.style ? { style: event.data.style } : {}),
         stock: { ...STARTING_STOCK },
         // Le joueur pose lui-même ses premiers aménagements : aucun n'est bâti d'avance.
         levels: event.data.heldOnly
@@ -2919,6 +2924,7 @@ export function decide(state: VillageState, command: VillageCommand, now: number
               ...(command.home ? { home: command.home } : {}),
               ...(command.world ? { world: command.world, seed: command.seed ?? 0 } : {}),
               ...(command.lifestyle ? { lifestyle: command.lifestyle } : {}),
+              ...(command.style ? { style: command.style } : {}),
               // Règles Civ : les bâtiments de départ sont des aménagements, posés au mieux.
               ...(command.home && command.civ
                 ? {
