@@ -1286,8 +1286,43 @@ const firstIsFree = (state: VillageState, building: Building) =>
 const copiesOf = (state: VillageState, building: Building) =>
   Object.values(state.improvements ?? {}).filter((i) => i.building === building).length
 
+/**
+ * Caches des calculs coûteux du territoire, liés aux objets de l'état (immuables : un
+ * changement en produit de nouveaux). La plupart des événements ne touchent ni aux cases, ni
+ * aux aménagements : rejouer un long journal ne refait plus ces calculs à chaque événement.
+ */
+const territoryCache = new WeakMap<
+  object,
+  { boroughs: string; home: Hex | null; heldOnly: boolean; result: Set<string> }
+>()
+const activeCache = new WeakMap<
+  object,
+  { territory: Set<string>; seed: MapSeed; result: ReturnType<typeof computeActive> }
+>()
+const specialsCache = new WeakMap<object, Set<Special>>()
+const NO_IMPROVEMENTS = {}
+
 /** Cases du territoire où le joueur bâtit : autour de sa capitale, et ses terres unifiées. */
 export function territoryOf(state: VillageState): Set<string> {
+  const hit = territoryCache.get(state.territory)
+  const heldOnly = state.heldOnly === true
+  // Seules les cases des bourgs comptent (et seulement hors des cases contrôlées) : la loyauté
+  // d'un gouverneur, qui change à chaque événement, ne défait pas le cache.
+  const boroughs = heldOnly
+    ? ''
+    : Object.values(state.colonies)
+        .filter((c) => c.borough)
+        .map((c) => c.tileId)
+        .join(',')
+  if (hit && hit.boroughs === boroughs && hit.home === state.home && hit.heldOnly === heldOnly) {
+    return hit.result
+  }
+  const result = computeTerritory(state)
+  territoryCache.set(state.territory, { boroughs, home: state.home, heldOnly, result })
+  return result
+}
+
+function computeTerritory(state: VillageState): Set<string> {
   if (!state.home) return new Set()
   // Les cases que le joueur contrôle : unifiées, ou gardées par une de ses troupes.
   if (state.heldOnly) {
@@ -1310,6 +1345,15 @@ export function territoryOf(state: VillageState): Set<string> {
 /** Aménagements qui produisent : ceux dont la case est encore au territoire du joueur. */
 export function activeImprovements(state: VillageState) {
   const territory = territoryOf(state)
+  const key = state.improvements ?? NO_IMPROVEMENTS
+  const hit = activeCache.get(key)
+  if (hit && hit.territory === territory && hit.seed === state.seed) return hit.result
+  const result = computeActive(state, territory)
+  activeCache.set(key, { territory, seed: state.seed, result })
+  return result
+}
+
+function computeActive(state: VillageState, territory: Set<string>) {
   return Object.entries(state.improvements ?? {}).flatMap(([tileId, improvement]) => {
     const output = territory.has(tileId) ? improvementOutput(improvement, tileId, state.seed) : null
     return output ? [{ tileId, improvement, output }] : []
@@ -1318,8 +1362,12 @@ export function activeImprovements(state: VillageState) {
 
 /** Ressources spéciales exploitées : celles des cases qui portent un aménagement actif. */
 export function exploitedSpecials(state: VillageState): Set<Special> {
+  const active = activeImprovements(state)
+  const hit = specialsCache.get(active)
+  if (hit) return hit
   const found = new Set<Special>()
-  for (const { tileId } of activeImprovements(state)) {
+  specialsCache.set(active, found)
+  for (const { tileId } of active) {
     const hex = hexOf(tileId)
     const special = hex ? specialOf(hex, state.seed) : null
     if (special) found.add(special)

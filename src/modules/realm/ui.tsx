@@ -14,6 +14,7 @@ import {
 } from 'react'
 import { LordDiplomacy } from '@/modules/diplomacy/ui'
 import { useInventory } from '@/modules/forge/ui'
+import { gameOf } from '@/modules/games/contracts'
 import type { MapColony, MapVillage } from '@/modules/map/contracts'
 import { useWorldMap } from '@/modules/map/ui'
 import { type TileDetail, titleOf } from '@/modules/territory/contracts'
@@ -2061,7 +2062,7 @@ export function WarScreen({ userId }: { userId: string }) {
   const { view, setView, refresh, status } = useVillage()
   // Sous une fenêtre, la carte ne se voit plus : ses marches avancent bien moins souvent.
   const covered = useWorldCovered()
-  const now = useNow(covered ? 5_000 : 250)
+  const now = useNow(covered ? 5_000 : 500)
   // Volet replié : seuls ses boutons restent, la carte se voit en entier (téléphone surtout).
   const [folded, setFolded] = useState(false)
   // Onglet ouvert dans la fiche de ce qui est choisi sur la carte.
@@ -2086,7 +2087,7 @@ export function WarScreen({ userId }: { userId: string }) {
   const [settling, setSettling] = useState(false)
   const [joining, setJoining] = useState(false)
   const { map, refresh: refreshMap } = useWorldMap()
-  const { territory, refresh: refreshTerritory } = useTerritory()
+  const { territory, refresh: refreshTerritory } = useTerritory(gameOf(userId))
 
   // Une expédition arrivée change la carte des terres : elle est relue avec le village.
   const arrived = (view?.expeditions ?? []).filter((e) => now >= e.arrivesAt).length
@@ -2131,12 +2132,36 @@ export function WarScreen({ userId }: { userId: string }) {
     ]
   }, [homeAt, colonyTiles, unifiedTiles, unplaced])
 
-  const villages = map?.villages ?? []
+  // Données de la carte, gardées d'un rendu à l'autre : ses calques ne se redessinent que
+  // lorsqu'elles changent.
+  const placements = view?.placements
+  const improvements = view?.civ?.improvements
+  const mapBuildings = useMemo(
+    () => [
+      ...Object.entries(placements ?? {}).map(([building, tileId]) => ({
+        tileId: tileId as string,
+        icon: look(building).icon,
+        label: look(building).label,
+      })),
+      ...(improvements ?? []).map((i) => ({
+        tileId: i.tileId,
+        icon: look(i.building).icon,
+        label: `${look(i.building).label} niv. ${i.level}`,
+      })),
+    ],
+    [placements, improvements],
+  )
+  const marches = territory?.marches
+  const marchesAbroad = useMemo(
+    () => (marches ?? []).filter((m) => m.playerId !== userId),
+    [marches, userId],
+  )
+  const villages = useMemo(() => map?.villages ?? [], [map])
   /** Case du village d'un joueur, telle que la carte la donne. */
   const positionOf = (playerId: string): Hex =>
     villages.find((village) => village.playerId === playerId) ?? coordinatesOf(playerId)
-  const colonies = map?.colonies ?? []
-  const tiles = territory?.tiles ?? []
+  const colonies = useMemo(() => map?.colonies ?? [], [map])
+  const tiles = useMemo(() => territory?.tiles ?? [], [territory])
   const others = villages.filter((village) => !village.me)
   const online = others.filter((village) => village.online).length
   const mine = tiles.filter((tile) => tile.ownerId === userId)
@@ -3479,7 +3504,7 @@ export function WarScreen({ userId }: { userId: string }) {
             tiles={tiles}
             campaigns={view.campaigns}
             expeditions={view.expeditions}
-            foreign={(territory?.marches ?? []).filter((m) => m.playerId !== userId)}
+            foreign={marchesAbroad}
             me={userId}
             now={now}
             seed={seed}
@@ -3487,18 +3512,7 @@ export function WarScreen({ userId }: { userId: string }) {
             selected={selected}
             onSelect={choose}
             highlight={missing}
-            buildings={[
-              ...Object.entries(view.placements).map(([building, tileId]) => ({
-                tileId: tileId as string,
-                icon: look(building).icon,
-                label: look(building).label,
-              })),
-              ...(view.civ?.improvements ?? []).map((i) => ({
-                tileId: i.tileId,
-                icon: look(i.building).icon,
-                label: `${look(i.building).label} niv. ${i.level}`,
-              })),
-            ]}
+            buildings={mapBuildings}
             specials={view.civ !== null}
           />
           {/* Nouvelle carte : le village n'y est pas encore, le joueur choisit de la rejoindre. */}

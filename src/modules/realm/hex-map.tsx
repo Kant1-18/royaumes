@@ -190,7 +190,7 @@ const SpecialsLayer = memo(function SpecialsLayer({
  */
 const TerrainLayer = memo(function TerrainLayer({ hexes }: { hexes: MapHex[] }) {
   return (
-    <g>
+    <g className="terrain-layer">
       {hexes.map((hex) => (
         <use
           key={hex.id}
@@ -366,6 +366,193 @@ export interface HexMapProps {
  * leur seigneur, villages, armées et expéditions en marche. Elle se déplace en glissant, se
  * zoome à la molette, en pinçant ou par les boutons, et se parcourt au clavier avec les flèches.
  */
+
+/**
+ * Calques de la carte qui ne bougent qu'avec leurs données : mémoïsés, ils ne se redessinent
+ * ni à chaque tic de l'horloge, ni quand on fait glisser ou zoomer la carte.
+ */
+const TilesLayer = memo(function TilesLayer({
+  tiles,
+  bannerOf,
+  me,
+}: {
+  tiles: HexMapProps['tiles']
+  bannerOf: (playerId: string) => string
+  me: string
+}) {
+  return (
+    <g pointerEvents="none">
+      {tiles.map((tile) => {
+        const hex = hexOf(tile.tileId)
+        if (!hex) return null
+        const c = hexCenter(hex)
+        const color = bannerOf(tile.ownerId)
+        // Terre unifiée : la couleur de son seigneur demeure, sans drapeau ni garnison.
+        if (tile.unified) {
+          return (
+            <use
+              key={tile.tileId}
+              href="#hex"
+              x={c.x}
+              y={c.y}
+              fill={color}
+              fillOpacity={tile.ownerId === me ? 0.6 : 0.5}
+              stroke={color}
+              strokeWidth="0.1"
+            />
+          )
+        }
+        return (
+          <g key={tile.tileId} transform={`translate(${c.x} ${c.y})`}>
+            <use
+              href="#hex"
+              fill={color}
+              fillOpacity={tile.ownerId === me ? 0.55 : 0.45}
+              stroke={color}
+              strokeWidth="0.16"
+            />
+            <path
+              d="M -0.05 -0.75 v 1.05 M -0.05 -0.75 l 0.55 0.18 l -0.55 0.18"
+              stroke="#3a2614"
+              strokeWidth="0.07"
+              fill={color}
+            />
+            <text
+              y="0.62"
+              fontSize="0.42"
+              textAnchor="middle"
+              fill="#fff"
+              stroke="#3a2614"
+              strokeWidth="0.08"
+              paintOrder="stroke"
+              fontWeight="700"
+            >
+              {tile.garrison}
+            </text>
+          </g>
+        )
+      })}
+    </g>
+  )
+})
+
+const ColoniesLayer = memo(function ColoniesLayer({
+  colonies,
+  bannerOf,
+}: {
+  colonies: HexMapProps['colonies']
+  bannerOf: (playerId: string) => string
+}) {
+  return (
+    <g pointerEvents="none">
+      {colonies.map((colony) => {
+        const hex = hexOf(colony.tileId)
+        if (!hex) return null
+        const c = hexCenter(hex)
+        const color = bannerOf(colony.playerId)
+        return (
+          <g key={colony.tileId} transform={`translate(${c.x} ${c.y})`}>
+            <use
+              href="#hex"
+              fill={color}
+              stroke={colony.me ? '#fff' : '#3a2614'}
+              strokeWidth="0.14"
+              transform="scale(0.82)"
+            />
+            <g color="#fff">
+              <MapIcon name={colony.borough ? 'castle' : 'houses'} x={0} y={0} size={0.8} />
+            </g>
+            <text
+              className="map-name"
+              y="1.45"
+              fontSize="0.55"
+              textAnchor="middle"
+              paintOrder="stroke"
+            >
+              {colony.name}
+            </text>
+          </g>
+        )
+      })}
+    </g>
+  )
+})
+
+const BuildingsLayer = memo(function BuildingsLayer({
+  buildings,
+}: {
+  buildings: NonNullable<HexMapProps['buildings']>
+}) {
+  return (
+    <g pointerEvents="none">
+      {buildings.map(({ tileId, icon, label }) => {
+        const hex = hexOf(tileId)
+        if (!hex) return null
+        const c = hexCenter(hex)
+        return (
+          <g key={tileId} color="#fff8e0">
+            <title>{label}</title>
+            <circle cx={c.x} cy={c.y} r={0.62} fill="#3a2a14" stroke="#e2a94f" strokeWidth={0.06} />
+            <MapIcon name={icon} x={c.x} y={c.y} size={0.8} />
+          </g>
+        )
+      })}
+    </g>
+  )
+})
+
+const VillagesLayer = memo(function VillagesLayer({
+  villages,
+}: {
+  villages: HexMapProps['villages']
+}) {
+  return (
+    <g pointerEvents="none">
+      {villages.map((village) => {
+        const c = hexCenter(village)
+        const color = BANNER_COLORS[village.banner]
+        return (
+          <g
+            key={village.playerId}
+            transform={`translate(${c.x} ${c.y})`}
+            className="map-village"
+            data-me={village.me}
+          >
+            {village.online && !village.me && (
+              <motion.circle
+                r="1"
+                fill="none"
+                stroke="#3fae5a"
+                strokeWidth="0.12"
+                animate={{ r: [0.9, 1.7], opacity: [0.9, 0] }}
+                transition={{ repeat: Infinity, duration: 1.8, ease: 'easeOut' }}
+              />
+            )}
+            <use
+              href="#hex"
+              fill={color}
+              stroke={village.me ? '#fff' : '#3a2614'}
+              strokeWidth="0.18"
+            />
+            <g color="#fff">
+              <MapIcon name={EMBLEMS[village.emblem]} x={0} y={0} size={1.05} />
+            </g>
+            <text
+              className="map-name"
+              y="1.75"
+              fontSize="0.7"
+              textAnchor="middle"
+              paintOrder="stroke"
+            >
+              {village.me ? 'Vous' : village.name}
+            </text>
+          </g>
+        )
+      })}
+    </g>
+  )
+})
+
 export function HexMap({
   villages,
   colonies,
@@ -640,58 +827,7 @@ export function HexMap({
         <RangeLayer settlements={settlements} hexes={hexes} seed={seed} />
 
         {/* Terres tenues, aux couleurs de la bannière de leur seigneur. */}
-        <g pointerEvents="none">
-          {tiles.map((tile) => {
-            const hex = hexOf(tile.tileId)
-            if (!hex) return null
-            const c = hexCenter(hex)
-            const color = bannerOf(tile.ownerId)
-            // Terre unifiée : la couleur de son seigneur demeure, sans drapeau ni garnison.
-            if (tile.unified) {
-              return (
-                <use
-                  key={tile.tileId}
-                  href="#hex"
-                  x={c.x}
-                  y={c.y}
-                  fill={color}
-                  fillOpacity={tile.ownerId === me ? 0.6 : 0.5}
-                  stroke={color}
-                  strokeWidth="0.1"
-                />
-              )
-            }
-            return (
-              <g key={tile.tileId} transform={`translate(${c.x} ${c.y})`}>
-                <use
-                  href="#hex"
-                  fill={color}
-                  fillOpacity={tile.ownerId === me ? 0.55 : 0.45}
-                  stroke={color}
-                  strokeWidth="0.16"
-                />
-                <path
-                  d="M -0.05 -0.75 v 1.05 M -0.05 -0.75 l 0.55 0.18 l -0.55 0.18"
-                  stroke="#3a2614"
-                  strokeWidth="0.07"
-                  fill={color}
-                />
-                <text
-                  y="0.62"
-                  fontSize="0.42"
-                  textAnchor="middle"
-                  fill="#fff"
-                  stroke="#3a2614"
-                  strokeWidth="0.08"
-                  paintOrder="stroke"
-                  fontWeight="700"
-                >
-                  {tile.garrison}
-                </text>
-              </g>
-            )
-          })}
-        </g>
+        <TilesLayer tiles={tiles} bannerOf={bannerOf} me={me} />
 
         {/* Cases qui manquent à l'unification d'un territoire. */}
         <g pointerEvents="none" className="unify-missing">
@@ -889,108 +1025,15 @@ export function HexMap({
         </g>
 
         {/* Colonies : plus petites que les villages, aux couleurs de leur fondateur. */}
-        <g pointerEvents="none">
-          {colonies.map((colony) => {
-            const hex = hexOf(colony.tileId)
-            const owner = villages.find((v) => v.playerId === colony.playerId)
-            if (!hex) return null
-            const c = hexCenter(hex)
-            const color = owner ? BANNER_COLORS[owner.banner] : '#777'
-            return (
-              <g key={colony.tileId} transform={`translate(${c.x} ${c.y})`}>
-                <use
-                  href="#hex"
-                  fill={color}
-                  stroke={colony.me ? '#fff' : '#3a2614'}
-                  strokeWidth="0.14"
-                  transform="scale(0.82)"
-                />
-                <g color="#fff">
-                  <MapIcon name={colony.borough ? 'castle' : 'houses'} x={0} y={0} size={0.8} />
-                </g>
-                <text
-                  className="map-name"
-                  y="1.45"
-                  fontSize="0.55"
-                  textAnchor="middle"
-                  paintOrder="stroke"
-                >
-                  {colony.name}
-                </text>
-              </g>
-            )
-          })}
-        </g>
+        <ColoniesLayer colonies={colonies} bannerOf={bannerOf} />
 
         {specials && <SpecialsLayer hexes={hexes} seed={seed} />}
 
         {/* Bâtiments de la capitale du joueur, chacun sur sa case. */}
-        <g pointerEvents="none">
-          {buildings.map(({ tileId, icon, label }) => {
-            const hex = hexOf(tileId)
-            if (!hex) return null
-            const c = hexCenter(hex)
-            return (
-              <g key={tileId} color="#fff8e0">
-                <title>{label}</title>
-                <circle
-                  cx={c.x}
-                  cy={c.y}
-                  r={0.62}
-                  fill="#3a2a14"
-                  stroke="#e2a94f"
-                  strokeWidth={0.06}
-                />
-                <MapIcon name={icon} x={c.x} y={c.y} size={0.8} />
-              </g>
-            )
-          })}
-        </g>
+        <BuildingsLayer buildings={buildings} />
 
         {/* Villages, avec leur emblème et la couleur de leur bannière. */}
-        <g pointerEvents="none">
-          {villages.map((village) => {
-            const c = hexCenter(village)
-            const color = BANNER_COLORS[village.banner]
-            return (
-              <g
-                key={village.playerId}
-                transform={`translate(${c.x} ${c.y})`}
-                className="map-village"
-                data-me={village.me}
-              >
-                {village.online && !village.me && (
-                  <motion.circle
-                    r="1"
-                    fill="none"
-                    stroke="#3fae5a"
-                    strokeWidth="0.12"
-                    animate={{ r: [0.9, 1.7], opacity: [0.9, 0] }}
-                    transition={{ repeat: Infinity, duration: 1.8, ease: 'easeOut' }}
-                  />
-                )}
-                <use
-                  href="#hex"
-                  fill={color}
-                  stroke={village.me ? '#fff' : '#3a2614'}
-                  strokeWidth="0.18"
-                />
-                <g color="#fff">
-                  <MapIcon name={EMBLEMS[village.emblem]} x={0} y={0} size={1.05} />
-                </g>
-                <text
-                  className="map-name"
-                  y="1.75"
-                  fontSize="0.7"
-                  textAnchor="middle"
-                  paintOrder="stroke"
-                >
-                  {village.me ? 'Vous' : village.name}
-                </text>
-              </g>
-            )
-          })}
-        </g>
+        <VillagesLayer villages={villages} />
 
         {selectedHex && (
           <motion.use

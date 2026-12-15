@@ -1,6 +1,7 @@
 'use client'
 import { hc } from 'hono/client'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { qualify } from '@/modules/games/contracts'
 import { useChannel } from '@/platform/realtime/use-channel'
 import type { TerritoryApi } from './api'
 import {
@@ -21,7 +22,7 @@ const REFRESH_MS = 20_000
  * Cases tenues sur la carte, tenues à jour en temps réel : chaque occupation, conquête ou
  * rappel publié sur le canal du territoire provoque une relecture.
  */
-export function useTerritory() {
+export function useTerritory(game?: string) {
   const [territory, setTerritory] = useState<TerritoryMap | undefined>(undefined)
 
   const refresh = useCallback(async () => {
@@ -42,6 +43,16 @@ export function useTerritory() {
   const status = useChannel(TERRITORY_CHANNEL, (event) => {
     // Un événement déjà pris en compte par la dernière lecture ne demande rien.
     if (territory && event.position <= territory.position) return
+    // Le pas d'une armée ne change rien à relire : sa position se calcule à l'écran.
+    if (event.type === 'MarchAdvanced') return
+    // Une case d'une autre partie non plus : le canal suit tout le serveur.
+    if (
+      game &&
+      event.stream.startsWith('tile-') &&
+      !event.stream.startsWith(`tile-${qualify(game, '')}`)
+    ) {
+      return
+    }
     clearTimeout(pending.current ?? undefined)
     pending.current = setTimeout(refresh, 300)
   })
