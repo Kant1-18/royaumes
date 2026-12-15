@@ -149,12 +149,51 @@ export function createVillageService(
   seedOf: (game: string) => Promise<number | null> = async () => null,
   /** Traités entre seigneurs, fournis par la Diplomatie. */
   relations: Relations = NO_RELATIONS,
+  /** Victoires d'une partie, fournies par le module Parties ; null si elle est inconnue. */
+  victoriesOf: (game: string) => Promise<readonly string[] | null> = async () => null,
 ) {
+  // Victoires de chaque partie, relues au plus une fois par minute.
+  const victories = new Map<string, { at: number; list: readonly string[] | null }>()
+  async function activeVictories(userId: string) {
+    const game = gameOf(userId)
+    const known = victories.get(game)
+    const now = clock()
+    if (known && now - known.at < 60_000) return known.list
+    const list = await victoriesOf(game)
+    victories.set(game, { at: now, list })
+    return list
+  }
+
+  /** Décisions qui mènent à une victoire, et la victoire qu'elles demandent. */
+  const VICTORY_DECISIONS: Record<string, string> = {
+    grand_project: 'science',
+    holy_city: 'religion',
+  }
+
+  /** Vue présentée au joueur : sans les décisions d'une victoire qui ne compte pas. */
+  async function present(userId: string, view: VillageView): Promise<VillageView> {
+    const list = await activeVictories(userId)
+    if (!list) return view
+    return {
+      ...view,
+      decisions: view.decisions.filter(
+        (d) => !VICTORY_DECISIONS[d.id] || list.includes(VICTORY_DECISIONS[d.id] as string),
+      ),
+    }
+  }
+
   /**
    * Traite une commande : charger, décider, enregistrer, puis renvoyer la vue.
    * En cas de conflit d'écriture, l'ensemble du traitement est rejoué sur l'état à jour.
    */
-  function execute(userId: string, command: VillageCommand): Promise<CommandResult> {
+  async function execute(userId: string, command: VillageCommand): Promise<CommandResult> {
+    // Une décision de victoire ne se prend que si sa victoire compte dans la partie.
+    if (command.type === 'TakeDecision' && VICTORY_DECISIONS[command.decision]) {
+      const list = await activeVictories(userId)
+      if (list && !list.includes(VICTORY_DECISIONS[command.decision] as string)) {
+        return { ok: false, error: { code: 'VICTORY_INACTIVE' } }
+      }
+    }
     return withOptimisticRetry(async () => {
       // 1. Charger l'état courant et sa version.
       const { state, version } = await repo.load(userId)
@@ -172,7 +211,7 @@ export function createVillageService(
 
       // 5. Renvoyer la vue de l'état obtenu.
       const updated = await repo.load(userId)
-      return { ok: true, view: toView(updated.state, now) }
+      return { ok: true, view: await present(userId, toView(updated.state, now)) }
     })
   }
 
@@ -291,7 +330,7 @@ export function createVillageService(
       }
       await repo.save(userId, version, decision.events, messages)
       const updated = await repo.load(userId)
-      return { ok: true, view: toView(updated.state, now) }
+      return { ok: true, view: await present(userId, toView(updated.state, now)) }
     })
   }
 
@@ -451,7 +490,7 @@ export function createVillageService(
       }
       await repo.save(userId, version, decision.events, messages)
       const updated = await repo.load(userId)
-      return { ok: true, view: toView(updated.state, now) }
+      return { ok: true, view: await present(userId, toView(updated.state, now)) }
     })
   }
 
@@ -519,7 +558,7 @@ export function createVillageService(
       }
       await repo.save(userId, version, decision.events, messages)
       const updated = await repo.load(userId)
-      return { ok: true, view: toView(updated.state, now) }
+      return { ok: true, view: await present(userId, toView(updated.state, now)) }
     })
   }
 
@@ -578,7 +617,7 @@ export function createVillageService(
   /** Renvoie la vue du village d'un joueur, ou null s'il n'en a pas encore fondé. */
   async function getView(userId: string): Promise<VillageView | null> {
     const { state } = await repo.load(userId)
-    return state.founded ? toView(state, clock()) : null
+    return state.founded ? present(userId, toView(state, clock())) : null
   }
 
   /**
@@ -640,7 +679,7 @@ export function createVillageService(
       })
       await repo.save(userId, version, decision.events, messages)
       const updated = await repo.load(userId)
-      return { ok: true, view: toView(updated.state, now) }
+      return { ok: true, view: await present(userId, toView(updated.state, now)) }
     })
   }
 
@@ -718,7 +757,7 @@ export function createVillageService(
       }
       await repo.save(userId, version, decision.events, messages)
       const updated = await repo.load(userId)
-      return { ok: true, view: toView(updated.state, now) }
+      return { ok: true, view: await present(userId, toView(updated.state, now)) }
     })
   }
 
@@ -762,7 +801,7 @@ export function createVillageService(
       }
       await repo.save(userId, version, decision.events, messages)
       const updated = await repo.load(userId)
-      return { ok: true, view: toView(updated.state, now) }
+      return { ok: true, view: await present(userId, toView(updated.state, now)) }
     })
   }
 
@@ -776,7 +815,7 @@ export function createVillageService(
       if (!decision.ok) return decision
       await repo.save(userId, version, decision.events)
       const updated = await repo.load(userId)
-      return { ok: true, view: toView(updated.state, now) }
+      return { ok: true, view: await present(userId, toView(updated.state, now)) }
     })
   }
 

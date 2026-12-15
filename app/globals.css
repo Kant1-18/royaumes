@@ -1187,3 +1187,25 @@ kbd { font-family: var(--font-body); }
 .victory-rules summary { cursor: pointer; color: var(--accent-2); }
 .victory-rules ul { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 4px; }
 .game-settings { margin-top: 10px; }
+
+/* Fin de partie : victoire ou défaite, par-dessus tout le jeu. */
+.game-end {
+  position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; padding: 16px;
+  background: radial-gradient(circle at 50% 40%, rgb(226 169 79 / 0.18), rgb(5 7 12 / 0.82) 60%);
+  backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px);
+  animation: game-end-in 400ms var(--ease-out);
+}
+.game-end-card {
+  width: min(520px, 100%); text-align: center; padding: 32px 28px 24px;
+  border-radius: var(--radius); border: 1px solid var(--panel-border);
+  background: linear-gradient(180deg, rgb(255 255 255 / 0.04), transparent 50%), var(--panel-solid);
+  box-shadow: 0 30px 90px -20px rgb(0 0 0 / 0.9);
+}
+.game-end-card[data-won] { border-color: rgb(226 169 79 / 0.7); box-shadow: 0 0 60px -10px rgb(226 169 79 / 0.55), 0 30px 90px -20px rgb(0 0 0 / 0.9); }
+.game-end-icon { display: inline-grid; place-items: center; width: 76px; height: 76px; border-radius: 50%; font-size: 2.4rem; color: var(--accent-ink); background: linear-gradient(180deg, var(--accent-2), var(--accent)); }
+.game-end-card:not([data-won]) .game-end-icon { color: var(--ink); background: rgb(255 255 255 / 0.08); }
+.game-end-card h2 { font-family: var(--font-display); font-size: clamp(2rem, 5vw, 2.8rem); margin: 14px 0 6px; color: var(--accent-2); }
+.game-end-card:not([data-won]) h2 { color: var(--ink); }
+.game-end-what { font-size: 1.05rem; font-weight: 600; }
+.game-end-actions { justify-content: center; margin-top: 16px; }
+@keyframes game-end-in { from { opacity: 0; transform: scale(1.02); } to { opacity: 1; transform: none; } }

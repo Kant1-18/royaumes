@@ -1199,6 +1199,8 @@ export type DomainError =
   | { code: 'DECISION_COOLDOWN'; readyAt: number }
   /** Règles féodales. */
   | { code: 'DECISION_DONE' }
+  /** Décision d'une victoire qui ne compte pas dans la partie. */
+  | { code: 'VICTORY_INACTIVE' }
   | { code: 'NOT_ENOUGH_PRESTIGE'; missing: number }
   | { code: 'NOT_ENOUGH_PIETY'; missing: number }
   | { code: 'GOVERNOR_NOT_FOUND' }

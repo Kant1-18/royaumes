@@ -3,7 +3,7 @@ import { redirect } from 'next/navigation'
 import type { ReactNode } from 'react'
 import { currentGame, currentUser } from '@/bootstrap/server'
 import { AchievementToasts } from '@/modules/achievements/ui'
-import { GameOver } from '@/modules/games/ui'
+import { GameEndWatcher, GameOver } from '@/modules/games/ui'
 import { PresenceBeacon } from '@/modules/map/ui'
 import { ResourceBar, VillageProvider, WarScreen } from '@/modules/realm/ui'
 import { GameShell } from '@/ui/game-shell'
@@ -38,6 +38,7 @@ export default async function GameLayout({ children }: { children: ReactNode }) 
       >
         {children}
       </GameShell>
+      <GameEndWatcher gameId={current.id} />
       <PresenceBeacon />
       <AchievementToasts />
     </VillageProvider>

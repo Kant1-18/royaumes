@@ -271,14 +271,19 @@ export function createGamesService(repo: GamesRepository, deps: GamesDeps) {
       if (!deps.standings) return []
       const closed: string[] = []
       for (const game of (await repo.list()).filter((g) => g.endedAt === null)) {
-        const now = clock()
-        const { lords, land } = await deps.standings(game)
-        const verdict = judge(game.victories, lords, land, game.claims ?? {}, now, game.endsAt)
-        if (verdict.outcome) {
-          await repo.end(game.id, now, verdict.outcome)
-          closed.push(game.id)
-        } else if (JSON.stringify(verdict.claims) !== JSON.stringify(game.claims ?? {})) {
-          await repo.setClaims(game.id, verdict.claims)
+        // Une partie qui ne se laisse pas juger n'empêche pas de juger les autres.
+        try {
+          const now = clock()
+          const { lords, land } = await deps.standings(game)
+          const verdict = judge(game.victories, lords, land, game.claims ?? {}, now, game.endsAt)
+          if (verdict.outcome) {
+            await repo.end(game.id, now, verdict.outcome)
+            closed.push(game.id)
+          } else if (JSON.stringify(verdict.claims) !== JSON.stringify(game.claims ?? {})) {
+            await repo.setClaims(game.id, verdict.claims)
+          }
+        } catch (error) {
+          console.error(`Partie ${game.id} : jugement des victoires impossible`, error)
         }
       }
       return closed

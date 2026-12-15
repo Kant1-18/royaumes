@@ -69,8 +69,8 @@ export interface ApiDeps {
  * la plateforme technique et l'ensemble des modules.
  * Ajouter un module consiste à l'instancier ici, puis à monter son API.
  */
-/** Rythme du jugement des victoires. */
-const JUDGE_EVERY_MS = 5 * 60_000
+/** Rythme du jugement des victoires : une victoire est proclamée moins d'une minute après. */
+const JUDGE_EVERY_MS = 60_000
 /** Rythme du battement féodal (sécessions, événements aléatoires). */
 const FEUDAL_EVERY_MS = 10 * 60_000
 
@@ -136,6 +136,7 @@ export function createApi({
         conquestAllowed: (a, b) => diplomacy.relations.conquestAllowed(a, b),
         battle: (battle) => diplomacy.relations.battle(battle),
       },
+      victoriesOf: async (game) => (await games.service.record(game))?.victories ?? null,
     })
   const games = createGamesModule({
     db,

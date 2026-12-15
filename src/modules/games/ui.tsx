@@ -15,6 +15,7 @@ import {
   type Lifestyle,
   MAP_SIZE_TEXTS,
   type MapSizeName,
+  type SeatView,
   VICTORIES,
   VICTORY_TEXTS,
   type Victory,
@@ -530,5 +531,81 @@ function VictoryRules({ victories }: { victories: readonly Victory[] }) {
         ))}
       </ul>
     </details>
+  )
+}
+
+/**
+ * Fin de partie, annoncée en direct à chaque seigneur : victoire ou défaite, la victoire
+ * obtenue et ses vainqueurs. La partie est relue régulièrement ; une fois l'annonce fermée,
+ * elle ne revient pas (le bandeau de fin de partie reste).
+ */
+export function GameEndWatcher({ gameId }: { gameId: string }) {
+  const [ending, setEnding] = useState<{
+    outcome: NonNullable<GameView['outcome']>
+    villageName: string
+  } | null>(null)
+  const router = useRouter()
+
+  useEffect(() => {
+    const key = `royaumes-fin-${gameId}`
+    let live = true
+    const check = async () => {
+      const res = await client.current.$get()
+      if (!res.ok || !live) return
+      const body = (await res.json()) as { game: GameView | null; seat: SeatView | null }
+      if (body.game?.id !== gameId || !body.game.outcome) return
+      if (window.localStorage.getItem(key)) return
+      setEnding({ outcome: body.game.outcome, villageName: body.seat?.villageName ?? '' })
+      // Les écrans relisent la partie : elle passe en consultation seule.
+      router.refresh()
+    }
+    check()
+    const timer = setInterval(check, 15_000)
+    return () => {
+      live = false
+      clearInterval(timer)
+    }
+  }, [gameId, router])
+
+  if (!ending) return null
+  const { outcome, villageName } = ending
+  const won = outcome.winners.includes(villageName)
+  const victory = outcome.victory === 'time' ? null : outcome.victory
+  const timeUp = victory === null
+  const close = () => {
+    window.localStorage.setItem(`royaumes-fin-${gameId}`, '1')
+    setEnding(null)
+  }
+  return (
+    <div className="game-end" role="dialog" aria-modal="true" aria-label="Fin de la partie">
+      <div className="game-end-card" data-won={won || undefined}>
+        <span className="game-end-icon" aria-hidden="true">
+          <Icon name={won ? 'trophy' : timeUp ? 'flag' : 'swords'} />
+        </span>
+        <h2>{won ? 'Victoire !' : timeUp ? 'La partie est terminée' : 'Défaite'}</h2>
+        <p className="game-end-what">
+          {victory
+            ? `${VICTORY_TEXTS[victory].name} : ${outcome.winners.join(', ')}`
+            : 'Le temps est écoulé, sans vainqueur.'}
+        </p>
+        {victory && <p className="muted">{VICTORY_TEXTS[victory].rule}</p>}
+        <p className="muted">
+          {won
+            ? 'Votre nom restera dans les chroniques du royaume.'
+            : 'La partie se consulte encore, sans plus se jouer.'}
+        </p>
+        <div className="row game-end-actions">
+          <Link href="/ranking" className="button" onClick={close}>
+            Voir le classement
+          </Link>
+          <Link href="/parties" className="button ghost" onClick={close}>
+            Retour au salon
+          </Link>
+          <button type="button" className="ghost" onClick={close}>
+            Fermer
+          </button>
+        </div>
+      </div>
+    </div>
   )
 }

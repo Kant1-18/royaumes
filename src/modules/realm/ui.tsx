@@ -184,6 +184,7 @@ const ERRORS: Record<ApiError['code'], string> = {
   WAR_REQUIRED:
     'Prendre une ville demande une guerre déclarée contre son seigneur (onglet Diplomatie).',
   DECISION_DONE: 'Cette décision a déjà été prise.',
+  VICTORY_INACTIVE: 'Cette victoire ne compte pas dans la partie.',
   NOT_ENOUGH_PRESTIGE: 'Votre prestige ne suffit pas.',
   NOT_ENOUGH_PIETY: 'Votre piété ne suffit pas.',
   GOVERNOR_NOT_FOUND: 'Ce bourg n’a pas de gouverneur.',
