@@ -34,6 +34,8 @@ export interface RealmModuleDeps {
   relations?: Relations
   /** Victoires d'une partie, fournies par le module Parties. */
   victoriesOf?: (game: string) => Promise<readonly string[] | null>
+  /** Terres tenues d'une partie, fournies par le Territoire : un nouveau village s'en écarte. */
+  landsOf?: (game: string) => Promise<{ tileId: string; ownerId: string }[]>
 }
 
 /**
@@ -48,9 +50,10 @@ export function createRealmModule({
   seedOf,
   relations,
   victoriesOf,
+  landsOf,
 }: RealmModuleDeps) {
   const repo = createEventStoreVillageRepository(store)
-  const service = createVillageService(repo, clock, seedOf, relations, victoriesOf)
+  const service = createVillageService(repo, clock, seedOf, relations, victoriesOf, landsOf)
 
   // Règle d'accès au canal temps réel : un joueur n'écoute que son propre village.
   const channelPolicy: ChannelPolicy = {

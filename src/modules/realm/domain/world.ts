@@ -294,6 +294,13 @@ export const VILLAGE_SPACINGS = [8, 6, 4, 2, 1] as const
 export const CAPITAL_SPACINGS = [12, 10, ...VILLAGE_SPACINGS] as const
 
 /**
+ * Écarts d'une partie, comptés depuis le territoire des seigneurs (leurs lieux et toutes leurs
+ * terres) : une nouvelle capitale s'installe à 10 cases au moins des terres d'autrui tant que
+ * la carte le permet (12 de leurs capitales, au début, ses terres de fondation comprises).
+ */
+export const TERRITORY_SPACINGS = [10, 8, 6, 5, 4, 3, 2, 1] as const
+
+/**
  * Cœur protégé d'une capitale : aucun autre seigneur ne prend une case à cette distance d'elle,
  * où se dressent ses bâtiments.
  */
@@ -375,11 +382,43 @@ export function chooseHome(
   spacings: readonly number[] = VILLAGE_SPACINGS,
 ): Hex | null {
   const all = villageSites(mapSeed)
+  const far = distanceFrom(occupied, Math.max(0, ...spacings))
   for (const spacing of spacings) {
-    const free = all.filter((site) => occupied.every((o) => hexDistance(o, site) >= spacing))
+    const free = all.filter(
+      (site) => (far.get(tileIdOf(site)) ?? Number.POSITIVE_INFINITY) >= spacing,
+    )
     if (free.length > 0) return free[fingerprint(seed) % free.length] ?? null
   }
   return null
+}
+
+/**
+ * Distance de chaque case à la plus proche des cases données, jusqu'à limit (au-delà, la case
+ * est absente) : un parcours en largeur depuis toutes à la fois, rapide même quand les terres
+ * des seigneurs comptent des milliers de cases.
+ */
+function distanceFrom(sources: readonly Hex[], limit: number): Map<string, number> {
+  const found = new Map<string, number>()
+  let frontier: Hex[] = []
+  for (const hex of sources) {
+    const key = tileIdOf(hex)
+    if (found.has(key)) continue
+    found.set(key, 0)
+    frontier.push(hex)
+  }
+  for (let d = 1; d < limit && frontier.length > 0; d++) {
+    const next: Hex[] = []
+    for (const hex of frontier) {
+      for (const n of neighbours(hex)) {
+        const key = tileIdOf(n)
+        if (found.has(key)) continue
+        found.set(key, d)
+        next.push(n)
+      }
+    }
+    frontier = next
+  }
+  return found
 }
 
 // ---------------------------------------------------------------------------

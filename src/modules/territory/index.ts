@@ -76,6 +76,10 @@ export function createTerritoryModule(deps: TerritoryModuleDeps) {
     channelPolicy,
     handlers: createTerritoryHandlers(service),
     personalData: createTerritoryPersonalData(db, projections),
+    /** Terres tenues d'une partie, et leur seigneur : un nouveau village s'en écarte. */
+    async landsOf(game: string) {
+      return (await reader.map(game)).tiles.map((t) => ({ tileId: t.tileId, ownerId: t.ownerId }))
+    },
     /** Administration : rend au seigneur d'un lieu conquis les terres qui lui appartiennent. */
     repairConquest: service.repairConquest,
   }

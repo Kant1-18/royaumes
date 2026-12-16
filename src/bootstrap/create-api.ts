@@ -137,6 +137,7 @@ export function createApi({
         battle: (battle) => diplomacy.relations.battle(battle),
       },
       victoriesOf: async (game) => (await games.service.record(game))?.victories ?? null,
+      landsOf: (game) => territory.landsOf(game),
     })
   const games = createGamesModule({
     db,

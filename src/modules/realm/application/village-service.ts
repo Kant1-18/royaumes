@@ -39,12 +39,12 @@ import {
 } from '../domain/village'
 import { addUnits, coordinatesOf, NO_ARMY, travelBetweenMs } from '../domain/war'
 import {
-  CAPITAL_SPACINGS,
   chooseHome,
   type Hex,
   hexDistance,
   hexesWithin,
   hexOf,
+  TERRITORY_SPACINGS,
   tileIdOf,
   VILLAGE_SPACINGS,
 } from '../domain/world'
@@ -83,8 +83,11 @@ function tradeCitiesOf(seat: string, state: VillageState): TradeCity[] {
   })
 }
 
-/** Écarts entre capitales : larges dans une partie, ceux d'origine dans l'ancienne partie. */
-const spacingsOf = (game: string) => (game === ARCHIVE_GAME ? VILLAGE_SPACINGS : CAPITAL_SPACINGS)
+/**
+ * Écarts d'un nouveau village : dans une partie, comptés depuis le territoire des seigneurs ;
+ * dans l'ancienne partie, ceux d'origine, depuis les villages.
+ */
+const spacingsOf = (game: string) => (game === ARCHIVE_GAME ? VILLAGE_SPACINGS : TERRITORY_SPACINGS)
 
 import type { VillageRepository } from './village-repository'
 
@@ -151,7 +154,23 @@ export function createVillageService(
   relations: Relations = NO_RELATIONS,
   /** Victoires d'une partie, fournies par le module Parties ; null si elle est inconnue. */
   victoriesOf: (game: string) => Promise<readonly string[] | null> = async () => null,
+  /** Terres tenues d'une partie, et leur seigneur, fournies par le Territoire. */
+  landsOf: (game: string) => Promise<{ tileId: string; ownerId: string }[]> = async () => [],
 ) {
+  /**
+   * Cases à tenir à l'écart d'un nouveau village : les lieux des seigneurs (capitales,
+   * colonies) et toutes leurs terres, hors celles du joueur lui-même.
+   */
+  async function occupiedOf(game: string, userId: string): Promise<Hex[]> {
+    const places = await repo.homes(game)
+    if (game === ARCHIVE_GAME) return places
+    const lands = (await landsOf(game))
+      .filter((tile) => tile.ownerId !== userId)
+      .map((tile) => hexOf(tile.tileId))
+      .filter((hex): hex is Hex => hex !== null)
+    return [...places, ...lands]
+  }
+
   // Victoires de chaque partie, relues au plus une fois par minute.
   const victories = new Map<string, { at: number; list: readonly string[] | null }>()
   async function activeVictories(userId: string) {
@@ -639,7 +658,8 @@ export function createVillageService(
    */
   async function foundVillage(userId: string, name: string, lifestyle?: Lifestyle, civ = false) {
     const { game, world, seed } = await worldOf(userId)
-    const home = chooseHome(await repo.homes(game), userId, seed, spacingsOf(game)) ?? undefined
+    const home =
+      chooseHome(await occupiedOf(game, userId), userId, seed, spacingsOf(game)) ?? undefined
     const command: VillageCommand = {
       type: 'FoundVillage',
       name,
@@ -696,7 +716,8 @@ export function createVillageService(
   async function joinWorld(userId: string): Promise<CommandResult> {
     const { game, seed } = await worldOf(userId)
     const home =
-      chooseHome(await repo.homes(game), userId, seed, spacingsOf(game)) ?? coordinatesOf(userId)
+      chooseHome(await occupiedOf(game, userId), userId, seed, spacingsOf(game)) ??
+      coordinatesOf(userId)
     // Règles des ères : la capitale replacée reçoit, comme à sa fondation, ses terres unifiées.
     const { state } = await repo.load(userId)
     if (state.heldOnly) return withGrounds(userId, { type: 'JoinWorld', home }, home, state.name)
